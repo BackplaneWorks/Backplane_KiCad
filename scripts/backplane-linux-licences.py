@@ -43,11 +43,13 @@ def dpkg_index():
 
 
 def package_of(name, copied, idx):
-    """The Debian package a bundled library came from, by the exact path the workflow copied it from (--copied; usrmerge's /lib and
-    /usr/lib both tried, then the real path). Nothing is guessed: (package, None), or (None, why) for the run to fail on."""
+    """The Debian package (or source:<name> entry) a bundled library came from, by the exact path the workflow copied it from
+    (--copied; usrmerge's /lib and /usr/lib both tried, then the real path). Nothing is guessed: (origin, None), or (None, why)."""
     src = copied.get(name)
     if not src:
         return None, 'in lib/ but not in the workflow\'s list of the libraries it copied (--copied)'
+    if src.startswith('source:'):
+        return src, None
     for path in (src, os.path.realpath(src)):
         if path in idx:
             return idx[path], None
@@ -123,8 +125,8 @@ def main():
     # every ELF file in the package and where it came from
     stage = a.stage.resolve() if a.stage else None
     staged = {p.name for p in stage.rglob('*')} if stage and stage.is_dir() else set()
-    bundled, shared = [], {}
-    # name -> the path the workflow copied it from (its lddtree loop and the ngspice copies write them)
+    bundled, shared, source_shared = [], {}, {}
+    # name -> the path the workflow copied it from (its lddtree loop and the ngspice/pixbuf copies write them)
     copied = {}
     for line in (a.copied.read_text().splitlines() if a.copied and a.copied.is_file() else []):
         n, _, path = line.partition('\t')
@@ -145,6 +147,9 @@ def main():
         if why:
             bundled.append((rel, 'unknown'))
             problems.append(f'{rel}: {why}')
+        elif pkg and pkg.startswith('source:'):
+            source_shared.setdefault(pkg, []).append(name)
+            bundled.append((rel, pkg))
         elif pkg:
             shared.setdefault(pkg, []).append(name)
             bundled.append((rel, pkg))
@@ -178,6 +183,17 @@ def main():
         for rel_i, (rel, o) in enumerate(bundled):
             if o in e['pkgs']:
                 bundled[rel_i] = (rel, 'debian:' + s)
+    # libraries built from upstream source during packaging (e.g. glycin-free gdk-pixbuf)
+    for src_id, sos in sorted(source_shared.items()):
+        src_name = src_id.split(':', 1)[1]
+        d = lic / 'source' / src_name
+        m = read_meta(d)
+        files = [f'source/{src_name}/{f.name}' for f in sorted(d.iterdir())
+                 if f.is_file() and common.is_notice(f)] if d.is_dir() else []
+        if not files:
+            problems.append(f'{src_id} (shared object): no licence file')
+        rows.append((src_id, m.get('Version', '-'), m.get('License', '-'), m.get('Source-URL', '-'),
+                     'shared object', ' '.join(files) or '-', ' '.join(sorted(set(sos)))))
     # vendored libraries: the README/header notices (every notice file, the README/header ones too), and which the build compiled in
     inputs = a.inputs.read_text().splitlines() if a.inputs and a.inputs.is_file() else []
     rows += common.vendored(lic, src, common.thirdparty_used(inputs, src), bool(a.inputs), problems)

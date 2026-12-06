@@ -568,8 +568,10 @@ public:
     // ---- Theme (bp.9) ----
 
     /// Apply a theme override live (GTK prefer-dark, colour themes, icons).  aRefresh false
-    /// is for the command line, before any frame exists.
-    void SetTheme( EMBED_THEME aTheme, bool aRefresh = true );
+    /// is for the command line, before any frame exists.  When aColorTheme is non-empty,
+    /// every canvas draws with that named colour theme instead of the mode's built-in default.
+    void SetTheme( EMBED_THEME aTheme, bool aRefresh = true,
+                   const wxString& aColorTheme = wxEmptyString );
     EMBED_THEME Theme() const { return m_theme; }
     bool        GtkDark() const { return m_gtkDark; }
 
@@ -811,6 +813,7 @@ private:
     std::optional<int> m_unsavedAnswer;
 
     EMBED_THEME m_theme = EMBED_THEME::OWN_SETTINGS;
+    wxString    m_colorThemeOverride;
     bool        m_gtkDark = false;
     int         m_hostSelecting = 0;
     int         m_reloading = 0;
