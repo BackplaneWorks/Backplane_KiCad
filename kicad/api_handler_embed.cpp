@@ -29,6 +29,8 @@
 #include <kiway_holder.h>
 #include <kiway_player.h>
 #include <mail_type.h>
+#include <pgm_base.h>
+#include <settings/settings_manager.h>
 
 #include <api/common/commands/cross_probe_commands.pb.h>
 #include <api/common/envelope.pb.h>
@@ -699,7 +701,23 @@ HANDLER_RESULT<SetThemeResponse> API_HANDLER_EMBED::handleSetTheme( const HANDLE
     if( aCtx.Request.mode() < TM_KICAD || aCtx.Request.mode() > TM_DARK )
         return tl::unexpected( failure( ApiStatusCode::AS_BAD_REQUEST, "unknown theme mode" ) );
 
-    embed.SetTheme( static_cast<EMBED_THEME>( aCtx.Request.mode() ) );
+    wxString requestedColorTheme = wxString::FromUTF8( aCtx.Request.color_theme() );
+    requestedColorTheme.Trim( true ).Trim( false );
+
+    if( requestedColorTheme.Lower().EndsWith( wxS( ".json" ) ) )
+        requestedColorTheme = requestedColorTheme.Left( requestedColorTheme.Length() - 5 );
+
+    if( !requestedColorTheme.IsEmpty() )
+    {
+        if( !Pgm().GetSettingsManager().FindColorSettings( requestedColorTheme, true ) )
+        {
+            return tl::unexpected(
+                    failure( ApiStatusCode::AS_BAD_REQUEST,
+                             "unknown color_theme: " + requestedColorTheme.ToStdString( wxConvUTF8 ) ) );
+        }
+    }
+
+    embed.SetTheme( static_cast<EMBED_THEME>( aCtx.Request.mode() ), true, requestedColorTheme );
 
     SetThemeResponse response;
     response.set_mode( static_cast<ThemeMode>( embed.Theme() ) );

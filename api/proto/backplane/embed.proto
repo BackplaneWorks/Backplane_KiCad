@@ -386,7 +386,14 @@ enum ThemeMode
 // Also `kicad --theme light|dark` at launch.
 message SetTheme
 {
-  ThemeMode mode = 1;
+  ThemeMode mode        = 1;
+  // Optional named colour theme (e.g. "american-embedded-dark", "american-embedded-light",
+  // "_builtin_default", "_builtin_backplane_dark").  When non-empty, every editor canvas draws
+  // with this named theme (from built-in, system, 3rd-party, or user colors/) without restarting
+  // KiCad or losing unsaved edits, while `mode` still governs toolkit polarity and icon set.
+  // When empty, `mode` selects the built-in theme as before (TM_LIGHT -> "_builtin_default",
+  // TM_DARK -> "_builtin_backplane_dark", TM_KICAD -> the person's own).
+  string    color_theme = 2;
 }
 
 message SetThemeResponse
