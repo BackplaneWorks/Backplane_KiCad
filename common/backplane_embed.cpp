@@ -1890,6 +1890,9 @@ const wxString BACKPLANE_EMBED::COLOR_THEME_DARK = wxS( "_builtin_backplane_dark
 
 wxString BACKPLANE_EMBED::ColorThemeOverride() const
 {
+    if( !m_colorThemeOverride.IsEmpty() )
+        return m_colorThemeOverride;
+
     switch( m_theme )
     {
     case EMBED_THEME::LIGHT_MODE: return wxS( "_builtin_default" );
@@ -1899,9 +1902,10 @@ wxString BACKPLANE_EMBED::ColorThemeOverride() const
 }
 
 
-void BACKPLANE_EMBED::SetTheme( EMBED_THEME aTheme, bool aRefresh )
+void BACKPLANE_EMBED::SetTheme( EMBED_THEME aTheme, bool aRefresh, const wxString& aColorTheme )
 {
     m_theme = aTheme;
+    m_colorThemeOverride = aColorTheme;
     m_gtkDark = KIPLATFORM::EMBED::SetPreferDark( static_cast<int>( aTheme ) );
 
     if( !aRefresh )

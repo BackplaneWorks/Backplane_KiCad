@@ -167,5 +167,13 @@ elseif( UNIX )
              )
 endif()
 
+# Install bundled colour themes (e.g. American Embedded Dark / Light) into stock data.
+install( DIRECTORY ${PROJECT_SOURCE_DIR}/resources/colors/
+         DESTINATION ${KICAD_DATA}/colors
+         COMPONENT resources
+         FILES_MATCHING
+         PATTERN "*.json"
+         )
+
 add_subdirectory(bitmaps_png)
 add_subdirectory(project_template)

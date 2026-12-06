@@ -220,6 +220,16 @@ public:
      */
     COLOR_SETTINGS* GetColorSettings( const wxString& aName );
 
+    /**
+     * Find (and if needed load from the user colors directory) a named colour theme without
+     * falling back to the built-in default.  Returns nullptr if no built-in, user, system,
+     * or 3rd-party theme matches aName.
+     *
+     * @param aName is the theme filename stem (or display name).
+     * @param aReloadFromDisk when true, reloads an existing mutable user theme from disk in place.
+     */
+    COLOR_SETTINGS* FindColorSettings( const wxString& aName, bool aReloadFromDisk = false );
+
     std::vector<COLOR_SETTINGS*> GetColorSettingsList();
 
     /**
