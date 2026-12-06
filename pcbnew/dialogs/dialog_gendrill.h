@@ -20,13 +20,11 @@
 
 #pragma once
 
-#include <math/vector2d.h>
-
-#include <gendrill_writer_base.h>      // for DRILL_PRECISION definition
 #include <dialog_gendrill_base.h>
 #include <pcb_plot_params.h>
 
 
+class BOARD;
 class JOB_EXPORT_PCB_DRILL;
 class PCB_EDIT_FRAME;
 
@@ -45,7 +43,7 @@ public:
     bool TransferDataFromWindow() override;
     bool TransferDataToWindow() override;
 
-private:
+protected:
     // event functions
     void onSelDrillUnitsSelected( wxCommandEvent& event ) override;
     void onSelZerosFmtSelected( wxCommandEvent& event ) override;
@@ -67,8 +65,7 @@ private:
      */
     void onGenReportFile( wxCommandEvent& event ) override;
 
-    void onOutputDirectoryBrowseClicked( wxCommandEvent& event ) override;
-
+private:
     /**
      * Call to create EXCELLON drill files and/or drill map files.
      *

@@ -51,7 +51,7 @@
 #include <new>                        // std::bad_alloc
 #include <Message.hxx>                // OpenCascade messenger
 #include <Message_PrinterOStream.hxx> // OpenCascade output messenger
-#include <Standard_Failure.hxx>       // In open cascade
+#include <occ_failure_message.h>
 
 #include <Standard_Version.hxx>
 
@@ -100,7 +100,10 @@ protected:
         msg += wxT( "\n" );
 #endif
 
-        m_reporter->Report( msg, getSeverity( theGravity ) );
+        // A probe on this thread decides the severity once it knows whether the alternate loaded
+        REPORTER* reporter = STEP_PROBE_REPORTER::s_active ? STEP_PROBE_REPORTER::s_active : m_reporter;
+
+        reporter->Report( msg, getSeverity( theGravity ) );
     }
 
 private:
@@ -602,10 +605,10 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
         wxString baseName =
                 fp_model.m_Filename.AfterLast( '/' ).AfterLast( '\\' ).BeforeLast( '.' );
 
-        std::vector<wxString> altFilenames;
+        std::vector<std::pair<wxString, wxString>> altFilenames;
 
         // Add embedded files to alternative filenames
-        if( fp_model.m_Filename.StartsWith( FILEEXT::KiCadUriPrefix + "://" ) )
+        if( m_params.m_SubstModels && fp_model.m_Filename.StartsWith( FILEEXT::KiCadUriPrefix + "://" ) )
         {
             for( const EMBEDDED_FILES* filesPtr : embeddedFilesStack )
             {
@@ -613,7 +616,12 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
 
                 for( auto& [fname, file] : map )
                 {
-                    if( fname.BeforeLast( '.' ) == baseName )
+                    wxString stem = fname.BeforeLast( '.' );
+
+                    if( fname.EndsWith( wxS( ".step.gz" ) ) || fname.EndsWith( wxS( ".stp.gz" ) ) )
+                        stem = stem.BeforeLast( '.' );
+
+                    if( stem == baseName )
                     {
                         wxFileName temp_file = filesPtr->GetTemporaryFileName( fname );
 
@@ -625,7 +633,8 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
                         if( mainPath == altPath )
                             continue;
 
-                        altFilenames.emplace_back( altPath );
+                        // Match on the embedded name since cache files keep only the model extension
+                        altFilenames.emplace_back( fname.Mid( baseName.length() + 1 ), altPath );
                     }
                 }
             }
@@ -660,7 +669,7 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
             m_reporter->Report( wxString::Format( _( "Could not add 3D model for %s.\n"
                                                      "OpenCASCADE error: %s\n" ),
                                                   aFootprint->GetReference(),
-                                                  e.GetMessageString() ),
+                                                  OccFailureMessage( e ) ),
                                 RPT_SEVERITY_WARNING );
         }
 
@@ -701,12 +710,12 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
             {
                 m_reporter->Report( wxString::Format( _( "Could not add extruded body for %s.\n"
                                                          "OpenCASCADE error: %s\n" ),
-                                                      aFootprint->GetReference(), e.GetMessageString() ),
+                                                      aFootprint->GetReference(), OccFailureMessage( e ) ),
                                     RPT_SEVERITY_WARNING );
             }
 
             // Add metallic pin extrusions for through-hole pads
-            if( body->m_standoff > 0 )
+            if( standoff > 0 )
             {
                 try
                 {
@@ -716,7 +725,7 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
                 {
                     m_reporter->Report( wxString::Format( _( "Could not add extruded pins for %s.\n"
                                                              "OpenCASCADE error: %s\n" ),
-                                                          aFootprint->GetReference(), e.GetMessageString() ),
+                                                          aFootprint->GetReference(), OccFailureMessage( e ) ),
                                         RPT_SEVERITY_WARNING );
                 }
             }
@@ -732,7 +741,7 @@ bool EXPORTER_STEP::IsViaHoleOpen( const PCB_VIA& aVia, bool aFillAllVias )
     if( aFillAllVias )
         return false;
 
-    return aVia.GetFillingMode() != FILLING_MODE::FILLED && aVia.GetCappingMode() != CAPPING_MODE::CAPPED;
+    return aVia.ResolveFillingMode() != FILLING_MODE::FILLED && aVia.ResolveCappingMode() != CAPPING_MODE::CAPPED;
 }
 
 
@@ -1546,7 +1555,7 @@ bool EXPORTER_STEP::Export()
     }
     catch( const Standard_Failure& e )
     {
-        wxString errorMsg = e.GetMessageString();
+        wxString errorMsg = OccFailureMessage( e );
         m_reporter->Report( wxString::Format( _( "\nOpenCASCADE error: %s\n" ), errorMsg ),
                             RPT_SEVERITY_ERROR );
 

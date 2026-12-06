@@ -48,6 +48,7 @@ enum PROPERTIES_PANEL_CONTEXT_MENU_IDS
     ID_CTX_ADD_CUSTOM_PROPERTY,
     ID_CTX_REMOVE_FIELD,
     ID_CTX_REMOVE_CUSTOM_PROPERTY,
+    ID_CTX_ASSIGN_PART,
 };
 
 class PROPERTIES_PANEL : public wxPanel
@@ -185,8 +186,7 @@ protected:
 
     /// Not CallAfter(): on macOS the pending-event queue is drained from inside tool events,
     /// where a deferred rebuild would only re-defer itself forever.
-    wxTimer   m_deferredRebuildTimer;
-    SELECTION m_deferredSelection;
+    wxTimer m_deferredRebuildTimer;
 
     wxString m_editingOriginalLabel;
 

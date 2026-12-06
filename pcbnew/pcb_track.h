@@ -126,7 +126,7 @@ public:
     void SetLocalSolderMaskMargin( std::optional<int> aMargin ) { m_solderMaskMargin = aMargin; }
     std::optional<int> GetLocalSolderMaskMargin() const         { return m_solderMaskMargin; }
 
-    int GetSolderMaskExpansion() const;
+    virtual int GetSolderMaskExpansion() const;
 
     // Virtual function
     bool IsOnLayer( PCB_LAYER_ID aLayer ) const override;
@@ -536,27 +536,35 @@ public:
 
     void         SetFrontTentingMode( TENTING_MODE aMode );
     TENTING_MODE GetFrontTentingMode() const;
+    TENTING_MODE ResolveFrontTentingMode() const;
     void         SetBackTentingMode( TENTING_MODE aMode );
     TENTING_MODE GetBackTentingMode() const;
+    TENTING_MODE ResolveBackTentingMode() const;
 
     void          SetFrontCoveringMode( COVERING_MODE aMode );
     COVERING_MODE GetFrontCoveringMode() const;
+    COVERING_MODE ResolveFrontCoveringMode() const;
     void          SetBackCoveringMode( COVERING_MODE aMode );
     COVERING_MODE GetBackCoveringMode() const;
+    COVERING_MODE ResolveBackCoveringMode() const;
 
     void          SetFrontPluggingMode( PLUGGING_MODE aMode );
     PLUGGING_MODE GetFrontPluggingMode() const;
+    PLUGGING_MODE ResolveFrontPluggingMode() const;
     void          SetBackPluggingMode( PLUGGING_MODE aMode );
     PLUGGING_MODE GetBackPluggingMode() const;
+    PLUGGING_MODE ResolveBackPluggingMode() const;
 
     void         SetCappingMode( CAPPING_MODE aMode );
     CAPPING_MODE GetCappingMode() const;
+    CAPPING_MODE ResolveCappingMode() const;
 
     void         SetFillingMode( FILLING_MODE aMode );
     FILLING_MODE GetFillingMode() const;
+    FILLING_MODE ResolveFillingMode() const;
 
     bool IsTented( PCB_LAYER_ID aLayer ) const override;
-    int GetSolderMaskExpansion() const;
+    int  GetSolderMaskExpansion() const override;
 
     PCB_LAYER_ID GetPrincipalLayer() const;
 
@@ -690,9 +698,11 @@ public:
      * Check to see whether the via should have a pad on the specific layer.
      *
      * @param aLayer Layer to check for connectivity
+     * @param aOnlyCheckIfPermitted indicates that the routine should just return whether or not
+     *        a flashed connection is permitted on this layer (without checking for a connection)
      * @return true if connected by pad or track (or optionally zone)
      */
-    bool FlashLayer( int aLayer ) const;
+    bool FlashLayer( int aLayer, bool aOnlyCheckIfPermitted = false ) const;
 
     /**
      * Check to see if the via is present on any of the layers in the set.

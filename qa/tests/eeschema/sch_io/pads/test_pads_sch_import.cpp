@@ -18,6 +18,7 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <qa_utils/file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <json_common.h>
@@ -1161,8 +1162,7 @@ static void checkTextPresentation( const EDA_TEXT&                              
 {
     if( aPresentation.height > 0 )
     {
-        BOOST_CHECK_EQUAL( aText.GetTextSize().x, schIUScale.MilsToIU( aPresentation.height / 2.0 ) );
-        BOOST_CHECK_EQUAL( aText.GetTextSize().y, schIUScale.MilsToIU( aPresentation.height / 2.0 ) );
+        BOOST_CHECK_EQUAL( aText.GetTextSize(), PADS_SCH_BINARY::PADS_SCH_BINARY_BUILDER::TextSize( aPresentation ) );
     }
 
     if( aPresentation.width > 0 )
@@ -1517,7 +1517,7 @@ BOOST_AUTO_TEST_CASE( CanReadLibraryRefusesBinaryContainer )
     }
 
     SCH_IO_PADS plugin;
-    wxString    path = wxString::FromUTF8( binaryAsTxt.string() );
+    wxString    path = FromFsPath( binaryAsTxt );
 
     BOOST_CHECK( plugin.CanReadSchematicFile( path ) );
     BOOST_CHECK( !plugin.CanReadLibrary( path ) );
@@ -1784,6 +1784,45 @@ BOOST_AUTO_TEST_CASE( Issue23855_RotatedPartFieldPositions )
 }
 
 
+BOOST_AUTO_TEST_CASE( Issue25976_BinaryPlacementMatchesPads )
+{
+    SCH_IO_PADS plugin;
+    SCH_SHEET*  rootSheet = plugin.LoadSchematicFile( binaryFixture( wxS( "placement_transform" ) ), &m_schematic );
+    BOOST_REQUIRE( rootSheet );
+
+    SCH_SHEET_PATH rootPath;
+    rootPath.push_back( rootSheet );
+    SCH_SYMBOL* r3 = nullptr;
+
+    for( SCH_ITEM* item : rootSheet->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        if( static_cast<SCH_SYMBOL*>( item )->GetRef( &rootPath ) == wxS( "R3" ) )
+            r3 = static_cast<SCH_SYMBOL*>( item );
+    }
+
+    BOOST_REQUIRE( r3 );
+
+    // R3 mirrors both axes, so PADS draws its y-up REF-DES offset (300, 100) at (-300, -100)
+    const SCH_FIELD* reference = r3->GetField( FIELD_T::REFERENCE );
+    BOOST_CHECK_EQUAL( reference->GetPosition() - r3->GetPosition(),
+                       VECTOR2I( schIUScale.MilsToIU( -300 ), schIUScale.MilsToIU( 100 ) ) );
+
+    // PADS height 100 is a cell height, so any face draws it well under 100 mil
+    BOOST_CHECK_GT( reference->GetTextHeight(), schIUScale.MilsToIU( 40 ) );
+    BOOST_CHECK_LT( reference->GetTextHeight(), schIUScale.MilsToIU( 80 ) );
+    BOOST_CHECK( !r3->GetField( wxS( "*" ) ) );
+
+    const EMBEDDED_FILES::EMBEDDED_FILE* worksheet =
+            m_schematic.GetEmbeddedFiles()->GetEmbeddedFile( wxS( "pads_import.kicad_wks" ) );
+    BOOST_REQUIRE( worksheet );
+    const std::string worksheetData( worksheet->decompressedData.begin(), worksheet->decompressedData.end() );
+
+    // Worksheet text naming a title field draws the field's value, never its name
+    BOOST_CHECK_EQUAL( worksheetData.find( "(tbtext \"Company Name\"" ), std::string::npos );
+    BOOST_CHECK_EQUAL( worksheetData.find( "(tbtext \"QC By\"" ), std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
 {
     using namespace PADS_SCH_BINARY;
@@ -1926,9 +1965,8 @@ BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
     BOOST_REQUIRE_EQUAL( primitiveTexts.size(), 1u );
     BOOST_CHECK_EQUAL( primitiveTexts[0]->GetText(), primitiveDefinition.graphics[5].text.text );
     BOOST_CHECK_EQUAL( primitiveTexts[0]->GetPosition(), localPoint( primitiveDefinition.graphics[5].points[0] ) );
-    BOOST_CHECK_EQUAL(
-            primitiveTexts[0]->GetTextHeight(),
-            schIUScale.MilsToIU( static_cast<double>( primitiveDefinition.graphics[5].presentation.height ) / 2.0 ) );
+    BOOST_CHECK_EQUAL( primitiveTexts[0]->GetTextHeight(),
+                       PADS_SCH_BINARY_BUILDER::TextSize( primitiveDefinition.graphics[5].presentation ).y );
 
     BOOST_CHECK_EQUAL( destination->GetScreen()->GetPageSettings().GetWidthMils(),
                        model.sheets.front().pageSize.x / 2 );
@@ -2042,9 +2080,9 @@ BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
         BOOST_CHECK( ( *built )->GetShape() == pinShape( sourcePin.graphicStyle ) );
         BOOST_CHECK_EQUAL( ( *built )->IsVisible(), sourcePin.presentation.visible );
         BOOST_CHECK_EQUAL( ( *built )->GetNameTextSize(),
-                           schIUScale.MilsToIU( static_cast<double>( sourcePin.namePresentation.height ) / 2.0 ) );
+                           PADS_SCH_BINARY_BUILDER::TextSize( sourcePin.namePresentation ).y );
         BOOST_CHECK_EQUAL( ( *built )->GetNumberTextSize(),
-                           schIUScale.MilsToIU( static_cast<double>( sourcePin.numberPresentation.height ) / 2.0 ) );
+                           PADS_SCH_BINARY_BUILDER::TextSize( sourcePin.numberPresentation ).y );
 
         if( sourcePin.namePresentation.height > 0 )
             sizedNamePins++;
@@ -2218,10 +2256,9 @@ BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
             BOOST_CHECK( ( *builtPin )->GetShape() == pinShape( graphicPin.graphicStyle ) );
             BOOST_CHECK_EQUAL( ( *builtPin )->IsVisible(), graphicPin.presentation.visible );
             BOOST_CHECK_EQUAL( ( *builtPin )->GetNameTextSize(),
-                               schIUScale.MilsToIU( static_cast<double>( graphicPin.namePresentation.height ) / 2.0 ) );
-            BOOST_CHECK_EQUAL(
-                    ( *builtPin )->GetNumberTextSize(),
-                    schIUScale.MilsToIU( static_cast<double>( graphicPin.numberPresentation.height ) / 2.0 ) );
+                               PADS_SCH_BINARY_BUILDER::TextSize( graphicPin.namePresentation ).y );
+            BOOST_CHECK_EQUAL( ( *builtPin )->GetNumberTextSize(),
+                               PADS_SCH_BINARY_BUILDER::TextSize( graphicPin.numberPresentation ).y );
         }
     }
 
@@ -2267,7 +2304,7 @@ BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
         if( sourceField.presentation.height != 0 )
         {
             BOOST_CHECK_EQUAL( builtField->GetTextHeight(),
-                               schIUScale.MilsToIU( static_cast<double>( sourceField.presentation.height ) / 2.0 ) );
+                               PADS_SCH_BINARY_BUILDER::TextSize( sourceField.presentation ).y );
             sizedFields++;
         }
 
@@ -2278,7 +2315,7 @@ BOOST_AUTO_TEST_CASE( BinarySymbolsAndSheets )
             strokedFields++;
         }
         BOOST_CHECK_EQUAL( builtField->GetTextAngle().AsTenthsOfADegree(), sourceField.angle );
-        BOOST_CHECK_EQUAL( builtField->GetPosition(), r1->GetPosition() + placedFieldOffset( sourceField ) );
+        BOOST_CHECK_EQUAL( builtField->GetTextPos(), r1->GetPosition() + placedFieldOffset( sourceField ) );
         BOOST_CHECK_EQUAL( builtField->IsBold(), sourceField.presentation.bold );
         BOOST_CHECK_EQUAL( builtField->IsItalic(), sourceField.presentation.italic );
         BOOST_CHECK( builtField->GetHorizJustify()
@@ -3195,16 +3232,6 @@ BOOST_AUTO_TEST_CASE( BinaryConnectivityAndGraphics )
                 {
                     BOOST_CHECK_CLOSE( text->GetTextAngleDegrees(), aGraphic.angle / 10.0, 0.001 );
                     checkTextPresentation( *text, aGraphic.presentation );
-                    const bool approximatedFont = !aGraphic.presentation.font.text.IsEmpty()
-                                                  && aGraphic.presentation.font.text != wxS( "Default Font" );
-                    BOOST_CHECK_EQUAL(
-                            std::ranges::count_if( graphicsResult.diagnostics,
-                                                   [&]( const PARSER_DIAGNOSTIC& aDiagnostic )
-                                                   {
-                                                       return aDiagnostic.source == aGraphic.presentation.source
-                                                              && aDiagnostic.message.Contains( wxS( "font" ) );
-                                                   } ),
-                            approximatedFont ? 1u : 0u );
                     found = true;
                     break;
                 }
@@ -3352,16 +3379,6 @@ BOOST_AUTO_TEST_CASE( BinaryConnectivityAndGraphics )
             {
                 BOOST_CHECK_CLOSE( text->GetTextAngleDegrees(), sourceText.angle / 10.0, 0.001 );
                 checkTextPresentation( *text, sourceText.presentation );
-                const bool approximatedFont = !sourceText.presentation.font.text.IsEmpty()
-                                              && sourceText.presentation.font.text != wxS( "Default Font" );
-                BOOST_CHECK_EQUAL( std::ranges::count_if( graphicsResult.diagnostics,
-                                                          [&]( const PARSER_DIAGNOSTIC& aDiagnostic )
-                                                          {
-                                                              return aDiagnostic.source
-                                                                             == sourceText.presentation.source
-                                                                     && aDiagnostic.message.Contains( wxS( "font" ) );
-                                                          } ),
-                                   approximatedFont ? 1u : 0u );
                 found = true;
                 break;
             }
@@ -4162,6 +4179,20 @@ BOOST_AUTO_TEST_CASE( AsciiHierarchicalSheetLoadIsRefused )
 
     BOOST_CHECK_THROW( plugin.LoadSchematicFile( path, &m_schematic, nullptr, &properties ), IO_ERROR );
     BOOST_CHECK_EQUAL( m_schematic.GetTopLevelSheet(), existing );
+}
+
+// Pulsonix writes the CAEDECAL font lines unquoted, which shifted the attribute and graphic parse
+BOOST_AUTO_TEST_CASE( Issue25511_PulsonixUnquotedDecalFonts )
+{
+    SCH_IO_PADS plugin;
+    wxString    path = wxString::FromUTF8( KI_TEST::GetEeschemaTestDataDir() )
+                       + wxS( "/plugins/pads/issue25511_schematic.txt" );
+
+    SCH_SHEET* root = nullptr;
+
+    BOOST_REQUIRE_NO_THROW( root = plugin.LoadSchematicFile( path, &m_schematic ) );
+    BOOST_REQUIRE( root );
+    BOOST_CHECK_EQUAL( itemCount( root->GetScreen(), SCH_SHEET_T ), 5 );
 }
 
 

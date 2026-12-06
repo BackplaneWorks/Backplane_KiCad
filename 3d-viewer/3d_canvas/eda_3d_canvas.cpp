@@ -29,7 +29,7 @@
 #include <fmt/format.h>
 
 #include <api/api_utils.h>
-#include <api/common/commands/cross_probe_commands.pb.h>
+#include <api/internal/cross_probe_commands.pb.h>
 
 #include "../common_ogl/ogl_utils.h"
 #include "eda_3d_canvas.h"
@@ -213,7 +213,7 @@ void EDA_3D_CANVAS::releaseOpenGL()
     if( m_glRC )
     {
         GL_CONTEXT_MANAGER* gl_mgr = Pgm().GetGLContextManager();
-        wxASSERT( gl_mgr );
+        wxCHECK2( gl_mgr, return );
 
         if( gl_mgr )
         {
@@ -325,11 +325,7 @@ bool  EDA_3D_CANVAS::initializeOpenGL()
         }
     }
 
-#if wxCHECK_VERSION( 3, 3, 3 )
-    wxGLCanvas::SetSwapInterval( -1 );
-#else
     GL_UTILS::SetSwapInterval( this, -1 );
-#endif
 
     m_is_opengl_initialized = true;
 
@@ -362,6 +358,11 @@ void EDA_3D_CANVAS::ReloadRequest( BOARD* aBoard , S3D_CACHE* aCachePointer )
         m_boardAdapter.SetBoard( aBoard );
 
     m_boardAdapter.ReloadColorSettings();
+
+    m_currentRollOverItem = nullptr;
+
+    if( m_3d_render_opengl )
+        m_3d_render_opengl->SetCurrentRollOverItem( nullptr );
 
     if( m_3d_render )
         m_3d_render->ReloadRequest();
@@ -1259,19 +1260,21 @@ void EDA_3D_CANVAS::OnLeftUp( wxMouseEvent& event )
         // kind of frame has ExpressMail stuff
         if( EDA_3D_VIEWER_FRAME* frame = dynamic_cast<EDA_3D_VIEWER_FRAME*>( wxGetTopLevelParent( this ) ) )
         {
-            kiapi::common::commands::SyncSelection sync;
+            kiapi::internal::SyncSelection sync;
 
             if( footprint )
                 sync.add_items()->mutable_footprint()->set_reference( footprint->GetReference().ToUTF8() );
 
-            sync.set_mode( kiapi::common::commands::SyncSelectionMode::SSM_ITEMS_ONLY );
-            sync.set_context( kiapi::common::commands::SyncSelectionContext::SSC_IMPLICIT );
+            sync.set_mode( kiapi::internal::SyncSelectionMode::SSM_ITEMS_ONLY );
+            sync.set_context( kiapi::internal::SyncSelectionContext::SSC_IMPLICIT );
 
             std::string payload;
-            kiapi::common::PackKiwayApiMessage( sync, payload );
 
-            frame->Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SELECTION, payload, frame );
-            frame->Kiway().ExpressMail( FRAME_SCH, MAIL_SELECTION, payload, frame );
+            if( kiapi::common::PackKiwayApiMessage( sync, payload ) )
+            {
+                frame->Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SELECTION, payload, frame );
+                frame->Kiway().ExpressMail( FRAME_SCH, MAIL_SELECTION, payload, frame );
+            }
         }
     }
 

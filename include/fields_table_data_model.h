@@ -540,6 +540,16 @@ public:
     }
 
 
+    /// Every member of the row's group, including those a collapsed real parent row hides
+    const std::vector<ITEM_TYPE>& GetRowGroupItems( int aRow ) const
+    {
+        static const std::vector<ITEM_TYPE> empty;
+
+        wxCHECK( aRow >= 0 && aRow < (int) m_rows.size(), empty );
+        return m_rows[aRow].m_items;
+    }
+
+
     /**
      * Go through and revert all the fields in the row to their live values from the item (symbol/footprint/etc).
      *
@@ -708,6 +718,7 @@ public:
                     else if( ColIsComputed( aCol ) )
                     {
                         itemFieldValue = getFieldResolvedLiveValue( item, m_cols[aCol].m_fieldName );
+                        FinalizeTextVarExpansion( itemFieldValue, FOR_GUI );
                     }
                     // We have a field that contains both non-variable text and a variable
                     else if( IsGeneratedValue( itemFieldValue ) )
@@ -715,6 +726,7 @@ public:
                         // Resolve variables in the un-applied value using the parent symbol and instance
                         // data.
                         itemFieldValue = resolveTextVars( item, itemFieldValue );
+                        FinalizeTextVarExpansion( itemFieldValue, FOR_GUI );
                     }
                 }
 
@@ -968,7 +980,7 @@ protected:
     // Used for sorting items that are grouped within a single row by their item identifiers.
     virtual bool cmpRowItems( const ITEM_TYPE& lhItem, const ITEM_TYPE& rhItem )
     {
-        int cmp = StrNumCmp( getItemIdentifier( lhItem ), getItemIdentifier( rhItem ), true );
+        int cmp = StrNumCmp( getItemIdentifier( lhItem ), getItemIdentifier( rhItem ), CMP_T::IGNORE_CASE );
 
         // Duplicate removal only merges neighbours, so each channel's units must sort together
         return cmp != 0 ? cmp < 0 : getItemRefSuffix( lhItem ) < getItemRefSuffix( rhItem );

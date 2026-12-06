@@ -73,6 +73,11 @@ set( QA_EESCHEMA_SRCS
     sch_io/easyeda/test_easyeda_sch_import.cpp
     sch_io/orcad/test_orcad_sch_import.cpp
     sch_io/cadstar/test_issue14447_arc_connection.cpp
+    sch_io/cadstar/test_issue26025_pin_renumber.cpp
+    sch_io/cadstar/test_issue26030_net_label_split.cpp
+    sch_io/cadstar/test_issue26031_wire_over_pin.cpp
+    sch_io/test_sch_io_cancel.cpp
+    sch_io/kicad_sexpr/test_sch_io_kicad_sexpr_leak_cache.cpp
 
     erc/test_erc_annotation.cpp
     erc/test_erc_empty_label.cpp
@@ -109,6 +114,7 @@ set( QA_EESCHEMA_SRCS
     erc/test_erc_net_chain_pin_to_pin.cpp
     erc/test_erc_pin_context.cpp
     erc/test_erc_power_pin_marker_location.cpp
+    erc/test_erc_lib_part_not_released.cpp
     erc/test_erc_lib_symbol_mismatch.cpp
     erc/test_erc_lib_symbol_field_position.cpp
     erc/test_erc_footprint_filters.cpp
@@ -120,6 +126,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24314_power_flag_designators.cpp
     test_annotation_units_integration.cpp
     test_connectivity_algo.cpp
+    test_lib_symbol_jumper_pins.cpp
     test_connectivity_bus.cpp
     test_connectivity_facade.cpp
     test_connectivity_navigation.cpp
@@ -163,6 +170,7 @@ set( QA_EESCHEMA_SRCS
     test_issue24290_local_labels_across_top_sheets.cpp
     test_issue24217_cli_variant_export.cpp
     test_issue24409_cli_hierarchical_instances.cpp
+    test_issue25978_operating_point_voltages.cpp
     test_issue24760_plot_page_numbers.cpp
     test_issue24858_variant_persistence.cpp
     test_issue24915_job_variant_fields.cpp
@@ -216,12 +224,16 @@ set( QA_EESCHEMA_SRCS
     test_bus_parsing.cpp
     test_sch_differ.cpp
     test_sch_merge_applier.cpp
+    test_mdw_placed_parts.cpp
+    test_mdw_workspace_row_item.cpp
+    test_sym_digest.cpp
     test_sym_lib_differ.cpp
     test_label_bus_connectivity.cpp
     test_label_bounding_box.cpp
     test_lib_part.cpp
     test_issue23743_sync_derived_fields.cpp
     test_ee_grid_helper.cpp
+    test_ee_snap_pipeline.cpp
     test_netlist_exporter_kicad.cpp
     test_issue24330_netlist_pin_truncation.cpp
     test_ee_item.cpp
@@ -232,6 +244,7 @@ set( QA_EESCHEMA_SRCS
     test_history_autosave_legacy.cpp
     test_sch_api_enums.cpp
     test_sch_api_handler.cpp
+    test_sch_api_annotation.cpp
     test_sch_api_hittest.cpp
     test_sch_api_proto.cpp
     test_sch_commit.cpp
@@ -268,6 +281,7 @@ set( QA_EESCHEMA_SRCS
     test_sch_ellipse_roundtrip.cpp
     test_project_name_instances.cpp
     test_legacy_load.cpp
+    test_outdated_symbols.cpp
     test_symbol_library_adapter.cpp
     test_symbol_library_manager.cpp
     test_symbol_editor_tabs.cpp
@@ -277,6 +291,7 @@ set( QA_EESCHEMA_SRCS
     test_pin_stacked_layout.cpp
     test_pin_text_overlap.cpp
     test_pin_number_default_style_clearance.cpp
+    test_pin_number_display.cpp
     test_remote_symbol_download_security.cpp
     test_remote_symbol_import.cpp
     test_remote_symbol_load_from_payload.cpp

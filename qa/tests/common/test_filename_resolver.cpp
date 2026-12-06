@@ -23,10 +23,12 @@
  */
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <qa_utils/env_var_utils.h>
 #include <qa_utils/file_utils.h>
 
 // Code under test
 #include <filename_resolver.h>
+#include <gestfich.h>
 #include <search_stack.h>
 
 #include <wx/filename.h>
@@ -48,13 +50,13 @@ BOOST_AUTO_TEST_CASE( ResolveAbsoluteAndWorkingPath )
 
     FILENAME_RESOLVER resolver;
 
-    wxString   absFile = wxString::FromUTF8( file.string() );
+    wxString   absFile = FromFsPath( file );
     wxString   resolved = resolver.ResolvePath( absFile, wxEmptyString, {} );
     wxFileName fn( absFile );
     fn.Normalize( wxPATH_NORM_ABSOLUTE | wxPATH_NORM_DOTS );
     BOOST_CHECK_EQUAL( resolved, fn.GetFullPath() );
 
-    wxString working = wxString::FromUTF8( work.string() );
+    wxString working = FromFsPath( work );
     wxString relResolved = resolver.ResolvePath( wxS( "model.txt" ), working, {} );
     BOOST_CHECK_EQUAL( relResolved, fn.GetFullPath() );
 }
@@ -76,11 +78,11 @@ BOOST_AUTO_TEST_CASE( ResolveAliasAndErrors )
 
     // canonical ALIAS:path format (no leading colon)
     wxString resolved = resolver.ResolvePath( wxS( "ALIAS:a.txt" ), wxEmptyString, {} );
-    BOOST_CHECK_EQUAL( resolved, wxString::FromUTF8( file.string() ) );
+    BOOST_CHECK_EQUAL( resolved, FromFsPath( file ) );
 
     // legacy :ALIAS:path format (leading colon)
     wxString resolvedLeadingColon = resolver.ResolvePath( wxS( ":ALIAS:a.txt" ), wxEmptyString, {} );
-    BOOST_CHECK_EQUAL( resolvedLeadingColon, wxString::FromUTF8( file.string() ) );
+    BOOST_CHECK_EQUAL( resolvedLeadingColon, FromFsPath( file ) );
 
     // unknown alias returns empty
     wxString missing = resolver.ResolvePath( wxS( "MISSING:a.txt" ), wxEmptyString, {} );
@@ -103,7 +105,7 @@ BOOST_AUTO_TEST_CASE( ShortenPathRoundTrip )
     sp.m_Pathvar = tempDir.PathStr();
     resolver.UpdatePathList( { sp } );
 
-    wxString full = wxString::FromUTF8( file.string() );
+    wxString full = FromFsPath( file );
     wxString shortened = resolver.ShortenPath( full );
 
     // ShortenPath produces ${ALIAS}/path for user-defined aliases
@@ -115,6 +117,87 @@ BOOST_AUTO_TEST_CASE( ShortenPathRoundTrip )
     fn.Normalize( wxPATH_NORM_ABSOLUTE | wxPATH_NORM_DOTS );
     BOOST_CHECK_EQUAL( resolvedBack, fn.GetFullPath() );
 }
+
+// A path that names a search path's folder in another letter case on a case-insensitive volume is shortened too,
+// unless another search path matches it exactly
+BOOST_AUTO_TEST_CASE( ShortenPathIgnoresVolumeCase )
+{
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "fnres_shorten_case" );
+
+    const fs::path  models = tempDir.CreateChildDir( "Models" );
+    const fs::path  other = tempDir.Path() / "models";
+    std::error_code ec;
+
+    // A link stands in for the folder where the volume is case-sensitive
+    if( !fs::exists( other ) )
+    {
+        fs::create_directory_symlink( models, other, ec );
+
+        if( ec )
+        {
+            BOOST_TEST_MESSAGE( "Cannot create a link here: " << ec.message() );
+            return;
+        }
+    }
+
+    FILENAME_RESOLVER resolver;
+
+    SEARCH_PATH library;
+    library.m_Alias = wxS( "MYLIB" );
+    library.m_Pathvar = FromFsPath( models );
+    resolver.UpdatePathList( { library } );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR libraryEnv( library.m_Alias, std::nullopt );
+
+    BOOST_CHECK_EQUAL( resolver.ShortenPath( FromFsPath( other / "part.step" ) ), wxString( "${MYLIB}/part.step" ) );
+
+    SEARCH_PATH root;
+    root.m_Alias = wxS( "ROOT" );
+    root.m_Pathvar = tempDir.PathStr();
+    resolver.UpdatePathList( { library, root } );
+
+    BOOST_CHECK_EQUAL( resolver.ShortenPath( FromFsPath( other / "part.step" ) ),
+                       wxString( "${ROOT}/models/part.step" ) );
+
+    // An alias whose variable now names another folder cannot vouch for a differently spelled path
+    SEARCH_PATH moved;
+    moved.m_Alias = wxS( "KICAD_QA_MOVED_MODELS" );
+    moved.m_Pathvar = FromFsPath( models );
+    resolver.UpdatePathList( { moved } );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR movedEnv( moved.m_Alias, tempDir.CreateChildDirStr( "Vendor" ) );
+    const wxString                  shortened = resolver.ShortenPath( FromFsPath( other / "part.step" ) );
+
+    wxString unshortened = FromFsPath( other / "part.step" );
+    unshortened.Replace( wxS( "\\" ), wxS( "/" ) );
+
+    BOOST_CHECK_EQUAL( shortened, unshortened );
+
+    movedEnv.SetValue( FromFsPath( models ) );
+    BOOST_CHECK_EQUAL( resolver.ShortenPath( FromFsPath( other / "part.step" ) ),
+                       wxString( "${KICAD_QA_MOVED_MODELS}/part.step" ) );
+
+    // A relative override names the folder only from wherever the board happens to be opened
+    std::error_code relEc;
+    const fs::path  relative = fs::relative( models, fs::current_path(), relEc );
+
+    if( !relEc && !relative.empty() )
+    {
+        movedEnv.SetValue( FromFsPath( relative ) );
+        BOOST_CHECK_EQUAL( resolver.ShortenPath( FromFsPath( other / "part.step" ) ), unshortened );
+    }
+
+    // On a case-sensitive volume a folder spelled only in other letter case is another folder
+    const fs::path upper = tempDir.Path() / "MODELS";
+    fs::create_directory( upper, relEc );
+
+    if( !fs::equivalent( upper, models, relEc ) && !relEc )
+    {
+        movedEnv.SetValue( FromFsPath( upper ) );
+        BOOST_CHECK_EQUAL( resolver.ShortenPath( FromFsPath( other / "part.step" ) ), unshortened );
+    }
+}
+
 
 // Backward compatibility: files saved by older KiCad versions with :ALIAS:path format
 // for user-defined aliases must still resolve correctly.
@@ -134,7 +217,7 @@ BOOST_AUTO_TEST_CASE( ResolveBackCompatColonAlias )
 
     // :MYLIB:model.wrl is the legacy format produced by KiCad before e7d6c84aef
     wxString resolved = resolver.ResolvePath( wxS( ":MYLIB:model.wrl" ), wxEmptyString, {} );
-    wxFileName fn( wxString::FromUTF8( file.string() ) );
+    wxFileName fn( FromFsPath( file ) );
     fn.Normalize( wxPATH_NORM_ABSOLUTE | wxPATH_NORM_DOTS );
     BOOST_CHECK_EQUAL( resolved, fn.GetFullPath() );
 }
@@ -154,17 +237,17 @@ BOOST_AUTO_TEST_CASE( RelativePathResolution )
     SEARCH_STACK stack;
     stack.AddPaths( tempDir.PathStr() );
 
-    wxString rel = stack.FilenameWithRelativePathInSearchList( wxString::FromUTF8( file.string() ),
+    wxString rel = stack.FilenameWithRelativePathInSearchList( FromFsPath( file ),
                                                                tempDir.PathStr() );
-    BOOST_CHECK_EQUAL( rel, wxString::FromUTF8( ( fs::path( "sub" ) / "f.txt" ).string() ) );
+    BOOST_CHECK_EQUAL( rel, FromFsPath( fs::path( "sub" ) / "f.txt" ) );
 
     KI_TEST::SCOPED_TEMP_DIR outsideDir( "ss_outside" );
     fs::path                 outside = outsideDir.Path() / "outside.txt";
     std::ofstream( outside.string() ) << "dummy";
 
-    wxString full = stack.FilenameWithRelativePathInSearchList( wxString::FromUTF8( outside.string() ),
+    wxString full = stack.FilenameWithRelativePathInSearchList( FromFsPath( outside ),
                                                                 tempDir.PathStr() );
-    BOOST_CHECK_EQUAL( full, wxString::FromUTF8( outside.string() ) );
+    BOOST_CHECK_EQUAL( full, FromFsPath( outside ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

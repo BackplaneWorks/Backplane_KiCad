@@ -874,7 +874,9 @@ void SCH_SYMBOL::Serialize( google::protobuf::Any& aContainer ) const
 {
     kiapi::schematic::types::SchematicSymbolInstance symbol;
     Serialize( symbol );
-    aContainer.PackFrom( symbol );
+
+    if( !aContainer.PackFrom( symbol ) )
+        wxFAIL_MSG( wxT( "Failed to pack SCH_SYMBOL" ) );
 }
 
 
@@ -1266,6 +1268,7 @@ void SCH_SYMBOL::updatePins()
         ii->second.erase( it );
         pin->GetAlternates() = libPin->GetAlternates();
         pin->SetLibPin( libPin );
+        pin->SetCustomProperties( libPin->GetCustomProperties() );
         pin->SetPosition( libPin->GetPosition() );
         pin->SetUnit( libPin->GetUnit() );
         pin->SetBodyStyle( libPin->GetBodyStyle() );
@@ -3148,7 +3151,10 @@ bool SCH_SYMBOL::ResolveTextVar( const SCH_SHEET_PATH* aPath, wxString* token, c
         embeddedFilesStack.push_back( schematic->GetEmbeddedFiles() );
 
         if( m_part )
+        {
+            m_part->AppendParentEmbeddedFiles( embeddedFilesStack );
             embeddedFilesStack.push_back( m_part->GetEmbeddedFiles() );
+        }
 
         simLibMgr.SetFilesStack( std::move( embeddedFilesStack ) );
 
@@ -5108,8 +5114,10 @@ std::unordered_set<wxString> SCH_SYMBOL::GetComponentClassNames( const SCH_SHEET
                 {
                     if( field.GetUntranslatedName() == wxT( "Component Class" ) )
                     {
-                        if( field.GetShownText( aPath, INTERNAL ) != wxEmptyString )
-                            componentClass.insert( field.GetShownText( aPath, INTERNAL, aVariantName ) );
+                        const wxString classname = field.GetShownText( aPath, INTERNAL, aVariantName );
+
+                        if( classname != wxEmptyString )
+                            componentClass.insert( classname );
                     }
                 }
             };
@@ -5121,9 +5129,7 @@ std::unordered_set<wxString> SCH_SYMBOL::GetComponentClassNames( const SCH_SHEET
     for( const SCH_RULE_AREA* ruleArea : m_rule_areas_cache )
     {
         for( const SCH_DIRECTIVE_LABEL* label : ruleArea->GetDirectives() )
-        {
             getComponentClassFields( label->GetFields() );
-        }
     }
 
     return componentClass;

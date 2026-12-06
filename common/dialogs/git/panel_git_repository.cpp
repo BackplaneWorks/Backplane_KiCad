@@ -36,6 +36,8 @@ PANEL_GIT_REPOSITORY::PANEL_GIT_REPOSITORY( wxWindow* aParent, GIT_ADVANCED_DIAL
         m_dialog( aDialog ),
         m_frame( aFrame )
 {
+    m_configQuery.OnWait( m_dialog->ReadWaitHandler() );
+
     m_repoUserName->SetEditable( false );
     m_repoUserEmail->SetEditable( false );
     m_identityNote->SetLabel( _( "Edits apply to this repository only." ) );
@@ -66,8 +68,7 @@ void PANEL_GIT_REPOSITORY::Populate()
                 if( !m_dialog->SessionStillCurrent() )
                     return;
 
-                GitUserConfig config =
-                        KIGIT::ResolveGitIdentity( *identity, Pgm().GetCommonSettings()->m_Git, wxGetUserName() );
+                GitUserConfig config = KIGIT::PrefillAuthor( *identity );
                 m_repoUserName->ChangeValue( config.authorName );
                 m_repoUserEmail->ChangeValue( config.authorEmail );
             } );

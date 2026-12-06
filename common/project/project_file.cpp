@@ -25,15 +25,18 @@
 #include <project/tuning_profiles.h>
 #include <settings/json_settings_internals.h>
 #include <project/project_file.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <remote_provider_utils.h>
 #include <jobs/job_export_pcb_idf.h>
 #include <project/board_project_settings_params.h>
 #include <settings/common_settings.h>
 #include <settings/parameters.h>
 #include <wildcards_and_files_ext.h>
-#include <project/project_file.h>
 #include <wx/config.h>
 #include <wx/filename.h>
 #include <wx/log.h>
+
+#include <set>
 
 
 ///! Update the schema version whenever a migration is required
@@ -49,12 +52,80 @@ PROJECT_FILE::PROJECT_FILE( const wxString& aFullPath ) :
         m_topLevelSheets(),
         m_boards(),
         m_project( nullptr ),
-        m_wasMigrated( false )
+        m_wasMigrated( false ),
+        m_topLevelSheetsChanged( false )
 {
     // Keep old files around
     m_deleteLegacyAfterMigration = false;
 
+    // A shared project file changes only with the user's own edits
+    m_writeImplicitly = false;
+
     m_params.emplace_back( new PARAM_LIST<FILE_INFO_PAIR>( "sheets", &m_sheets, {} ) );
+
+    // Registered unconditionally so the workspace binding round-trips whether or not the framework is enabled
+    m_params.emplace_back( new PARAM<wxString>( "workspace.backend", &m_WorkspaceBackend, wxS( "" ) ) );
+    m_params.emplace_back( new PARAM<wxString>( "workspace.workspace_id", &m_WorkspaceId, wxS( "" ) ) );
+    m_params.emplace_back( new PARAM<wxString>( "workspace.binding", &m_WorkspaceBinding, wxS( "" ) ) );
+
+    m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "workspace.library_sources",
+            [&]() -> nlohmann::json
+            {
+                nlohmann::json ret = nlohmann::json::array();
+
+                for( const MDW_LIBRARY_REQUIREMENT& source : m_WorkspaceLibrarySources )
+                {
+                    nlohmann::json entry = { { "id", source.id },
+                                             { "backend_id", source.backend_id },
+                                             { "locator", MDW_LIBRARY_SOURCES::StripCredentials( source.locator ) },
+                                             { "name", source.name },
+                                             { "prefix", source.prefix } };
+
+                    if( !source.pin.token.IsEmpty() )
+                        entry["pin"] = { { "token", source.pin.token }, { "label", source.pin.label } };
+
+                    ret.push_back( entry );
+                }
+
+                return ret;
+            },
+            [&]( const nlohmann::json& aJson )
+            {
+                m_WorkspaceLibrarySources.clear();
+
+                if( !aJson.is_array() )
+                    return;
+
+                std::set<std::pair<wxString, wxString>> seen;
+
+                for( const nlohmann::json& entry : aJson )
+                {
+                    if( !entry.is_object() )
+                        continue;
+
+                    MDW_LIBRARY_REQUIREMENT source;
+                    source.id = RemoteProviderJsonString( entry, "id" );
+                    source.backend_id = RemoteProviderJsonString( entry, "backend_id" );
+                    source.locator =
+                            MDW_LIBRARY_SOURCES::StripCredentials( RemoteProviderJsonString( entry, "locator" ) );
+                    source.name = RemoteProviderJsonString( entry, "name" );
+                    source.prefix = RemoteProviderJsonString( entry, "prefix" );
+
+                    if( auto pin = entry.find( "pin" ); pin != entry.end() && pin->is_object() )
+                    {
+                        source.pin.token = RemoteProviderJsonString( *pin, "token" );
+                        source.pin.label = RemoteProviderJsonString( *pin, "label" );
+                    }
+
+                    if( source.backend_id.IsEmpty() || source.locator.IsEmpty()
+                        || !seen.emplace( source.backend_id, source.locator ).second )
+                    {
+                        continue;
+                    }
+
+                    m_WorkspaceLibrarySources.push_back( source );
+                }
+            }, nlohmann::json::array() ) );
 
     m_params.emplace_back( new PARAM_LIST<TOP_LEVEL_SHEET_INFO>( "schematic.top_level_sheets",
             &m_topLevelSheets, {} ) );
@@ -628,11 +699,14 @@ bool PROJECT_FILE::MigrateFromLegacy( wxConfigBase* aCfg )
     fromLegacy<int>( aCfg, "DimensionUnits",     bp + "defaults.dimension_units" );
     fromLegacy<int>( aCfg, "DimensionPrecision", bp + "defaults.dimension_precision" );
 
-    std::string sev = bp + "rule_severities";
+    std::string sev = bp + "rule_severities.";
 
     fromLegacy<bool>( aCfg, "RequireCourtyardDefinitions", sev + "legacy_no_courtyard_defined" );
 
     fromLegacy<bool>( aCfg, "ProhibitOverlappingCourtyards", sev + "legacy_courtyards_overlap" );
+
+    // 5.1 and earlier always kept external zone fillets
+    Set( bp + "zones_allow_external_fillets", true );
 
     {
         int      idx     = 1;
@@ -821,7 +895,15 @@ bool PROJECT_FILE::MigrateFromLegacy( wxConfigBase* aCfg )
 
 bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
 {
+    std::vector<TOP_LEVEL_SHEET_INFO> previousSheets = m_topLevelSheets;
     bool success = JSON_SETTINGS::LoadFromFile( aDirectory );
+
+    m_topLevelSheetsChanged = false;
+
+    // Each copy's items and bases live in its local settings; a shared file's would be a teammate's, so
+    // the next write drops them
+    eraseKey( "workspace.items" );
+    eraseKey( "workspace.bases" );
 
     if( success )
     {
@@ -838,7 +920,8 @@ bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
 
             m_topLevelSheets.push_back( std::move( defaultSheet ) );
 
-            // Mark as migrated so it will be saved with the new format
+            // Like a schema migration, this reaches the file with the next real change
+            Set( "schematic.top_level_sheets", nlohmann::json( m_topLevelSheets ) );
             m_wasMigrated = true;
 
             wxLogTrace( traceSettings, wxT( "PROJECT_FILE: Migrated old single-root format to top_level_sheets" ) );
@@ -878,6 +961,9 @@ bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
                 }
             }
         }
+
+        // A first read, or one over a list never written, has nothing to differ from
+        m_topLevelSheetsChanged = !previousSheets.empty() && m_topLevelSheets != previousSheets;
     }
 
     return success;
@@ -896,24 +982,27 @@ bool PROJECT_FILE::Store()
 
 bool PROJECT_FILE::SaveToFile( const wxString& aDirectory, bool aForce )
 {
-    wxASSERT( m_project );
+    wxCHECK( m_project, false );
 
     Set( "meta.filename", m_project->GetProjectName() + "." + FILEEXT::ProjectFileExtension );
-
-    // Even if parameters were not modified, we should resave after migration
-    bool force = aForce || m_wasMigrated;
 
     // If we're actually going ahead and doing the save, the flag that keeps code from doing the
     // save should be cleared at this.
     m_wasMigrated = false;
 
-    return JSON_SETTINGS::SaveToFile( aDirectory, force );
+    bool saved = JSON_SETTINGS::SaveToFile( aDirectory, aForce );
+
+    // The file now holds the list in memory, so a change read before is settled
+    if( saved )
+        m_topLevelSheetsChanged = false;
+
+    return saved;
 }
 
 
 std::string PROJECT_FILE::SerializeToString()
 {
-    wxASSERT( m_project );
+    wxCHECK( m_project, "" );
 
     Set( "meta.filename", m_project->GetProjectName() + "." + FILEEXT::ProjectFileExtension );
 

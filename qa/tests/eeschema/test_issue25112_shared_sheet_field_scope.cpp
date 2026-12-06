@@ -548,7 +548,7 @@ BOOST_FIXTURE_TEST_CASE( RenamingAndDeletingVariantsRetargetsPendingEdits, ISSUE
     model->SetCurrentVariant( wxS( "A" ) );
     model->SetValue( m_row, m_col, wxS( "A staged" ) );
     model->RenameStoredVariant( wxS( "A" ), wxS( "Renamed" ) );
-    m_schematic->RenameVariant( wxS( "A" ), wxS( "Renamed" ) );
+    m_schematic->RenameVariant( wxS( "A" ), wxS( "Renamed" ), nullptr );
     BOOST_CHECK_EQUAL( model->GetCurrentVariant(), wxS( "Renamed" ) );
     BOOST_CHECK_EQUAL( model->GetValue( m_row, m_col ), wxS( "A staged" ) );
 
@@ -556,7 +556,7 @@ BOOST_FIXTURE_TEST_CASE( RenamingAndDeletingVariantsRetargetsPendingEdits, ISSUE
     model->SetCurrentVariant( wxS( "Deleted" ) );
     model->SetValue( m_row, m_col, wxS( "discarded" ) );
     model->DeleteStoredVariant( wxS( "Deleted" ) );
-    m_schematic->DeleteVariant( wxS( "Deleted" ) );
+    m_schematic->DeleteVariant( wxS( "Deleted" ), nullptr );
     model->SetCurrentVariant( wxS( "Renamed" ) );
     Apply( *model );
 
@@ -802,6 +802,15 @@ BOOST_AUTO_TEST_CASE( MixedVariablesResolveStagedFieldsAndLiveFallbacks )
     BOOST_CHECK( m_model.Export( BOM_FMT_PRESET() ).Contains( expected ) );
     BOOST_CHECK_EQUAL( m_symbol.GetValueField().GetText(), wxS( "live" ) );
     BOOST_CHECK_EQUAL( m_symbol.GetField( wxS( "PartNumber" ) )->GetText(), wxS( "old part" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( EscapedExpressionsRemainLiteralInDisplayAndExport )
+{
+    m_model.SetValue( 0, 3, wxS( "Literal \\@{1+2}, evaluated @{1+2}" ) );
+    const wxString expected = wxS( "Literal @{1+2}, evaluated 3" );
+    BOOST_CHECK_EQUAL( m_model.GetResolvedValue( 0, 3 ), expected );
+    BOOST_CHECK( m_model.Export( BOM_FMT_PRESET() ).Contains( expected ) );
 }
 
 

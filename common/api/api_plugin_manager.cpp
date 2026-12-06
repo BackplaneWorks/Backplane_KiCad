@@ -23,6 +23,7 @@
 #include <algorithm>
 
 #include <env_vars.h>
+#include <common.h>
 #include <fmt/format.h>
 #include <wx/dir.h>
 #include <wx/log.h>
@@ -135,8 +136,29 @@ static void reportPluginLoadMessage( REPORTER* aReporter, const wxString& aPlugi
 }
 
 
+static wxString combineOutputStreams( const wxString& aOutput, const wxString& aError )
+{
+    wxString output = aOutput;
+    output.Trim();
+    output.Trim( false );
+
+    wxString error = aError;
+    error.Trim();
+    error.Trim( false );
+
+    if( output.IsEmpty() )
+        return error;
+
+    if( error.IsEmpty() )
+        return output;
+
+    output << '\n' << error;
+    return output;
+}
+
+
 static void reportPluginActionResult( REPORTER* aReporter, const wxString& aActionName,
-                                      int aRetVal, const wxString& aError )
+                                      int aRetVal, const wxString& aOutput, const wxString& aError )
 {
     wxString trimmedError = aError;
     trimmedError.Trim();
@@ -148,8 +170,10 @@ static void reportPluginActionResult( REPORTER* aReporter, const wxString& aActi
         error.SetTitle( wxString::Format( _( "Plugin action '%s'" ), aActionName ) );
         error.SetDescription( wxString::Format( _( "exited with code %d" ), aRetVal ) );
 
-        if( !trimmedError.IsEmpty() )
-            error.SetDebugText( trimmedError );
+        wxString detail = combineOutputStreams( aOutput, aError );
+
+        if( !detail.IsEmpty() )
+            error.SetDebugText( detail );
 
         if( aReporter )
             aReporter->Report( error );
@@ -280,7 +304,7 @@ void API_PLUGIN_MANAGER::ReloadPlugins( std::optional<wxString> aDirectoryToScan
         const ENV_VAR_MAP& env = Pgm().GetLocalEnvVariables();
 
         if( std::optional<wxString> v = ENV_VAR::GetVersionedEnvVarValue( env, wxT( "3RD_PARTY" ) ) )
-            thirdPartyPath = *v;
+            thirdPartyPath = ExpandEnvVarSubstitutions( *v, nullptr );
         else
             thirdPartyPath = PATHS::GetDefault3rdPartyPath();
 
@@ -334,6 +358,10 @@ bool API_PLUGIN_MANAGER::RecreatePluginEnvironment( const wxString& aIdentifier 
     wxCHECK( plugin, false );
 
     if( plugin->Runtime().type != PLUGIN_RUNTIME_TYPE::PYTHON )
+        return false;
+
+    // Keep the old environment when there is nothing to rebuild it with
+    if( Pgm().GetCommonSettings()->m_Api.python_interpreter.IsEmpty() )
         return false;
 
     std::optional<wxString> env = PYTHON_MANAGER::GetPythonEnvironment( plugin->Identifier() );
@@ -406,7 +434,16 @@ void API_PLUGIN_MANAGER::HandlePythonInterpreterChanged()
             continue;
 
         if( !PYTHON_MANAGER::IsVenvStale( *env, Pgm().GetCommonSettings()->m_Api.python_interpreter ) )
+        {
+            // A plugin skipped for want of an interpreter has no environment yet, so build it now
+            if( !m_readyPlugins.contains( plugin->Identifier() ) && !m_busyPlugins.contains( plugin->Identifier() )
+                && queuePluginDependencies( *plugin ) )
+            {
+                addedAnyJobs = true;
+            }
+
             continue;
+        }
 
         m_readyPlugins.erase( plugin->Identifier() );
 
@@ -542,7 +579,7 @@ int API_PLUGIN_MANAGER::doInvokeAction( const wxString& aIdentifier,
             wxString* stdoutSink = aStdout ? aStdout : &stdOut;
             wxString* stderrSink = aStderr ? aStderr : &stdErr;
             int ret = manager.ExecuteSync( pyArgs, stdoutSink, stderrSink, &env );
-            reportPluginActionResult( aReporter.get(), action->name, ret, *stderrSink );
+            reportPluginActionResult( aReporter.get(), action->name, ret, *stdoutSink, *stderrSink );
             return ret;
         }
 
@@ -556,7 +593,7 @@ int API_PLUGIN_MANAGER::doInvokeAction( const wxString& aIdentifier,
                     if( !aError.IsEmpty() )
                         wxLogTrace( traceApi, wxString::Format( "Manager: action stderr: %s", aError ) );
 
-                    reportPluginActionResult( aReporter.get(), actionName, aRetVal, aError );
+                    reportPluginActionResult( aReporter.get(), actionName, aRetVal, aOutput, aError );
                 },
                 &env, true );
 
@@ -639,11 +676,13 @@ int API_PLUGIN_MANAGER::doInvokeAction( const wxString& aIdentifier,
 
             pidOrRetCode = wxExecute( cmd, out, err, wxEXEC_BLOCK, &env );
 
+            wxString stdOut;
+
+            for( const wxString& line : out )
+                stdOut << line << "\n";
+
             if( aStdout )
-            {
-                for( const wxString& line : out )
-                    *aStdout << line << "\n";
-            }
+                *aStdout << stdOut;
 
             wxString stdErr;
 
@@ -653,7 +692,7 @@ int API_PLUGIN_MANAGER::doInvokeAction( const wxString& aIdentifier,
             if( aStderr )
                 *aStderr = stdErr;
 
-            reportPluginActionResult( aReporter.get(), action->name, pidOrRetCode, stdErr );
+            reportPluginActionResult( aReporter.get(), action->name, pidOrRetCode, stdOut, stdErr );
             return pidOrRetCode;
         }
         else
@@ -669,7 +708,7 @@ int API_PLUGIN_MANAGER::doInvokeAction( const wxString& aIdentifier,
                             wxLogTrace( traceApi,
                                         wxString::Format( "Manager: action stderr: %s", aError ) );
 
-                        reportPluginActionResult( aReporter.get(), actionName, aRetVal, aError );
+                        reportPluginActionResult( aReporter.get(), actionName, aRetVal, aOutput, aError );
                     } );
 
             process->Redirect();
@@ -784,78 +823,8 @@ void API_PLUGIN_MANAGER::processPluginDependencies()
         if( m_busyPlugins.contains( plugin->Identifier() ) )
             continue;
 
-        wxLogTrace( traceApi, wxString::Format( "Manager: processing dependencies for %s",
-                                                plugin->Identifier() ) );
-        m_environmentCache[plugin->Identifier()] = wxEmptyString;
-
-        if( plugin->Runtime().type != PLUGIN_RUNTIME_TYPE::PYTHON )
-        {
-            wxLogTrace( traceApi, wxString::Format( "Manager: %s is not a Python plugin, all set",
-                                                    plugin->Identifier() ) );
-            m_readyPlugins.insert( plugin->Identifier() );
-            continue;
-        }
-
-        std::optional<wxString> env = PYTHON_MANAGER::GetPythonEnvironment( plugin->Identifier() );
-
-        if( !env )
-        {
-            wxLogTrace( traceApi, wxString::Format( "Manager: could not create env for %s",
-                                                     plugin->Identifier() ) );
-            continue;
-        }
-
-        m_busyPlugins.insert( plugin->Identifier() );
-
-        wxFileName envConfigPath( *env, wxS( "pyvenv.cfg" ) );
-        envConfigPath.MakeAbsolute();
-
-        if( envConfigPath.IsFileReadable() )
-        {
-            bool broken = !PYTHON_MANAGER::IsVenvUsable( *env );
-            bool stale = PYTHON_MANAGER::IsVenvStale( *env, Pgm().GetCommonSettings()->m_Api.python_interpreter );
-
-            if( broken || stale )
-            {
-                wxLogTrace( traceApi, wxString::Format( "Manager: Python env for %s at %s needs recreation (%s)",
-                                                        plugin->Identifier(), envConfigPath.GetPath(),
-                                                        broken ? "broken" : "interpreter changed" ) );
-
-                if( RecreatePluginEnvironment( plugin->Identifier() ) )
-                {
-                    addedAnyJobs = true;
-                    continue;
-                }
-
-                wxLogTrace( traceApi, wxString::Format( "Manager: could not remove env for %s; "
-                                                        "scheduling creation anyway",
-                                                        plugin->Identifier() ) );
-            }
-            else
-            {
-                wxLogTrace( traceApi, wxString::Format( "Manager: Python env for %s exists at %s", plugin->Identifier(),
-                                                        envConfigPath.GetPath() ) );
-
-                JOB job;
-                job.type = JOB_TYPE::INSTALL_REQUIREMENTS;
-                job.identifier = plugin->Identifier();
-                job.plugin_path = plugin->BasePath();
-                job.env_path = envConfigPath.GetPath();
-                m_jobs.emplace_back( job );
-                addedAnyJobs = true;
-                continue;
-            }
-        }
-
-        wxLogTrace( traceApi, wxString::Format( "Manager: will create Python env for %s at %s",
-                                                plugin->Identifier(), envConfigPath.GetPath() ) );
-        JOB job;
-        job.type = JOB_TYPE::CREATE_ENV;
-        job.identifier = plugin->Identifier();
-        job.plugin_path = plugin->BasePath();
-        job.env_path = envConfigPath.GetPath();
-        m_jobs.emplace_back( job );
-        addedAnyJobs = true;
+        if( queuePluginDependencies( *plugin ) )
+            addedAnyJobs = true;
     }
 
     if( addedAnyJobs )
@@ -863,6 +832,86 @@ void API_PLUGIN_MANAGER::processPluginDependencies()
         wxCommandEvent* evt = new wxCommandEvent( EDA_EVT_PLUGIN_MANAGER_JOB_FINISHED, wxID_ANY );
         QueueEvent( evt );
     }
+}
+
+
+bool API_PLUGIN_MANAGER::queuePluginDependencies( const API_PLUGIN& aPlugin )
+{
+    const wxString& id = aPlugin.Identifier();
+
+    wxLogTrace( traceApi, wxString::Format( "Manager: processing dependencies for %s", id ) );
+    m_environmentCache[id] = wxEmptyString;
+
+    if( aPlugin.Runtime().type != PLUGIN_RUNTIME_TYPE::PYTHON )
+    {
+        wxLogTrace( traceApi, wxString::Format( "Manager: %s is not a Python plugin, all set", id ) );
+        m_readyPlugins.insert( id );
+        return false;
+    }
+
+    // An empty interpreter path would run the working directory as a command
+    if( Pgm().GetCommonSettings()->m_Api.python_interpreter.IsEmpty() )
+    {
+        wxLogTrace( traceApi, wxString::Format( "Manager: no Python interpreter for %s", id ) );
+
+        reportPluginLoadMessage( m_reloadReporter.get(), pluginName( id ),
+                                 _( "No Python interpreter is configured. Set one in Preferences > Plugins." ),
+                                 wxEmptyString );
+        return false;
+    }
+
+    std::optional<wxString> env = PYTHON_MANAGER::GetPythonEnvironment( id );
+
+    if( !env )
+    {
+        wxLogTrace( traceApi, wxString::Format( "Manager: could not create env for %s", id ) );
+        return false;
+    }
+
+    m_busyPlugins.insert( id );
+
+    wxFileName envConfigPath( *env, wxS( "pyvenv.cfg" ) );
+    envConfigPath.MakeAbsolute();
+
+    JOB job;
+    job.identifier = id;
+    job.plugin_path = aPlugin.BasePath();
+    job.env_path = envConfigPath.GetPath();
+
+    if( envConfigPath.IsFileReadable() )
+    {
+        bool broken = !PYTHON_MANAGER::IsVenvUsable( *env );
+        bool stale = PYTHON_MANAGER::IsVenvStale( *env, Pgm().GetCommonSettings()->m_Api.python_interpreter );
+
+        if( broken || stale )
+        {
+            wxLogTrace( traceApi, wxString::Format( "Manager: Python env for %s at %s needs recreation (%s)", id,
+                                                    envConfigPath.GetPath(),
+                                                    broken ? "broken" : "interpreter changed" ) );
+
+            if( RecreatePluginEnvironment( id ) )
+                return true;
+
+            wxLogTrace( traceApi, wxString::Format( "Manager: could not remove env for %s; scheduling creation anyway",
+                                                    id ) );
+        }
+        else
+        {
+            wxLogTrace( traceApi, wxString::Format( "Manager: Python env for %s exists at %s", id,
+                                                    envConfigPath.GetPath() ) );
+
+            job.type = JOB_TYPE::INSTALL_REQUIREMENTS;
+            m_jobs.emplace_back( job );
+            return true;
+        }
+    }
+
+    wxLogTrace( traceApi, wxString::Format( "Manager: will create Python env for %s at %s", id,
+                                            envConfigPath.GetPath() ) );
+
+    job.type = JOB_TYPE::CREATE_ENV;
+    m_jobs.emplace_back( job );
+    return true;
 }
 
 
@@ -927,8 +976,7 @@ void API_PLUGIN_MANAGER::processNextJob( wxCommandEvent& aEvent )
 
                     if( aRetVal != 0 )
                     {
-                        wxString error = aError;
-                        error.Trim().Trim( false );
+                        wxString error = combineOutputStreams( aOutput, aError );
 
                         if( error.IsEmpty() )
                             error = wxString::Format( _( "error code %d" ), aRetVal );
@@ -1025,8 +1073,7 @@ void API_PLUGIN_MANAGER::processNextJob( wxCommandEvent& aEvent )
 
                     if( aRetVal != 0 )
                     {
-                        wxString error = aError;
-                        error.Trim().Trim( false );
+                        wxString error = combineOutputStreams( aOutput, aError );
 
                         if( error.IsEmpty() )
                             error = wxString::Format( _( "error code %d" ), aRetVal );
@@ -1138,8 +1185,7 @@ void API_PLUGIN_MANAGER::processNextJob( wxCommandEvent& aEvent )
 
                     if( aRetVal != 0 )
                     {
-                        wxString error = aError;
-                        error.Trim().Trim( false );
+                        wxString error = combineOutputStreams( aOutput, aError );
 
                         if( error.IsEmpty() )
                             error = wxString::Format( _( "error code %d" ), aRetVal );

@@ -223,7 +223,8 @@ TOOL_MANAGER::TOOL_MANAGER() :
         m_menuActive( false ),
         m_menuOwner( -1 ),
         m_activeState( nullptr ),
-        m_shuttingDown( false )
+        m_shuttingDown( false ),
+        m_dispatchBlockers( 0 )
 {
     m_actionMgr = new ACTION_MANAGER( this );
 }
@@ -349,6 +350,9 @@ bool TOOL_MANAGER::doRunAction( const TOOL_ACTION& aAction, bool aNow, const ki:
     bool       retVal = false;
     TOOL_EVENT event = aAction.MakeEvent();
 
+    if( dropWhileBlocked( event ) )
+        return false;
+
     if( event.Category() == TC_COMMAND )
         event.SetMousePosition( m_hotKeyPos.value_or( GetCursorPosition() ) );
 
@@ -441,6 +445,9 @@ void TOOL_MANAGER::PrimeTool( const VECTOR2D& aPosition )
 
 void TOOL_MANAGER::PostEvent( const TOOL_EVENT& aEvent )
 {
+    if( dropWhileBlocked( aEvent ) )
+        return;
+
     // Horrific hack, but it's a crash bug.  Don't let inter-frame commands stack up
     // waiting to be processed.
     if( aEvent.IsSimulator() && m_eventQueue.size() > 0 && m_eventQueue.back().IsSimulator() )
@@ -458,7 +465,7 @@ int TOOL_MANAGER::GetHotKey( const TOOL_ACTION& aAction ) const
 
 bool TOOL_MANAGER::invokeTool( TOOL_BASE* aTool )
 {
-    wxASSERT( aTool != nullptr );
+    wxCHECK( aTool != nullptr, false );
 
     TOOL_EVENT evt( TC_COMMAND, TA_ACTIVATE, aTool->GetName() );
 
@@ -477,7 +484,7 @@ bool TOOL_MANAGER::invokeTool( TOOL_BASE* aTool )
 
 bool TOOL_MANAGER::runTool( TOOL_BASE* aTool )
 {
-    wxASSERT( aTool != nullptr );
+    wxCHECK( aTool != nullptr, false );
 
     wxString msg = wxString::Format( wxS( "TOOL_MANAGER::runTool - running tool %s" ), aTool->GetName() );
     APP_MONITOR::AddTransactionBreadcrumb( msg, "tool.run" );
@@ -567,7 +574,7 @@ void TOOL_MANAGER::ShutdownTool( const std::string& aToolName )
 
 void TOOL_MANAGER::ShutdownTool( TOOL_BASE* aTool )
 {
-    wxASSERT( aTool != nullptr );
+    wxCHECK2( aTool != nullptr, return );
 
     while( isActive( aTool ) )
     {
@@ -662,7 +669,7 @@ void TOOL_MANAGER::InitTools()
     {
         TOOL_BASE* tool = *it;
 
-        wxASSERT( m_toolState.count( tool ) );
+        wxCHECK2( m_toolState.count( tool ), continue );
         TOOL_STATE* state = m_toolState[tool];
         setActiveState( state );
 
@@ -814,12 +821,20 @@ bool TOOL_MANAGER::dispatchInternal( TOOL_EVENT& aEvent )
             auto resumed = st->cofunc;
 
             setActiveState( st );
-            bool end = !st->cofunc->Resume();
+            bool end = !resumed->Resume();
 
             if( end )
             {
-                it = finishTool( st );
-                increment = false;
+                // A handler can install a nested context while it runs, so the live coroutine is
+                // no longer the one that just returned. Retiring it here would delete a coroutine
+                // that is still suspended, freeing its stack without unwinding it: the objects
+                // living on that stack are never destroyed, and whatever they registered in the
+                // view is left dangling.
+                if( st->cofunc == resumed )
+                {
+                    it = finishTool( st );
+                    increment = false;
+                }
             }
             else if( ownActivation )
             {
@@ -1124,6 +1139,9 @@ bool TOOL_MANAGER::ProcessEvent( const TOOL_EVENT& aEvent )
     if( m_shuttingDown )
         return true;
 
+    if( dropWhileBlocked( aEvent ) )
+        return false;
+
     bool handled = processEvent( aEvent );
 
     TOOL_STATE* activeTool = GetCurrentToolState();
@@ -1239,9 +1257,22 @@ void TOOL_MANAGER::applyViewControls( const TOOL_STATE* aState )
 }
 
 
+bool TOOL_MANAGER::dropWhileBlocked( const TOOL_EVENT& aEvent ) const
+{
+    if( m_dispatchBlockers == 0 )
+        return false;
+
+    wxLogTrace( kicadTraceToolStack, wxS( "TOOL_MANAGER - dropped while blocked: %s" ), aEvent.Format() );
+    return true;
+}
+
+
 bool TOOL_MANAGER::processEvent( const TOOL_EVENT& aEvent )
 {
     wxLogTrace( kicadTraceToolStack, wxS( "TOOL_MANAGER::processEvent - %s" ), aEvent.Format() );
+
+    if( dropWhileBlocked( aEvent ) )
+        return false;
 
     // Capture the cursor position from the keyboard event so that hotkey-triggered actions use
     // the position at keypress time rather than polling a potentially stale position later in the

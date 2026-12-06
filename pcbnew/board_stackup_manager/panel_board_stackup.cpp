@@ -913,9 +913,9 @@ void PANEL_SETUP_BOARD_STACKUP::lazyBuildRowUI( BOARD_STACKUP_ROW_UI_ITEM& ui_ro
         textCtrl->SetMinSize( m_numericTextCtrlSize );
        	bSizerMat->Add( textCtrl, 0, wxALIGN_CENTER_VERTICAL|wxLEFT, 5 );
 
-       	wxButton* m_buttonMat = new wxButton( m_scGridWin, ID_ITEM_MATERIAL+row, _( "..." ), wxDefaultPosition,
-       	                                      wxDefaultSize, wxBU_EXACTFIT );
-       	bSizerMat->Add( m_buttonMat, 0, wxALIGN_CENTER_VERTICAL, 2 );
+        wxButton* m_buttonMat = new wxButton( m_scGridWin, ID_ITEM_MATERIAL + row, wxS( "..." ), wxDefaultPosition,
+                                              wxDefaultSize, wxBU_EXACTFIT );
+        bSizerMat->Add( m_buttonMat, 0, wxALIGN_CENTER_VERTICAL, 2 );
 
         m_buttonMat->Connect( wxEVT_COMMAND_BUTTON_CLICKED,
                               wxCommandEventHandler( PANEL_SETUP_BOARD_STACKUP::onMaterialChange ),
@@ -1284,7 +1284,7 @@ bool PANEL_SETUP_BOARD_STACKUP::transferDataFromUIToStackup()
                 case 3:  item->SetSpecFreq( freq * 1e9, sub_item ); break;
                 case 2:  item->SetSpecFreq( freq * 1e6, sub_item ); break;
                 case 1:  item->SetSpecFreq( freq * 1e3, sub_item ); break;
-                default: item->SetSpecFreq( freq );                 break;
+                default: item->SetSpecFreq( freq, sub_item );       break;
                 }
             };
 
@@ -1688,7 +1688,7 @@ wxColor PANEL_SETUP_BOARD_STACKUP::getColorIconItem( int aRow )
 {
     BOARD_STACKUP_ITEM* st_item = dynamic_cast<BOARD_STACKUP_ITEM*>( GetStackupItem( aRow ) );
 
-    wxASSERT( st_item );
+    wxCHECK( st_item, {} );
     wxColor color;
 
     if( ! st_item )
@@ -1708,7 +1708,7 @@ wxColor PANEL_SETUP_BOARD_STACKUP::getColorIconItem( int aRow )
         break;
     }
 
-    wxASSERT_MSG( color.IsOk(), wxT( "Invalid color in PCB stackup" ) );
+    wxCHECK_MSG( color.IsOk(), {}, wxT( "Invalid color in PCB stackup" ) );
 
     return color;
 }

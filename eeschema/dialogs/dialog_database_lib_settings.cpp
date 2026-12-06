@@ -783,12 +783,8 @@ bool DIALOG_DATABASE_LIB_SETTINGS::chooseSavePath()
     wxFileName fn( dlg.GetPath() );
     fn.SetExt( FILEEXT::DatabaseLibraryFileExtension );
 
-    // The file dialog only confirmed the name as typed, not the one with the extension added
-    if( fn.GetFullPath() != dlg.GetPath() && fn.FileExists()
-        && !IsOK( this, wxString::Format( _( "Overwrite '%s'?" ), fn.GetFullPath() ) ) )
-    {
+    if( !ConfirmAddedExtensionOverwrite( this, dlg.GetPath(), fn.GetFullPath() ) )
         return false;
-    }
 
     wxString oldBase = cwdDir();
     m_path = fn.GetFullPath();
@@ -1316,10 +1312,7 @@ void DIALOG_DATABASE_LIB_SETTINGS::connect()
             [job]()
             {
                 job->started = true;
-                job->connected = job->conn->Connect();
-
-                if( job->connected )
-                    job->conn->GetTables( job->tables );
+                job->connected = job->conn->Connect() && job->conn->GetTables( job->tables );
 
                 // A callback still pending at exit is destroyed after the pool, so it must not own the job
                 if( wxTheApp )

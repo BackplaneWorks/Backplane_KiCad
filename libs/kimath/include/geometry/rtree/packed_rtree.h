@@ -258,14 +258,29 @@ public:
             // Sort items by Hilbert value
             std::vector<size_t> indices( n );
 
-            for( size_t i = 0; i < n; ++i )
-                indices[i] = i;
+            if( n >= RADIX_SORT_MIN_ITEMS )
+            {
+                std::vector<std::pair<uint64_t, size_t>> order( n );
 
-            std::sort( indices.begin(), indices.end(),
-                       [&hilbertValues]( size_t a, size_t b )
-                       {
-                           return hilbertValues[a] < hilbertValues[b];
-                       } );
+                for( size_t i = 0; i < n; ++i )
+                    order[i] = { hilbertValues[i], i };
+
+                RadixSortPairs( order );
+
+                for( size_t i = 0; i < n; ++i )
+                    indices[i] = order[i].second;
+            }
+            else
+            {
+                for( size_t i = 0; i < n; ++i )
+                    indices[i] = i;
+
+                std::sort( indices.begin(), indices.end(),
+                           [&hilbertValues]( size_t a, size_t b )
+                           {
+                               return hilbertValues[a] < hilbertValues[b];
+                           } );
+            }
 
             // Store sorted data
             tree.m_data.resize( n );

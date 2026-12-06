@@ -11,7 +11,7 @@
 
 ///////////////////////////////////////////////////////////////////////////
 
-GIT_COMMIT_PANE_BASE::GIT_COMMIT_PANE_BASE( wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style, const wxString& name ) : wxPanel( parent, id, pos, size, style, name )
+GIT_COMMIT_PANE_BASE::GIT_COMMIT_PANE_BASE( wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style, const wxString& name ) : wxScrolledWindow( parent, id, pos, size, style, name )
 {
 	wxBoxSizer* bMainSizer;
 	bMainSizer = new wxBoxSizer( wxVERTICAL );
@@ -94,6 +94,11 @@ GIT_COMMIT_PANE_BASE::GIT_COMMIT_PANE_BASE( wxWindow* parent, wxWindowID id, con
 	m_emptyLabel->Wrap( -1 );
 	bMainSizer->Add( m_emptyLabel, 0, wxALL, 8 );
 
+	m_workspaceLink = new wxHyperlinkCtrl( this, wxID_ANY, _("Open Design Workspace..."), wxEmptyString, wxDefaultPosition, wxDefaultSize, wxHL_DEFAULT_STYLE );
+	m_workspaceLink->Hide();
+
+	bMainSizer->Add( m_workspaceLink, 0, wxBOTTOM|wxRIGHT|wxLEFT, 8 );
+
 	m_trustRow = new wxBoxSizer( wxHORIZONTAL );
 
 	m_trustCommand = new wxTextCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_READONLY );
@@ -133,8 +138,14 @@ GIT_COMMIT_PANE_BASE::GIT_COMMIT_PANE_BASE( wxWindow* parent, wxWindowID id, con
 
 	this->SetSizer( bMainSizer );
 	this->Layout();
+
+	// Connect Events
+	m_workspaceLink->Connect( wxEVT_COMMAND_HYPERLINK, wxHyperlinkEventHandler( GIT_COMMIT_PANE_BASE::OnOpenWorkspace ), NULL, this );
 }
 
 GIT_COMMIT_PANE_BASE::~GIT_COMMIT_PANE_BASE()
 {
+	// Disconnect Events
+	m_workspaceLink->Disconnect( wxEVT_COMMAND_HYPERLINK, wxHyperlinkEventHandler( GIT_COMMIT_PANE_BASE::OnOpenWorkspace ), NULL, this );
+
 }

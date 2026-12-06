@@ -37,13 +37,16 @@ set( KIAPI_PROTO_SRCS
     common/types/variants.proto
     common/types/library_types.proto
 
+    common/commands/annotation_commands.proto
     common/commands/base_commands.proto
-    common/commands/cross_probe_commands.proto
     common/commands/editor_commands.proto
     common/commands/library_commands.proto
     common/commands/project_commands.proto
     common/commands/variant_commands.proto
     common/types/wizards.proto
+
+    internal/annotation.proto
+    internal/cross_probe_commands.proto
 
     board/board.proto
     board/board_commands.proto
@@ -60,6 +63,21 @@ set( KIAPI_PROTO_SRCS
     schematic/schematic_jobs.proto
     schematic/schematic_rules.proto
     schematic/schematic_tasks.proto
+
+    workspace/workspace_types.proto
+
+    mdw/mdw_envelope.proto
+    mdw/backend_base.proto
+    mdw/backend_locking.proto
+    mdw/backend_revisions.proto
+    mdw/backend_lifecycle.proto
+    mdw/backend_search.proto
+    mdw/backend_shared_libs.proto
+    mdw/backend_bom.proto
+    mdw/backend_eco.proto
+    mdw/backend_review.proto
+    mdw/backend_parts.proto
+    mdw/backend_permissions.proto
     )
 
 # Generated C++ code must be in the build dir; it is dependent on the version of protoc installed
@@ -197,12 +215,13 @@ if( KICAD_USE_CMAKE_FINDPROTOBUF
     target_link_libraries( kiapi absl::hash )
 endif()
 
-target_include_directories( kiapi INTERFACE
+# The generated headers are external code, so their warnings stay out of every consumer's build
+target_include_directories( kiapi SYSTEM INTERFACE
     ${CMAKE_CURRENT_BINARY_DIR}/${KICMAKE_CFG_INTDIR}/cpp     # Leaving off the /api/ to make #include statments less ambiguous
     )
 
 # Because when building internally, the generated files do not include the "api" base path
-target_include_directories( kiapi PUBLIC ${KIAPI_CPP_BASEPATH} )
+target_include_directories( kiapi SYSTEM PUBLIC ${KIAPI_CPP_BASEPATH} )
 
 if( APPLE )
     # puts library into the main kicad.app bundle in build tree

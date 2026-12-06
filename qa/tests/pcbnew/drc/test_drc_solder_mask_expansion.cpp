@@ -17,7 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <qa_utils/timing.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
+#include <qa_utils/file_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
 #include <board_design_settings.h>
@@ -26,10 +28,16 @@
 #include <pcb_shape.h>
 #include <footprint.h>
 #include <drc/drc_engine.h>
-#include <core/profile.h>
 #include <settings/settings_manager.h>
 #include <drc/drc_item.h>
 #include <widgets/report_severity.h>
+#include <geometry/shape_poly_set.h>
+#include <convert_basic_shapes_to_polygon.h>
+#include <gal/gal_display_options.h>
+#include <gal/graphics_abstraction_layer.h>
+#include <pcb_painter.h>
+
+#include <fstream>
 
 
 struct DRC_SOLDER_MASK_EXPANSION_TEST_FIXTURE
@@ -177,37 +185,39 @@ BOOST_FIXTURE_TEST_CASE( SolderMaskExpansionPerformance, DRC_SOLDER_MASK_EXPANSI
     // many times for each item (once per potential collision pair).
     const int iterations = 1000;
 
-    PROF_TIMER timer;
+    long long msecs = KI_TEST::ProcessCpuMsOf(
+            [&]()
+            {
+                for( int i = 0; i < iterations; ++i )
+                {
+                    for( PAD* pad : pads )
+                        pad->GetSolderMaskExpansion( F_Mask );
 
-    for( int i = 0; i < iterations; ++i )
-    {
-        for( PAD* pad : pads )
-            pad->GetSolderMaskExpansion( F_Mask );
+                    for( PCB_TRACK* track : tracks )
+                        track->GetSolderMaskExpansion();
 
-        for( PCB_TRACK* track : tracks )
-            track->GetSolderMaskExpansion();
-
-        for( PCB_SHAPE* shape : shapes )
-            shape->GetSolderMaskExpansion();
-    }
-
-    timer.Stop();
+                    for( PCB_SHAPE* shape : shapes )
+                        shape->GetSolderMaskExpansion();
+                }
+            } );
 
     int totalCalls = iterations * ( pads.size() + tracks.size() + shapes.size() );
 
-    BOOST_TEST_MESSAGE( wxString::Format( "%d calls to GetSolderMaskExpansion took %0.1f ms "
+    BOOST_TEST_MESSAGE( wxString::Format( "%d calls to GetSolderMaskExpansion took %lld ms "
                                           "(%0.0f ns/call)",
-                                          totalCalls, timer.msecs(),
-                                          timer.msecs() * 1e6 / totalCalls ) );
+                                          totalCalls, msecs, msecs * 1e6 / totalCalls ) );
 
     // Sanitizer instrumentation changes execution cost, not the lookup contract
 #if !defined( KICAD_SANITIZE_THREADS ) && !defined( KICAD_SANITIZE_ADDRESS )
     // With the fix (direct property lookup), this should be well under 100ms.
     // Without the fix (EvalRules for every call), this was ~500ms+ even in debug builds.
     // Use a generous threshold to avoid flakiness on slow CI machines.
-    BOOST_CHECK_MESSAGE( timer.msecs() < 500.0,
-                         wxString::Format( "GetSolderMaskExpansion too slow: %0.1f ms for %d calls",
-                                           timer.msecs(), totalCalls ) );
+    if( KI_TEST::TimingBoundsApply() )
+    {
+        BOOST_CHECK_MESSAGE( msecs < 500,
+                             wxString::Format( "GetSolderMaskExpansion too slow: %lld ms for %d calls", msecs,
+                                               totalCalls ) );
+    }
 #endif
 }
 
@@ -313,4 +323,376 @@ BOOST_FIXTURE_TEST_CASE( SilkOutsidePadMaskOpeningIsNotReported, SILK_MASK_EXPAN
     AddSilkLine( -2.0, 2.0, 0.75 );
 
     BOOST_CHECK_MESSAGE( CountMaskViolations() == 0, "silk clear of the pad mask opening was reported" );
+}
+
+
+static const char* PADS_ONLY_RULE = "(version 1)"
+                                    "(rule pads (constraint solder_mask_expansion (opt 0mm))"
+                                    "           (condition \"A.Type == 'Pad'\"))";
+
+
+struct MASK_EXPANSION_RULE_FIXTURE
+{
+    MASK_EXPANSION_RULE_FIXTURE() :
+            m_tempDir( "kicad_qa_mask_rules" ),
+            m_board( std::make_unique<BOARD>() )
+    {
+        m_board->GetDesignSettings().m_SolderMaskExpansion = pcbIUScale.mmToIU( 0.05 );
+
+        m_via = new PCB_VIA( m_board.get() );
+        m_via->SetLayerPair( F_Cu, B_Cu );
+        m_via->SetWidth( PADSTACK::ALL_LAYERS, pcbIUScale.mmToIU( 0.6 ) );
+        m_via->SetDrill( pcbIUScale.mmToIU( 0.3 ) );
+        m_board->Add( m_via );
+
+        m_track = new PCB_TRACK( m_board.get() );
+        m_track->SetLayer( F_Cu );
+        m_track->SetWidth( pcbIUScale.mmToIU( 0.6 ) );
+        m_track->SetHasSolderMask( true );
+        m_board->Add( m_track );
+
+        m_shape = new PCB_SHAPE( m_board.get(), SHAPE_T::SEGMENT );
+        m_shape->SetLayer( F_Cu );
+        m_shape->SetWidth( pcbIUScale.mmToIU( 0.6 ) );
+        m_shape->SetHasSolderMask( true );
+        m_board->Add( m_shape );
+    }
+
+    void LoadRules( const char* aRules )
+    {
+        wxString path = m_tempDir.ChildPathStr( "rules.kicad_dru" );
+
+        std::ofstream( path.ToStdString() ) << aRules;
+
+        BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+
+        bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( m_board.get(), &bds );
+        bds.m_DRCEngine->InitEngine( wxFileName( path ) );
+
+        BOOST_REQUIRE( bds.m_DRCEngine->HasRulesForConstraintType( SOLDER_MASK_EXPANSION_CONSTRAINT ) );
+    }
+
+    KI_TEST::SCOPED_TEMP_DIR m_tempDir;
+    std::unique_ptr<BOARD>   m_board;
+    PCB_VIA*                 m_via;
+    PCB_TRACK*               m_track;
+    PCB_SHAPE*               m_shape;
+};
+
+
+BOOST_FIXTURE_TEST_CASE( ViaFollowsMatchingMaskExpansionRule, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( "(version 1)"
+               "(rule vias (constraint solder_mask_expansion (opt 0mm))"
+               "           (condition \"A.Type == 'Via'\"))" );
+
+    BOOST_CHECK_EQUAL( m_via->GetSolderMaskExpansion(), 0 );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( ViaFollowsUnconditionedMaskExpansionRule, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( "(version 1)(rule all (constraint solder_mask_expansion (opt 0.2mm)))" );
+
+    BOOST_CHECK_EQUAL( m_via->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.2 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( ViaKeepsBoardMaskExpansionWhenNoRuleMatches, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( PADS_ONLY_RULE );
+
+    BOOST_CHECK_EQUAL( m_via->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( ViaKeepsBoardMaskExpansionWithNoRules, MASK_EXPANSION_RULE_FIXTURE )
+{
+    BOOST_CHECK_EQUAL( m_via->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( ViaMaskExpansionCannotInvertTheOpening, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( "(version 1)(rule neg (constraint solder_mask_expansion (opt -9mm)))" );
+
+    BOOST_CHECK_EQUAL( m_via->GetSolderMaskExpansion(), -pcbIUScale.mmToIU( 0.6 ) / 2 );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TrackAndShapeKeepBoardMaskExpansionWhenNoRuleMatches, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( PADS_ONLY_RULE );
+
+    BOOST_CHECK_EQUAL( m_track->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+    BOOST_CHECK_EQUAL( m_shape->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TrackAndShapeKeepBoardMaskExpansionWithNoRules, MASK_EXPANSION_RULE_FIXTURE )
+{
+    BOOST_CHECK_EQUAL( m_track->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+    BOOST_CHECK_EQUAL( m_shape->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.05 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TrackFollowsMatchingMaskExpansionRule, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( "(version 1)"
+               "(rule tracks (constraint solder_mask_expansion (opt 0.2mm))"
+               "             (condition \"A.Type == 'Track'\"))" );
+
+    BOOST_CHECK_EQUAL( m_track->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.2 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TrackLocalMaskMarginWinsOverBoardSetting, MASK_EXPANSION_RULE_FIXTURE )
+{
+    m_track->SetLocalSolderMaskMargin( pcbIUScale.mmToIU( 0.1 ) );
+
+    BOOST_CHECK_EQUAL( m_track->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.1 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( BoardlessItemsKeepTheirLocalMaskMargin )
+{
+    PCB_TRACK track( nullptr );
+
+    track.SetLayer( F_Cu );
+    track.SetWidth( pcbIUScale.mmToIU( 0.6 ) );
+    track.SetLocalSolderMaskMargin( pcbIUScale.mmToIU( 0.1 ) );
+
+    BOOST_CHECK_EQUAL( track.GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.1 ) );
+
+    FOOTPRINT  footprint( nullptr );
+    PCB_SHAPE* shape = new PCB_SHAPE( &footprint, SHAPE_T::SEGMENT );
+
+    shape->SetLayer( F_Cu );
+    shape->SetWidth( pcbIUScale.mmToIU( 0.6 ) );
+    shape->SetLocalSolderMaskMargin( pcbIUScale.mmToIU( 0.1 ) );
+    footprint.Add( shape );
+
+    BOOST_REQUIRE( shape->GetBoard() == nullptr );
+    BOOST_CHECK_EQUAL( shape->GetSolderMaskExpansion(), pcbIUScale.mmToIU( 0.1 ) );
+}
+
+
+static int polygonHeight( const BOARD_ITEM& aItem, PCB_LAYER_ID aLayer, int aClearance )
+{
+    SHAPE_POLY_SET poly;
+
+    aItem.TransformShapeToPolygon( poly, aLayer, aClearance, ARC_HIGH_DEF, ERROR_OUTSIDE );
+
+    return poly.BBox().GetHeight();
+}
+
+
+BOOST_FIXTURE_TEST_CASE( MaskPolygonAddsNoExpansionOfItsOwn, MASK_EXPANSION_RULE_FIXTURE )
+{
+    m_track->SetStart( VECTOR2I( 0, 0 ) );
+    m_track->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 ) );
+
+    BOOST_CHECK_EQUAL( polygonHeight( *m_track, F_Mask, 0 ), polygonHeight( *m_track, F_Cu, 0 ) );
+    BOOST_CHECK_EQUAL( polygonHeight( *m_via, F_Mask, 0 ), polygonHeight( *m_via, F_Cu, 0 ) );
+
+    PCB_ARC arc( m_board.get() );
+
+    arc.SetLayer( F_Cu );
+    arc.SetWidth( pcbIUScale.mmToIU( 0.6 ) );
+    arc.SetStart( VECTOR2I( 0, 0 ) );
+    arc.SetMid( VECTOR2I( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( 1 ) ) );
+    arc.SetEnd( VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 ) );
+    arc.SetHasSolderMask( true );
+
+    BOOST_CHECK_EQUAL( polygonHeight( arc, F_Mask, 0 ), polygonHeight( arc, F_Cu, 0 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( MaskPolygonGrowsByTheCallersClearance, MASK_EXPANSION_RULE_FIXTURE )
+{
+    m_track->SetStart( VECTOR2I( 0, 0 ) );
+    m_track->SetEnd( VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 ) );
+
+    const int expansion = m_track->GetSolderMaskExpansion();
+
+    BOOST_REQUIRE_EQUAL( expansion, pcbIUScale.mmToIU( 0.05 ) );
+
+    BOOST_CHECK_EQUAL( polygonHeight( *m_track, F_Mask, expansion ),
+                       polygonHeight( *m_track, F_Cu, 0 ) + 2 * expansion );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( ViaMaskExpansionResolvesThroughATrackPointer, MASK_EXPANSION_RULE_FIXTURE )
+{
+    LoadRules( "(version 1)(rule neg (constraint solder_mask_expansion (opt -0.25mm)))" );
+
+    const PCB_TRACK* asTrack = m_via;
+
+    BOOST_CHECK_EQUAL( asTrack->GetSolderMaskExpansion(), m_via->GetSolderMaskExpansion() );
+}
+
+
+// Collects everything the painter asks the canvas to fill, so the drawn aperture can be
+// measured the way the user measures it on screen.
+class MASK_RECORDING_GAL : public KIGFX::GAL
+{
+public:
+    MASK_RECORDING_GAL( KIGFX::GAL_DISPLAY_OPTIONS& aOptions ) :
+            KIGFX::GAL( aOptions )
+    {
+    }
+
+    void DrawPolygon( const SHAPE_POLY_SET& aPolySet, bool aStrokeTriangulation = false ) override
+    {
+        m_drawn.Append( aPolySet );
+    }
+
+    void DrawPolygon( const SHAPE_LINE_CHAIN& aChain ) override { m_drawn.AddOutline( aChain ); }
+
+    void DrawSegment( const VECTOR2D& aStart, const VECTOR2D& aEnd, double aWidth ) override
+    {
+        if( aWidth <= 0 )
+            return;
+
+        TransformOvalToPolygon( m_drawn, VECTOR2I( aStart ), VECTOR2I( aEnd ), KiROUND( aWidth ), ARC_HIGH_DEF,
+                                ERROR_OUTSIDE );
+    }
+
+    BOX2I Aperture()
+    {
+        m_drawn.Simplify();
+        return m_drawn.BBox();
+    }
+
+private:
+    SHAPE_POLY_SET m_drawn;
+};
+
+
+struct PAINTED_MASK_APERTURE_FIXTURE
+{
+    PAINTED_MASK_APERTURE_FIXTURE() :
+            m_footprint( new FOOTPRINT( &m_board ) )
+    {
+        m_board.Add( m_footprint );
+    }
+
+    PAD* AddPad( PAD_SHAPE aShape, const VECTOR2I& aSize )
+    {
+        PAD* pad = new PAD( m_footprint );
+
+        pad->SetAttribute( PAD_ATTRIB::SMD );
+        pad->SetLayerSet( LSET( { F_Cu, F_Mask, F_Paste } ) );
+        pad->SetShape( PADSTACK::ALL_LAYERS, aShape );
+        pad->SetSize( PADSTACK::ALL_LAYERS, aSize );
+        m_footprint->Add( pad );
+
+        return pad;
+    }
+
+    void SetExpansion( double aMillimetres )
+    {
+        m_board.GetDesignSettings().m_SolderMaskExpansion = pcbIUScale.mmToIU( aMillimetres );
+    }
+
+    // The plotted aperture is the one the fabricator gets.
+    BOX2I PlottedAperture( const PAD* aPad )
+    {
+        SHAPE_POLY_SET poly;
+
+        aPad->TransformShapeToPolygon( poly, F_Mask, aPad->GetSolderMaskExpansion( F_Mask ), ARC_HIGH_DEF,
+                                       ERROR_INSIDE );
+
+        return poly.BBox();
+    }
+
+    BOX2I PaintedAperture( const PAD* aPad )
+    {
+        KIGFX::GAL_DISPLAY_OPTIONS options;
+        MASK_RECORDING_GAL         gal( options );
+        KIGFX::PCB_PAINTER         painter( &gal, FRAME_PCB_EDITOR );
+
+        painter.Draw( aPad, F_Mask );
+
+        return gal.Aperture();
+    }
+
+    BOARD      m_board;
+    FOOTPRINT* m_footprint;
+};
+
+
+static void checkApertures( const wxString& aWhat, const BOX2I& aPainted, const BOX2I& aPlotted )
+{
+    // The painter rounds corners with segments, so the measurement needs a little slack.
+    const int tolerance = pcbIUScale.mmToIU( 0.02 );
+
+    BOOST_CHECK_MESSAGE( std::abs( aPainted.GetWidth() - aPlotted.GetWidth() ) <= tolerance
+                                 && std::abs( aPainted.GetHeight() - aPlotted.GetHeight() ) <= tolerance,
+                         aWhat << ": painted " << aPainted.GetWidth() / (double) pcbIUScale.IU_PER_MM << " x "
+                               << aPainted.GetHeight() / (double) pcbIUScale.IU_PER_MM << " mm, plotted "
+                               << aPlotted.GetWidth() / (double) pcbIUScale.IU_PER_MM << " x "
+                               << aPlotted.GetHeight() / (double) pcbIUScale.IU_PER_MM << " mm" );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( PaintedPadMaskApertureMatchesThePlot, PAINTED_MASK_APERTURE_FIXTURE )
+{
+    SetExpansion( 0.5 );
+
+    struct CASE
+    {
+        const char* m_name;
+        PAD_SHAPE   m_shape;
+        double      m_w;
+        double      m_h;
+    };
+
+    const CASE cases[] = {
+        { "rectangle", PAD_SHAPE::RECTANGLE, 3.0, 3.0 },
+        { "circle", PAD_SHAPE::CIRCLE, 3.0, 3.0 },
+        { "oval", PAD_SHAPE::OVAL, 4.0, 2.0 },
+        { "roundrect", PAD_SHAPE::ROUNDRECT, 4.0, 2.5 },
+    };
+
+    for( const CASE& c : cases )
+    {
+        PAD* pad = AddPad( c.m_shape, VECTOR2I( pcbIUScale.mmToIU( c.m_w ), pcbIUScale.mmToIU( c.m_h ) ) );
+
+        if( c.m_shape == PAD_SHAPE::ROUNDRECT )
+            pad->SetRoundRectRadiusRatio( PADSTACK::ALL_LAYERS, 0.25 );
+
+        checkApertures( c.m_name, PaintedAperture( pad ), PlottedAperture( pad ) );
+    }
+}
+
+
+BOOST_FIXTURE_TEST_CASE( PaintedPadMaskApertureMatchesThePlotWhenNegative, PAINTED_MASK_APERTURE_FIXTURE )
+{
+    SetExpansion( -0.3 );
+
+    PAD* pad = AddPad( PAD_SHAPE::ROUNDRECT, VECTOR2I( pcbIUScale.mmToIU( 4.0 ), pcbIUScale.mmToIU( 2.0 ) ) );
+    pad->SetRoundRectRadiusRatio( PADSTACK::ALL_LAYERS, 0.25 );
+
+    checkApertures( "negative roundrect", PaintedAperture( pad ), PlottedAperture( pad ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( PaintedPadMaskApertureMatchesThePlotForCustomPads, PAINTED_MASK_APERTURE_FIXTURE )
+{
+    SetExpansion( 0.5 );
+
+    PAD* pad = AddPad( PAD_SHAPE::CUSTOM, VECTOR2I( pcbIUScale.mmToIU( 2.0 ), pcbIUScale.mmToIU( 2.0 ) ) );
+    pad->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+
+    SHAPE_POLY_SET primitive;
+
+    primitive.NewOutline();
+    primitive.Append( pcbIUScale.mmToIU( -2.5 ), pcbIUScale.mmToIU( -1.5 ) );
+    primitive.Append( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( -1.5 ) );
+    primitive.Append( pcbIUScale.mmToIU( 2.5 ), pcbIUScale.mmToIU( 1.5 ) );
+    primitive.Append( pcbIUScale.mmToIU( -2.5 ), pcbIUScale.mmToIU( 1.5 ) );
+    pad->AddPrimitivePoly( PADSTACK::ALL_LAYERS, primitive, 0, true );
+
+    checkApertures( "custom", PaintedAperture( pad ), PlottedAperture( pad ) );
 }

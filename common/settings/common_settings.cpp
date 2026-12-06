@@ -51,6 +51,38 @@ const int commonSchemaVersion = 7;
 
 COMMON_SETTINGS::~COMMON_SETTINGS() = default;
 
+
+std::mutex& COMMON_SETTINGS::AccountsMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+
+namespace
+{
+
+// Workers read the accounts while a load or reset replaces them
+class PARAM_ACCOUNTS : public PARAM_WXSTRING_MAP
+{
+public:
+    using PARAM_WXSTRING_MAP::PARAM_WXSTRING_MAP;
+
+    void Load( const JSON_SETTINGS& aSettings, bool aResetIfMissing = true ) const override
+    {
+        std::lock_guard<std::mutex> lock( COMMON_SETTINGS::AccountsMutex() );
+        PARAM_WXSTRING_MAP::Load( aSettings, aResetIfMissing );
+    }
+
+    void SetDefault() override
+    {
+        std::lock_guard<std::mutex> lock( COMMON_SETTINGS::AccountsMutex() );
+        PARAM_WXSTRING_MAP::SetDefault();
+    }
+};
+
+} // namespace
+
 COMMON_SETTINGS::COMMON_SETTINGS() :
         JSON_SETTINGS( "kicad_common", SETTINGS_LOC::USER, commonSchemaVersion ),
         m_Appearance(),
@@ -412,6 +444,36 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
     m_params.emplace_back( new PARAM<bool>( "relative_path_defaults.jobset_destination",
                                             &m_RelativePathDefaults.jobset_destination, false ) );
 
+    const BOARD_OPACITY_DEFAULTS defaultOpacity;
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.tracks",
+                                              &m_BoardOpacityDefaults.m_TrackOpacity,
+                                              defaultOpacity.m_TrackOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.vias",
+                                              &m_BoardOpacityDefaults.m_ViaOpacity,
+                                              defaultOpacity.m_ViaOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.pads",
+                                              &m_BoardOpacityDefaults.m_PadOpacity,
+                                              defaultOpacity.m_PadOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.zones",
+                                              &m_BoardOpacityDefaults.m_ZoneOpacity,
+                                              defaultOpacity.m_ZoneOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.images",
+                                              &m_BoardOpacityDefaults.m_ImageOpacity,
+                                              defaultOpacity.m_ImageOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.shapes",
+                                              &m_BoardOpacityDefaults.m_ShapeOpacity,
+                                              defaultOpacity.m_ShapeOpacity, 0.0, 1.0 ) );
+
+    m_params.emplace_back( new PARAM<double>( "project_defaults.board_opacity.outside_group",
+                                              &m_BoardOpacityDefaults.m_OutsideGroupOpacity,
+                                              defaultOpacity.m_OutsideGroupOpacity, 0.0, 1.0 ) );
+
     m_params.emplace_back( new PARAM_LIST<wxString>( "system.extra_3d_search_dirs",
             &m_Extra3DSearchDirs, {} ) );
 
@@ -521,6 +583,16 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
 
     m_params.emplace_back( new PARAM<bool>( "api.enable_server",
             &m_Api.enable_server, false ) );
+
+    // The Managed Design Workspace is opt-in and off by default; until the user
+    // enables it no backend loads and no workspace UI appears anywhere
+    m_params.emplace_back( new PARAM<bool>( "workspace.enable_integration",
+            &m_Workspace.enable_integration, false ) );
+
+    m_params.emplace_back( new PARAM<wxString>( "workspace.default_backend_id",
+            &m_Workspace.default_backend_id, wxS( "" ) ) );
+
+    m_params.emplace_back( new PARAM_ACCOUNTS( "workspace.accounts", &m_Workspace.accounts, {} ) );
 
     m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "dialog.controls",
             [&]() -> nlohmann::json
@@ -946,6 +1018,7 @@ void COMMON_SETTINGS::InitializeEnvironment()
     addVar( ENV_VAR::GetVersionedEnvVarName( wxS( "3DMODEL_DIR" ) ), PATHS::GetStock3dmodelsPath() );
     addVar( ENV_VAR::GetVersionedEnvVarName( wxS( "TEMPLATE_DIR" ) ), PATHS::GetStockTemplatesPath() );
     addVar( wxT( "KICAD_USER_TEMPLATE_DIR" ), PATHS::GetUserTemplatesPath() );
+    addVar( wxT( "KICAD_TEAM_LIBRARIES" ), PATHS::GetUserTeamLibrariesPath() );
     addVar( ENV_VAR::GetVersionedEnvVarName( wxS( "3RD_PARTY" ) ), PATHS::GetDefault3rdPartyPath() );
     addVar( ENV_VAR::GetVersionedEnvVarName( wxS( "SYMBOL_DIR" ) ), PATHS::GetStockSymbolsPath() );
     addVar( ENV_VAR::GetVersionedEnvVarName( wxS( "DESIGN_BLOCK_DIR" ) ), PATHS::GetStockDesignBlocksPath() );

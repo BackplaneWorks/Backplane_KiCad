@@ -120,6 +120,11 @@ public:
      */
     virtual void onNetSettingsChanged() {}
 
+    virtual bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse )
+    {
+        return false;
+    }
+
     void requestNetSettingsNotification() { m_notifyNetSettings = true; }
 
     /// Returns true if the notification had been requested at the time of the call
@@ -172,7 +177,7 @@ protected:
                       wxString::Format( "Duplicate API handler for type %s", typeName ) );
 
         m_handlers[typeName] =
-                HANDLER_ENTRY{ [this, aHandler]( ApiRequest& aRequest ) -> API_RESULT
+                HANDLER_ENTRY{ [this, aHandler, typeName]( ApiRequest& aRequest ) -> API_RESULT
                 {
                     HANDLER_CONTEXT<RequestType> ctx;
                     ApiResponse envelope;
@@ -189,12 +194,19 @@ protected:
 
                     if( response.has_value() )
                     {
-                        envelope.mutable_status()->set_status( ApiStatusCode::AS_OK );
+                        if( !envelope.mutable_message()->PackFrom( *response ) )
+                        {
+                            wxFAIL_MSG( wxString::Format( "Failed to pack '%s'", typeName ) );
 
+                            ApiResponseStatus status;
+                            status.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+                            status.set_error_message( "the response could not be serialized" );
+                            return tl::unexpected( status );
+                        }
+
+                        envelope.mutable_status()->set_status( ApiStatusCode::AS_OK );
                         if( !m_okNote.empty() )
                             envelope.mutable_status()->set_error_message( m_okNote );
-
-                        envelope.mutable_message()->PackFrom( *response );
                         return envelope;
                     }
                     else

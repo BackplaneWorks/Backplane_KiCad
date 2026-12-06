@@ -20,11 +20,16 @@
 #include <dialogs/git/git_ui_utils.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
 
 #include <wx/button.h>
+#include <wx/dataview.h>
 #include <wx/datetime.h>
 #include <wx/intl.h>
 #include <wx/listctrl.h>
+#include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/splitter.h>
 #include <wx/utils.h>
@@ -32,7 +37,9 @@
 #include <confirm.h>
 #include <diff_merge/diff_scene.h>
 #include <git/kicad_git_common.h>
+#include <git/kigit_ssh_keys.h>
 #include <kiplatform/ui.h>
+#include <widgets/wx_splitter_window.h>
 
 
 void KIGIT::ShowBusyMessage( wxWindow* aParent )
@@ -41,9 +48,9 @@ void KIGIT::ShowBusyMessage( wxWindow* aParent )
 }
 
 
-std::unique_lock<std::mutex> KIGIT::TryLockAction( KIGIT_COMMON& aCommon, wxWindow* aParent )
+KIGIT::ACTION_LOCK KIGIT::TryLockAction( KIGIT_COMMON& aCommon, wxWindow* aParent )
 {
-    std::unique_lock<std::mutex> lock = aCommon.TryLockAction();
+    KIGIT::ACTION_LOCK lock = aCommon.TryLockAction();
 
     if( !lock.owns_lock() )
         ShowBusyMessage( aParent );
@@ -52,9 +59,9 @@ std::unique_lock<std::mutex> KIGIT::TryLockAction( KIGIT_COMMON& aCommon, wxWind
 }
 
 
-std::unique_lock<std::mutex> KIGIT::WaitForActionLock( KIGIT_COMMON& aCommon, wxWindow* aParent )
+KIGIT::ACTION_LOCK KIGIT::WaitForActionLock( KIGIT_COMMON& aCommon, wxWindow* aParent )
 {
-    std::unique_lock<std::mutex> lock;
+    KIGIT::ACTION_LOCK lock;
 
     {
         wxBusyCursor busy;
@@ -129,6 +136,84 @@ void KIGIT::UnsplitKeepingSash( wxSplitterWindow* aSplitter, wxWindow* aPane, in
 }
 
 
+void KIGIT::KeepDetailWidth( WX_SPLITTER_WINDOW* aSplitter )
+{
+    wxWindow* detail = aSplitter->GetWindow2();
+    int       detailMin = detail->GetSizer()->CalcMin().x;
+    int       frame = aSplitter->GetSashSize() + 2 * aSplitter->GetBorderSize();
+
+    detail->SetMinSize( wxSize( detailMin, -1 ) );
+    aSplitter->SetMinSize( wxSize( aSplitter->GetMinimumPaneSize() + frame + detailMin, -1 ) );
+    aSplitter->SetPaneMinimums( aSplitter->GetMinimumPaneSize(), frame + detailMin );
+
+    // A pane that grew since the last size event would otherwise stay cut off until the next one
+    int widest = aSplitter->GetClientSize().x - frame - detailMin;
+
+    if( aSplitter->IsSplit() && aSplitter->GetSashPosition() > widest )
+        aSplitter->SetSashPosition( std::max( aSplitter->GetMinimumPaneSize(), widest ) );
+}
+
+
+void KIGIT::StretchColumn( wxDataViewCtrl* aCtrl, wxDataViewColumn* aColumn, int aMinWidth )
+{
+    // The rows sit in the main window, whose size leaves out the header and the vertical scrollbar
+    wxWindow* rows = aCtrl->GetMainWindow();
+
+    rows->Bind( wxEVT_SIZE,
+                [aCtrl, aColumn, aMinWidth]( wxSizeEvent& aEvent )
+                {
+                    aEvent.Skip();
+                    FitStretchedColumn( aCtrl, aColumn, aMinWidth );
+                } );
+
+    rows->Bind( wxEVT_MOTION,
+                [aCtrl, aColumn, rows]( wxMouseEvent& aEvent )
+                {
+                    aEvent.Skip();
+
+                    wxDataViewItem    item;
+                    wxDataViewColumn* column = nullptr;
+                    wxString          tip;
+
+                    aCtrl->HitTest( aCtrl->ScreenToClient( rows->ClientToScreen( aEvent.GetPosition() ) ), item,
+                                    column );
+
+                    if( item.IsOk() && column == aColumn && aCtrl->GetModel() )
+                    {
+                        wxVariant value;
+                        aCtrl->GetModel()->GetValue( value, item, aColumn->GetModelColumn() );
+                        tip = value.GetString();
+                    }
+
+                    if( rows->GetToolTipText() != tip )
+                        rows->SetToolTip( tip );
+                } );
+
+    FitStretchedColumn( aCtrl, aColumn, aMinWidth );
+}
+
+
+void KIGIT::FitStretchedColumn( wxDataViewCtrl* aCtrl, wxDataViewColumn* aColumn, int aMinWidth )
+{
+    int used = 0;
+
+    for( unsigned ii = 0; ii < aCtrl->GetColumnCount(); ++ii )
+    {
+        wxDataViewColumn* column = aCtrl->GetColumn( ii );
+
+        // The generic control stretches its last column into the free width this column is to take
+        if( column != aColumn && !column->IsHidden() )
+            used += KIPLATFORM::UI::GetColumnWidth( column );
+    }
+
+    const int width = std::max( aMinWidth, aCtrl->GetMainWindow()->GetClientSize().x - used );
+
+    // A new width resizes the rows and fits again, so only a change is applied
+    if( KIPLATFORM::UI::GetColumnWidth( aColumn ) != width )
+        aColumn->SetWidth( width );
+}
+
+
 // Markup is what reaches the native button title on every platform, where a foreground colour
 // does not.
 void KIGIT::MarkDestructive( wxButton* aButton )
@@ -194,4 +279,40 @@ wxString KIGIT::SelectedText( wxListCtrl* aList, int aColumn )
         return wxEmptyString;
 
     return aList->GetItemText( sel, aColumn );
+}
+
+
+bool KIGIT::CheckSSHKey( wxString aPath, wxString& aError, wxString& aDetails, bool& aEncrypted )
+{
+    if( aPath.ends_with( wxS( ".pub" ) ) )
+        aPath = aPath.Left( aPath.size() - 4 );
+
+    std::ifstream ifs( aPath.fn_str() );
+
+    if( !ifs.good() || !ifs.is_open() )
+    {
+        aError = wxString::Format( _( "Could not open private key '%s'" ), aPath );
+        aDetails = wxString::Format( "%s: %d", std::strerror( errno ), errno );
+        return false;
+    }
+
+    std::string keyText( ( std::istreambuf_iterator<char>( ifs ) ), std::istreambuf_iterator<char>() );
+    wxString    key = wxString::FromUTF8( keyText );
+
+    if( !key.BeforeFirst( '\n' ).Contains( wxS( "PRIVATE KEY" ) ) )
+    {
+        aError = _( "Invalid SSH Key" );
+        aDetails = _( "The selected file is not a valid SSH private key" );
+        return false;
+    }
+
+    if( KIGIT::EnsurePublicKeyFile( aPath ).IsEmpty() )
+    {
+        aError = wxString::Format( _( "Could not open public key '%s'" ), aPath + wxS( ".pub" ) );
+        aDetails = _( "Put the key's .pub file beside it, or pick a key in OpenSSH format" );
+        return false;
+    }
+
+    aEncrypted = KIGIT::IsPrivateKeyEncrypted( key );
+    return true;
 }

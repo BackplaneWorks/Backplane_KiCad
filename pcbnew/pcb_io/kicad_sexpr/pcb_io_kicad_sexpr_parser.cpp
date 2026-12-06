@@ -89,6 +89,7 @@
 #include <wx/base64.h>
 #include <wx/log.h>
 #include <wx/mstream.h>
+#include <wx/window.h>
 
 // We currently represent board units as integers.  Any values that are
 // larger or smaller than those board units represent undefined behavior for
@@ -112,6 +113,7 @@ void PCB_IO_KICAD_SEXPR_PARSER::init()
     m_layerMasks.clear();
     m_resetKIIDMap.clear();
     m_linkedZones.clear();
+    m_teardropUuids.clear();
 
     // Add untranslated default (i.e. English) layernames.
     // Some may be overridden later if parsing a board rather than a footprint.
@@ -2362,8 +2364,6 @@ void PCB_IO_KICAD_SEXPR_PARSER::parseBoardStackup()
         bool has_next_sublayer = true;
         int sublayer_idx = 0;       // the index of dielectric sub layers
                                     // sublayer 0 is always existing (main sublayer)
-        wxString specFreqUnits;
-        wxString dielectricModel;
 
         while( has_next_sublayer )
         {
@@ -2774,6 +2774,9 @@ void PCB_IO_KICAD_SEXPR_PARSER::remapAppendedLayers( const std::vector<LAYER>& a
     if( progressWindow )
         progressWindow->Show();
 
+    if( remap.empty() )
+        THROW_IO_CANCELLED();
+
     LSET enabled = m_board->GetEnabledLayers();
 
     for( const LAYER& src : aSourceLayers )
@@ -2821,13 +2824,16 @@ LSET PCB_IO_KICAD_SEXPR_PARSER::lookUpLayerSet( const LSET_MAP& aMap )
 }
 
 
-PCB_LAYER_ID PCB_IO_KICAD_SEXPR_PARSER::lookUpLayer( const LAYER_ID_MAP& aMap )
+PCB_LAYER_ID PCB_IO_KICAD_SEXPR_PARSER::lookUpLayer( const LAYER_ID_MAP& aMap, bool aAllowUndefined )
 {
     // avoid constructing another std::string, use lexer's directly
     LAYER_ID_MAP::const_iterator it = aMap.find( curText );
 
     if( it == aMap.end() )
     {
+        if( curText == "UNDEFINED" && aAllowUndefined )
+            return UNDEFINED_LAYER;
+
         m_undefinedLayers.insert( curText );
         return Rescue;
     }
@@ -4647,8 +4653,12 @@ PCB_TEXT* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TEXT( BOARD_ITEM* aParent, PCB_TEX
         // Convert hidden footprint text (which is no longer supported) into a hidden field
         if( !text->IsVisible() && text->Type() == PCB_TEXT_T )
         {
-            wxString fieldName = GetUserFieldName( parentFP->GetFields().size(), UNTRANSLATED );
-            return new PCB_FIELD( *text.get(), FIELD_T::USER, fieldName );
+            wxString   fieldName = GetUserFieldName( parentFP->GetFields().size(), UNTRANSLATED );
+            PCB_FIELD* field = new PCB_FIELD( *text.get(), FIELD_T::USER, fieldName );
+
+            // Keep the discarded text's UUID, or every load mints a new one
+            field->SetUuidDirect( text->m_Uuid );
+            return field;
         }
     }
     else
@@ -7549,9 +7559,9 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
                 case T_layers:
                 {
                     NextTok();
-                    secondary.start = lookUpLayer( m_layerIndices );
+                    secondary.start = lookUpLayer( m_layerIndices, true );
                     NextTok();
-                    secondary.end = lookUpLayer( m_layerIndices );
+                    secondary.end = lookUpLayer( m_layerIndices, true );
                     NeedRIGHT();
                     break;
                 }
@@ -7560,6 +7570,9 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
                     Expecting( "size or layers" );
                 }
             }
+
+            if( secondary.start == UNDEFINED_LAYER )
+                secondary.size = VECTOR2I( 0, 0 );
 
             break;
         }
@@ -7589,9 +7602,9 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
                 case T_layers:
                 {
                     NextTok();
-                    tertiary.start = lookUpLayer( m_layerIndices );
+                    tertiary.start = lookUpLayer( m_layerIndices, true );
                     NextTok();
-                    tertiary.end = lookUpLayer( m_layerIndices );
+                    tertiary.end = lookUpLayer( m_layerIndices, true );
                     NeedRIGHT();
                     break;
                 }
@@ -7600,6 +7613,9 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
                     Expecting( "size or layers" );
                 }
             }
+
+            if( tertiary.start == UNDEFINED_LAYER )
+                tertiary.size = VECTOR2I( 0, 0 );
 
             break;
         }
@@ -7614,6 +7630,9 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
 
         case T_net:
             foundNet = true;
+
+            // A netcode read from an earlier net field says nothing about this one
+            foundNetcode = false;
 
             token = NextTok();
 
@@ -7634,7 +7653,8 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
                 token = NextTok();
             }
 
-            if( !IsSymbol( token ) )
+            // Legacy net names are unquoted, so a name like +12 lexes as a number
+            if( !IsSymbol( token ) && !IsNumber( token ) )
             {
                 Expecting( "net name" );
                 break;
@@ -7762,13 +7782,13 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
             break;
 
         case T_zone_connect:
-            pad->SetLocalZoneConnection( (ZONE_CONNECTION) parseInt( "zone connection value" ) );
+            pad->SetLocalZoneConnection( F_Cu, (ZONE_CONNECTION) parseInt( "zone connection value" ) );
             NeedRIGHT();
             break;
 
         case T_thermal_width:       // legacy token
         case T_thermal_bridge_width:
-            pad->SetLocalThermalSpokeWidthOverride( parseBoardUnits( token ) );
+            pad->SetLocalThermalSpokeWidthOverride( F_Cu, parseBoardUnits( token ) );
             NeedRIGHT();
             break;
 
@@ -7779,7 +7799,7 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
 
 
         case T_thermal_gap:
-            pad->SetThermalGap( parseBoardUnits( "thermal relief gap value" ) );
+            pad->SetThermalGap( F_Cu, parseBoardUnits( "thermal relief gap value" ) );
             NeedRIGHT();
             break;
 
@@ -7967,25 +7987,25 @@ PAD* PCB_IO_KICAD_SEXPR_PARSER::parsePAD( FOOTPRINT* aParent )
 
     if( thermalBrAngleOverride )
     {
-        pad->SetThermalSpokeAngle( *thermalBrAngleOverride );
+        pad->SetThermalSpokeAngle( F_Cu, *thermalBrAngleOverride );
     }
     else
     {
         // This is here because custom pad anchor shape isn't known before reading (options
         if( pad->GetShape( F_Cu ) == PAD_SHAPE::CIRCLE )
         {
-            pad->SetThermalSpokeAngle( ANGLE_45 );
+            pad->SetThermalSpokeAngle( F_Cu, ANGLE_45 );
         }
         else if( pad->GetShape( F_Cu ) == PAD_SHAPE::CUSTOM && pad->GetAnchorPadShape( F_Cu ) == PAD_SHAPE::CIRCLE )
         {
             if( m_requiredVersion <= 20211014 ) // 6.0
-                pad->SetThermalSpokeAngle( ANGLE_90 );
+                pad->SetThermalSpokeAngle( F_Cu, ANGLE_90 );
             else
-                pad->SetThermalSpokeAngle( ANGLE_45 );
+                pad->SetThermalSpokeAngle( F_Cu, ANGLE_45 );
         }
         else
         {
-            pad->SetThermalSpokeAngle( ANGLE_90 );
+            pad->SetThermalSpokeAngle( F_Cu, ANGLE_90 );
         }
     }
 
@@ -8373,7 +8393,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::parsePadstack( PAD* aPad )
                     break;
 
                 case T_thermal_bridge_angle:
-                    padstack.SetThermalSpokeAngle( EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T ) );
+                    padstack.ThermalSpokeAngle( curLayer ) =
+                            EDA_ANGLE( parseDouble( "thermal spoke angle" ), DEGREES_T );
                     NeedRIGHT();
                     break;
 
@@ -9372,9 +9393,9 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
                 case T_layers:
                 {
                     NextTok();
-                    secondary.start = lookUpLayer( m_layerIndices );
+                    secondary.start = lookUpLayer( m_layerIndices, true );
                     NextTok();
-                    secondary.end = lookUpLayer( m_layerIndices );
+                    secondary.end = lookUpLayer( m_layerIndices, true );
                     NeedRIGHT();
                     break;
                 }
@@ -9383,6 +9404,9 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
                     Expecting( "size or layers" );
                 }
             }
+
+            if( secondary.start == UNDEFINED_LAYER )
+                secondary.size = VECTOR2I( 0, 0 );
 
             break;
         }
@@ -9412,9 +9436,9 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
                 case T_layers:
                 {
                     NextTok();
-                    tertiary.start = lookUpLayer( m_layerIndices );
+                    tertiary.start = lookUpLayer( m_layerIndices, true );
                     NextTok();
-                    tertiary.end = lookUpLayer( m_layerIndices );
+                    tertiary.end = lookUpLayer( m_layerIndices, true );
                     NeedRIGHT();
                     break;
                 }
@@ -9423,6 +9447,9 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
                     Expecting( "size or layers" );
                 }
             }
+
+            if( tertiary.start == UNDEFINED_LAYER )
+                tertiary.size = VECTOR2I( 0, 0 );
 
             break;
         }
@@ -9606,6 +9633,7 @@ ZONE* PCB_IO_KICAD_SEXPR_PARSER::parseZONE( BOARD_ITEM_CONTAINER* aParent )
     int      hatchPitch = ZONE::GetDefaultHatchPitch();
     int      tmp;
     wxString legacyNetnameFromFile;    // the (non-authoratative) zone net name found in a legacy file
+    bool     hasUuid = false;
 
     // bigger scope since each filled_polygon is concatenated in here
     std::map<PCB_LAYER_ID, SHAPE_POLY_SET> pts;
@@ -9675,6 +9703,7 @@ ZONE* PCB_IO_KICAD_SEXPR_PARSER::parseZONE( BOARD_ITEM_CONTAINER* aParent )
         case T_uuid:
             NextTok();
             zone->SetUuidDirect( CurStrToKIID() );
+            hasUuid = true;
             NeedRIGHT();
             break;
 
@@ -10457,6 +10486,23 @@ ZONE* PCB_IO_KICAD_SEXPR_PARSER::parseZONE( BOARD_ITEM_CONTAINER* aParent )
 
     if( m_board && zone->IsTeardropArea() && m_requiredVersion < 20230517 )
         m_board->SetLegacyTeardrops( true );
+
+    // The writer omits teardrop UUIDs so refills don't churn the file, and a random one per load
+    // makes every DRC report differ
+    if( zone->IsTeardropArea() && !hasUuid && !m_appendToExisting )
+    {
+        std::string key = "teardrop:" + LSET::Name( zone->GetFirstLayer() ).ToStdString();
+
+        for( auto it = zone->Outline()->CIterateWithHoles(); it; it++ )
+            key += fmt::format( ";{},{}", it->x, it->y );
+
+        KIID uuid = KIID::FromName( key );
+
+        while( !m_teardropUuids.insert( uuid ).second )
+            uuid.Increment();
+
+        zone->SetUuidDirect( uuid );
+    }
 
     // Clear flags used in zone edition:
     zone->SetNeedRefill( false );

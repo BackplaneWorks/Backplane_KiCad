@@ -34,6 +34,8 @@
 
 class wxWindow;
 
+#include <wx/msgdlg.h>      // for xxMessageDialog
+
 /**
  * Backplane: while one of these is alive on this thread (an API task's run), KiCad's message
  * boxes do not show: DisplayError, DisplayErrorMessage and DisplayInfoMessage record their text
@@ -66,7 +68,6 @@ private:
     NO_MODALS_SCOPE* m_outer;
     wxArrayString    m_messages;
 };
-
 
 // On Windows, to have the best dark mode experience we need to sub in the generic dialogs
 // as wx can't retheme the native dialogs
@@ -165,6 +166,17 @@ KICOMMON_API void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessag
 KICOMMON_API bool IsOK( wxWindow* aParent, const wxString& aMessage );
 
 /**
+ * Ask before replacing a file that exists only under the extension added after a save dialog.
+ *
+ * @param aParent is the parent window.
+ * @param aDialogPath is the path returned by the save dialog.
+ * @param aSavePath is the path that will actually be written.
+ * @return true if the save may proceed, false if the user declined.
+ */
+KICOMMON_API bool ConfirmAddedExtensionOverwrite( wxWindow* aParent, const wxString& aDialogPath,
+                                                  const wxString& aSavePath );
+
+/**
  * Display a warning dialog with \a aMessage and returns the user response.
  *
  * @param aParent is the parent window.  NULL can be used if the parent is the top level window.
@@ -200,5 +212,18 @@ KICOMMON_API int OKOrCancelDialog( wxWindow* aParent, const wxString& aWarning,
 KICOMMON_API int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
                                      const wxString& aMessage,
                                      const wxArrayString& aOptions );
+
+
+/**
+ * Check if a path can be shortened relative to the project path.
+ * If it can, prompt the user asking whether to make the path relative.
+ *
+ * @param aParent is the parent window for the prompt dialog.
+ * @param path is the file or directory path to consider.
+ * @param projectPath is the project directory path.
+ * @return The relative path if chosen, otherwise the original path.
+ */
+KICOMMON_API wxString MakeRelativePathWithPrompt( wxWindow* aParent, const wxString& aPath,
+                                                  const wxString& aProjectPath );
 
 #endif /* __INCLUDE__CONFIRM_H__ */

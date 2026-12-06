@@ -28,6 +28,7 @@
 #include <deque>
 #include <set>
 #include <memory>
+#include <optional>
 #include <wx/arrstr.h>
 #include <sch_io/sch_io_mgr.h>
 #include <sch_screen.h>
@@ -46,6 +47,16 @@ enum class SYMBOL_NAME_FILTER
     ALL,
     ROOT_ONLY,
     DERIVED_ONLY
+};
+
+
+/// Whether a symbol a caller names can be opened, judged by the editor's buffers before the library file
+enum class SYMBOL_AVAILABILITY
+{
+    BUFFERED,           ///< A buffer holds it under that name, saved or not
+    RENAMED_OR_DELETED, ///< A buffer renamed or deleted it and the library is not saved yet
+    IN_LIBRARY,         ///< No buffer holds it and the library file has it
+    MISSING
 };
 
 
@@ -97,8 +108,21 @@ public:
 
     int GetHash() const { return m_hash; }
 
+    /// The LIBRARY_MANAGER::FileStamp() of the library's files the buffer holds, or 0 when unknown
+    void SetFileStamp( size_t aStamp ) { m_fileStamp = aStamp; }
+
     /// Return the working copy of a #LIB_SYMBOL root object with specified alias.
     LIB_SYMBOL* GetSymbol( const wxString& aAlias ) const;
+
+    /// Buffer copies of a library's symbols, linking each derived copy to its buffered parent
+    void BufferOriginals( std::vector<LIB_SYMBOL*> aOriginals );
+
+    /**
+     * Buffer a copy of \a aSymbol as read from the library, buffering its parent first when no buffer holds it.
+     *
+     * @throw IO_ERROR without buffering anything when a pending rename or delete took the parent's name.
+     */
+    LIB_SYMBOL* BufferLibrarySymbol( const LIB_SYMBOL& aSymbol );
 
     /// Create a new buffer to store a symbol. #LIB_BUFFER takes ownership of \a aCopy.
     bool CreateBuffer( std::unique_ptr<LIB_SYMBOL> aCopy, std::unique_ptr<SCH_SCREEN> aScreen, bool aNew = false );
@@ -118,10 +142,55 @@ public:
 
     void RevertAddedBuffers();
 
+    /**
+     * Restore \a aSymbolBuf to its last saved state and clear its modified flag. Saved ancestors that are pending
+     * deletion are restored with it.
+     *
+     * @param aDropNeverSaved removes a symbol that was never written to the library file instead,
+     *                        unless other symbols derive from it or a revert could restore one that
+     *                        does.  The caller must hold its own reference to \a aSymbolBuf.
+     * @return the restored symbol name, the current name if #CanRevertBuffer refuses and nothing was reverted, or
+     *         empty if the symbol was removed.
+     */
+    wxString RevertBuffer( SYMBOL_BUFFER& aSymbolBuf, bool aDropNeverSaved );
+
+    /// False if a revert would derive \a aSymbolBuf from itself or restore it or an ancestor beside a symbol of its name
+    bool CanRevertBuffer( const SYMBOL_BUFFER& aSymbolBuf, bool aDropNeverSaved ) const;
+
+    /// Delete the deleted buffers' symbols from aFileName, except names a live buffer now holds
+    bool RemoveDeletedSymbols( const wxString& aFileName, SCH_IO* aPlugin ) const;
+
     /// Return the deleted symbol buffers that need to be removed from the library file.
     const std::deque<std::shared_ptr<SYMBOL_BUFFER>>& GetDeletedBuffers() const { return m_deleted; }
 
-    void ClearDeletedBuffer() { m_deleted.clear(); }
+    void ClearAddedAndDeletedBufferLists()
+    {
+        m_added.clear();
+        m_deleted.clear();
+    }
+
+    /**
+     * Save the modified symbols back to the library's own file aFileName. The others are left as the
+     * file has them, which may be newer than the buffer when something else, such as a git pull,
+     * changed the file.
+     */
+    bool SaveModifiedBuffers( const wxString& aFileName, SCH_IO* aPlugin );
+
+    /**
+     * Save every symbol to aFileName, a file other than the library's own, and write it.
+     *
+     * @param aReplacesOwnFile is true when aFileName becomes the library's own file. The buffers then take what was
+     *                         saved as their originals. Otherwise they still owe their own file any pending renames.
+     */
+    bool SaveAs( const wxString& aFileName, SCH_IO* aPlugin, bool aReplacesOwnFile );
+
+    /**
+     * Return the names of the symbols a save to aFileName, a library of type aFileType, would write over a change
+     * something else, such as a git pull, made to the file since the buffer read it. When the file changed, the
+     * save is run on a copy of it and compared with the file, since a save also rewrites symbols nobody edited.
+     * Every symbol that changed on disk is named when the copy cannot be saved.
+     */
+    std::vector<wxString> SymbolsChangedOnDisk( const wxString& aFileName, SCH_IO_MGR::SCH_FILE_T aFileType ) const;
 
     /// Save stored modifications using a plugin. aBuffer decides whether the changes
     /// should be cached or stored directly to the disk (for #SCH_IO_KICAD_LEGACY).
@@ -130,6 +199,12 @@ public:
 
     /// Return a symbol buffer with #LIB_SYMBOL holding a symbolic alias.
     std::shared_ptr<SYMBOL_BUFFER> GetBuffer( const wxString& aAlias ) const;
+
+    /**
+     * BUFFERED when a buffer's working copy is named aName, otherwise RENAMED_OR_DELETED when a pending rename or
+     * delete took aName, otherwise std::nullopt for the library file to decide.
+     */
+    std::optional<SYMBOL_AVAILABILITY> Availability( const wxString& aName ) const;
 
     /// Return all buffered symbols.
     const std::deque<std::shared_ptr<SYMBOL_BUFFER>>& GetBuffers() const { return m_symbols; }
@@ -163,6 +238,9 @@ public:
     size_t GetDerivedSymbolNames( const wxString& aSymbolName, wxArrayString& aList ) const;
 
 private:
+    /// A copy of the buffer whose symbols link to each other as these do, to save without touching these
+    LIB_BUFFER clone() const;
+
     /**
      * Remove all symbols derived from \a aSymbolBuf from the library buffer.
      *
@@ -172,12 +250,19 @@ private:
      */
     int removeChildSymbols( const SYMBOL_BUFFER& aSymbolBuf );
 
+    bool canDropBuffer( const SYMBOL_BUFFER& aSymbolBuf ) const;
+
+    /// Collect the ancestors of \a aSymbolBuf's original that are pending deletion, or return false if one cannot return
+    bool findDeletedAncestors( const SYMBOL_BUFFER&                         aSymbolBuf,
+                               std::vector<std::shared_ptr<SYMBOL_BUFFER>>& aDeleted ) const;
+
 private:
     std::deque<std::shared_ptr<SYMBOL_BUFFER>> m_symbols;
     std::deque<std::shared_ptr<SYMBOL_BUFFER>> m_added;     ///< Buffer for added synbols until lib is saved
     std::deque<std::shared_ptr<SYMBOL_BUFFER>> m_deleted;   ///< Buffer for deleted symbols until lib is saved
     const wxString                             m_libName;   ///< Buffered library name
     int                                        m_hash;
+    size_t                                     m_fileStamp = 0;
 };
 
 
@@ -203,6 +288,11 @@ public:
      * requested library does not exist.
      */
     int GetLibraryHash( const wxString& aLibrary ) const;
+
+    /**
+     * Return the hash of an unbuffered library at @a aUri, which changes when its files are written.
+     */
+    static int LibraryFileHash( const wxString& aLibrary, const wxString& aUri );
 
     /**
      * Return the array of library names.
@@ -253,6 +343,13 @@ public:
      */
     bool UpdateLibraryBuffer( const wxString& aLibrary );
 
+    /// Return the names of the libraries that have a buffer
+    std::set<wxString> GetBufferedLibraries() const;
+
+    /// Forget the buffers of aLibraries that have no unsaved changes, so they are read again from their files,
+    /// and return those libraries' names
+    std::vector<wxString> DropUnmodifiedBuffers( const std::set<wxString>& aLibraries );
+
     /**
      * Remove the symbol from the symbol buffer.
      *
@@ -293,6 +390,16 @@ public:
      */
     bool SymbolExists( const wxString& aSymbolName, const wxString& aLibrary ) const;
 
+    /// The buffer's verdict on aSymbolName, std::nullopt when no buffer of aLibrary decides it
+    std::optional<SYMBOL_AVAILABILITY> BufferAvailability( const wxString& aSymbolName,
+                                                           const wxString& aLibrary ) const;
+
+    /**
+     * Whether aSymbolName can be opened from aLibrary. The buffers answer first, so a name a pending rename or
+     * delete took is never read back from the file into a second buffer, which the save would then keep.
+     */
+    SYMBOL_AVAILABILITY SymbolAvailability( const wxString& aSymbolName, const wxString& aLibrary ) const;
+
     /**
      * Return true if the symbol name is already in use in the specified library.
      */
@@ -316,6 +423,11 @@ public:
     bool IsLibraryModified( const wxString& aLibrary ) const;
 
     /**
+     * Return true if library has unsaved modifications other than those of symbol aSymbolName.
+     */
+    bool IsLibraryModifiedBesides( const wxString& aLibrary, const wxString& aSymbolName ) const;
+
+    /**
      * Return true if symbol has unsaved modifications.
      */
     bool IsSymbolModified( const wxString& aSymbolName, const wxString& aLibrary ) const;
@@ -326,11 +438,6 @@ public:
      * Clear the modified flag for all symbols in a library.
      */
     bool ClearLibraryModified( const wxString& aLibrary ) const;
-
-    /**
-     * Clear the modified flag for a symbol.
-     */
-    bool ClearSymbolModified( const wxString& aSymbolName, const wxString& aLibrary ) const;
 
     /**
      * Return true if the library is stored in a read-only file.
@@ -345,19 +452,30 @@ public:
      * @param aLibrary is the library name.
      * @param aFileName is the target file name.
      * @param aFileType is the plugin type used to save the library.
+     * @param aReplacesOwnFile is true when aFileName, if not the library's own file, is about to replace it.
      *
      * @return True on success, false otherwise.
      */
     bool SaveLibrary( const wxString& aLibrary, const wxString& aFileName,
-                      SCH_IO_MGR::SCH_FILE_T aFileType = SCH_IO_MGR::SCH_FILE_T::SCH_LEGACY );
+                      SCH_IO_MGR::SCH_FILE_T aFileType = SCH_IO_MGR::SCH_FILE_T::SCH_LEGACY,
+                      bool aReplacesOwnFile = false );
+
+    /// LIB_BUFFER::SymbolsChangedOnDisk() for the buffer of aLibrary, read from aFileName with a plugin of aFileType
+    std::vector<wxString> SymbolsChangedOnDisk( const wxString& aLibrary, const wxString& aFileName,
+                                                SCH_IO_MGR::SCH_FILE_T aFileType ) const;
 
     /**
-     * Revert unsaved changes for a symbol.
+     * Revert unsaved changes for a symbol and clear its modified flag.
      *
+     * @param aDropNeverSaved removes a symbol that was never saved to the library file, which has
+     *                        no saved version to return to.
      * @return The LIB_ID of the reverted symbol (which may be different in the case
-     * of a rename)
+     * of a rename), with an empty item name if the symbol was removed
      */
-    LIB_ID RevertSymbol( const LIB_ID& aIdToRevert );
+    LIB_ID RevertSymbol( const LIB_ID& aIdToRevert, bool aDropNeverSaved = false );
+
+    /// Check #LIB_BUFFER::CanRevertBuffer for a symbol, and warn when it refuses
+    bool CanRevertSymbol( const LIB_ID& aId, bool aDropNeverSaved = false ) const;
 
     /**
      * Revert unsaved changes for a symbol library.

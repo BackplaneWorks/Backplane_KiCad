@@ -321,6 +321,11 @@ struct KIFACE
      * API document return false.
      */
     virtual bool HasApiUnsavedChanges() const { return false; }
+
+    virtual bool HandleApiRequest( const std::string& aRequest, std::string& aResponse )
+    {
+        return false;
+    }
 };
 
 
@@ -385,8 +390,19 @@ public:
      *
      * If it is not already loaded, the KIFACE is loaded and initialized with a call to
      * KIFACE::OnKifaceStart().
+     *
+     * @return the KIFACE, or nullptr if it is not loaded and @a doLoad is false or if loading
+     *         failed.  A load failure is reported once through wxLog; this never throws.
      */
     virtual KIFACE* KiFACE( FACE_T aFaceId, bool doLoad = true );
+
+    /**
+     * Under the project manager the libraries of a face load once an editor that uses them is open, since they
+     * stay in memory for as long as the process lives.  Call from the main thread only.
+     *
+     * @return true when the kiface of aFace should preload its libraries now.
+     */
+    bool IsLibraryPreloadWanted( FACE_T aFace );
 
     /**
      * Return the #KIWAY_PLAYER* given a FRAME_T.
@@ -517,6 +533,9 @@ public:
     bool ProcessApiCloseDocument( KIWAY::FACE_T aFace, const KIFACE::DOCUMENT_SPEC& aSpec,
                                   KICAD_API_SERVER* aServer,
                                   wxString* aError = nullptr );
+
+    bool ProcessApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
+                            std::string& aResponse );
     bool ProcessJobConfigDialog( KIWAY::FACE_T aFace, JOB* aJob, wxWindow* aWindow );
 
     bool ProcessApiOpenDocument( KIWAY::FACE_T aFace, const KIFACE::DOCUMENT_SPEC& aSpec,
@@ -531,10 +550,11 @@ public:
     bool HasBlockingDialog() const { return m_blockingDialog != wxID_NONE; }
     void SetBlockingDialog( wxWindow* aWin );
 
-private:
+protected:
     /// Get the [path &] name of the DSO holding the requested FACE_T.
-    const wxString dso_search_path( FACE_T aFaceId );
+    virtual const wxString dso_search_path( FACE_T aFaceId );
 
+private:
     bool set_kiface( FACE_T aFaceType, KIFACE* aKiface )
     {
         if( (unsigned) aFaceType < (unsigned) KIWAY_FACE_COUNT )
@@ -552,8 +572,13 @@ private:
      */
     KIWAY_PLAYER* GetPlayerFrame( FRAME_T aFrameType );
 
+    /// True when an editor or viewer that uses the libraries of aFace is open
+    bool hasLibraryPlayer( FACE_T aFace );
+
     static std::array<KIFACE*,KIWAY_FACE_COUNT>  m_kiface;
     static std::array<int,KIWAY_FACE_COUNT>      m_kiface_version;
+
+    std::array<bool, KIWAY_FACE_COUNT>           m_kifaceLoadFailed = {};
 
     int             m_ctl;
 

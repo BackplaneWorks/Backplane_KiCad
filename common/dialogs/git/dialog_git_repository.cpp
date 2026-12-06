@@ -20,17 +20,16 @@
 #include "dialog_git_repository.h"
 #include <confirm.h>
 #include <dialogs/git/git_credentials_prompt.h>
+#include <dialogs/git/git_ui_utils.h>
 
 #include <git2.h>
 #include <git/kicad_git_memory.h>
 #include <git/kicad_git_common.h>
+#include <git/kigit_platform.h>
 #include <git/kigit_ssh_keys.h>
 #include <git/git_repo_mixin.h>
+#include <git/kigit_transport.h>
 #include <gestfich.h>
-
-#include <cerrno>
-#include <cstring>
-#include <fstream>
 
 #include <wx/clipbrd.h>
 #include <wx/msgdlg.h>
@@ -198,8 +197,25 @@ static wxString get_repo_name( const wxString& aRepoAddr )
 void DIALOG_GIT_REPOSITORY::OnLocationExit( wxFocusEvent& event )
 {
     updateURLData();
+    fillAccount();
     updateAuthControls();
     event.Skip();
+}
+
+
+void DIALOG_GIT_REPOSITORY::fillAccount()
+{
+    const wxString url = GetRepoURL();
+
+    // A partly typed address can name another server, so only a name filled for an earlier address is replaced
+    if( url.IsEmpty() || !KIGIT_COMMON::ParseRemoteURL( url ).username.IsEmpty()
+        || ( !m_txtUsername->IsEmpty() && m_txtUsername->GetValue() != m_filledAccount ) )
+    {
+        return;
+    }
+
+    m_filledAccount = KIGIT::PlatformServices().getAccount( KIGIT::CredentialRealm( url ) );
+    SetUsername( m_filledAccount );
 }
 
 
@@ -238,16 +254,12 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
     if( wxString( url ).Trim().Trim( false ).IsEmpty() || reportUnusableKey() )
         return;
 
-    wxString error;
-    wxString details;
-    bool success = false;
-    git_remote* remote = nullptr;
-    git_remote_callbacks callbacks;
-    git_remote_init_callbacks( &callbacks, GIT_REMOTE_CALLBACKS_VERSION );
+    fillAccount();
 
-    // We track if we have already tried to connect.
-    // If we have, the server may come back to offer another connection
-    // type, so we need to keep track of how many times we have tried.
+    wxString    error;
+    wxString    details;
+    bool        success = false;
+    git_remote* remote = nullptr;
 
     KIGIT_COMMON common( m_repository );
     common.SetRemote( url );
@@ -259,14 +271,6 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
     common.SetSSHKey( GetRepoSSHPath() );
 
     KIGIT_REPO_MIXIN repoMixin( &common );
-    callbacks.payload = &repoMixin;
-    callbacks.credentials = credentials_cb;
-    callbacks.certificate_check = certificate_check_cb;
-
-    git_proxy_options proxyOpts;
-    git_proxy_init_options( &proxyOpts, GIT_PROXY_OPTIONS_VERSION );
-    proxyOpts.type = GIT_PROXY_AUTO;
-    proxyOpts.url = "";
 
     int                 result = git_remote_create_anonymous( &remote, m_repository, url.utf8_str() );
     KIGIT::GitRemotePtr remotePtr( remote );
@@ -277,24 +281,19 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
         if( const char* remoteUrl = git_remote_url( remote ) )
             common.FollowRewrittenUrl( wxString::FromUTF8( remoteUrl ) );
 
-        bool retriedAfterTrust = false;
+        KIGIT::REMOTE_TRANSPORT transport( &repoMixin, remote );
+        bool                    retriedAfterTrust = false;
 
         while( true )
         {
-            repoMixin.ResetTransferState();
-            result = git_remote_connect( remote, GIT_DIRECTION_FETCH, &callbacks, &proxyOpts, nullptr );
-
-            if( result == GIT_OK )
+            if( transport.Check() == GIT_OK )
             {
-                repoMixin.RememberWorkingSSHKey();
-                git_remote_disconnect( remote );
                 success = true;
                 break;
             }
 
-            KIGIT_FAILURE_REPORT report = repoMixin.ReportTransferFailure( KIGIT_COMMON::GetLastGitErrorInfo( result ),
-                                                                           KIGIT_OPERATION::CONNECT, wxEmptyString );
-            git_remote_disconnect( remote );
+            KIGIT_FAILURE_REPORT report = repoMixin.ReportTransferFailure( transport.Error(), KIGIT_OPERATION::CONNECT,
+                                                                           wxEmptyString );
             error = report.summary;
             details = report.details;
 
@@ -304,7 +303,7 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
                 break;
 
             // The prompt has told the user why, so a declined key ends the test here
-            if( !KIGIT::PromptToTrustHost( this, *hostKey, retriedAfterTrust ) )
+            if( KIGIT::PromptToTrustHost( this, *hostKey, retriedAfterTrust ) != KIGIT::PROMPT_ANSWER::ACCEPTED )
                 return;
 
             retriedAfterTrust = true;
@@ -316,8 +315,7 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
         context.operation = KIGIT_OPERATION::CONNECT;
         context.url = url;
 
-        KIGIT_FAILURE_REPORT report =
-                KIGIT::DescribeGitFailure( KIGIT_COMMON::GetLastGitErrorInfo( result ), {}, context );
+        KIGIT_FAILURE_REPORT report = KIGIT::DescribeGitFailure( KIGIT::GetLastGitErrorInfo( result ), {}, context );
         error = report.summary;
         details = report.details;
     }
@@ -334,43 +332,6 @@ void DIALOG_GIT_REPOSITORY::OnTestClick( wxCommandEvent& event )
 }
 
 
-// False with aError and aDetails set when aPath is not a private key with its .pub beside it
-static bool checkSSHKey( wxString aPath, wxString& aError, wxString& aDetails, bool& aEncrypted )
-{
-    if( aPath.ends_with( wxS( ".pub" ) ) )
-        aPath = aPath.Left( aPath.size() - 4 );
-
-    std::ifstream ifs( aPath.fn_str() );
-
-    if( !ifs.good() || !ifs.is_open() )
-    {
-        aError = wxString::Format( _( "Could not open private key '%s'" ), aPath );
-        aDetails = wxString::Format( "%s: %d", std::strerror( errno ), errno );
-        return false;
-    }
-
-    std::string keyText( ( std::istreambuf_iterator<char>( ifs ) ), std::istreambuf_iterator<char>() );
-    wxString    key = wxString::FromUTF8( keyText );
-
-    if( !key.BeforeFirst( '\n' ).Contains( wxS( "PRIVATE KEY" ) ) )
-    {
-        aError = _( "Invalid SSH Key" );
-        aDetails = _( "The selected file is not a valid SSH private key" );
-        return false;
-    }
-
-    if( KIGIT::EnsurePublicKeyFile( aPath ).IsEmpty() )
-    {
-        aError = wxString::Format( _( "Could not open public key '%s'" ), aPath + wxS( ".pub" ) );
-        aDetails = _( "Put the key's .pub file beside it, or pick a key in OpenSSH format" );
-        return false;
-    }
-
-    aEncrypted = KIGIT::IsPrivateKeyEncrypted( key );
-    return true;
-}
-
-
 void DIALOG_GIT_REPOSITORY::OnFileUpdated( wxFileDirPickerEvent& aEvent )
 {
     wxString error;
@@ -378,7 +339,7 @@ void DIALOG_GIT_REPOSITORY::OnFileUpdated( wxFileDirPickerEvent& aEvent )
     bool     encrypted = false;
 
     // The picker fires on every keystroke, so a half-typed path is not an error until OK
-    if( checkSSHKey( aEvent.GetPath(), error, details, encrypted ) )
+    if( KIGIT::CheckSSHKey( aEvent.GetPath(), error, details, encrypted ) )
         SetEncrypted( encrypted );
 }
 
@@ -395,7 +356,7 @@ bool DIALOG_GIT_REPOSITORY::reportUnusableKey()
     wxString details;
     bool     encrypted = false;
 
-    if( checkSSHKey( GetRepoSSHPath(), error, details, encrypted ) )
+    if( KIGIT::CheckSSHKey( GetRepoSSHPath(), error, details, encrypted ) )
         return false;
 
     DisplayErrorMessage( this, error, details );
@@ -475,6 +436,7 @@ void DIALOG_GIT_REPOSITORY::OnOKClick( wxCommandEvent& event )
     if( reportUnusableKey() )
         return;
 
+    fillAccount();
     EndModal( wxID_OK );
 }
 
@@ -525,9 +487,14 @@ bool DIALOG_GIT_REPOSITORY::TransferDataToWindow()
         extractClipboardData();
 
     if( !m_txtURL->GetValue().IsEmpty() )
+    {
         updateURLData();
+        fillAccount();
+    }
     else
+    {
         m_ConnType->SetSelection( static_cast<int>( KIGIT_COMMON::GIT_CONN_TYPE::GIT_CONN_LOCAL ) );
+    }
 
     updateAuthControls();
 

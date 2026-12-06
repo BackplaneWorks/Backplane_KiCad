@@ -38,6 +38,10 @@
 #include <panel_embedded_files.h>
 #include <dialogs/panel_setup_severities.h>
 #include <dialogs/panel_setup_rules.h>
+#include <dialogs/panel_setup_constraint_rules.h>
+#include <drc/drc_engine.h>
+#include <drc/rule_editor/drc_rule_document.h>
+#include <ki_exception.h>
 #include <dialogs/panel_setup_teardrops.h>
 #include <dialogs/panel_setup_zones.h>
 #include <dialogs/panel_setup_tuning_patterns.h>
@@ -56,7 +60,6 @@
 #include "dialog_board_setup.h"
 
 #include <advanced_config.h>
-#include <dialog_board_setup.h>
 #include <footprint.h>
 #include <dialogs/panel_setup_rigid_flex.h>
 
@@ -80,18 +83,22 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
         m_boardFinishPage( 0 ),
         m_defaultsPage( 0 ),
         m_formattingPage( 0 ),
-        m_maskAndPastePage( 0 ),
-        m_constraintsPage( 0 ),
+        m_textVarsPage( 0 ),
+        m_customRulesPage( 0 ),
         m_tracksAndViasPage( 0 ),
         m_viaStacksPage( 0 ),
         m_teardropsPage( 0 ),
         m_tuningPatternsPage( 0 ),
         m_netclassesPage( 0 ),
-        m_customRulesPage( 0 ),
         m_severitiesPage( 0 ),
         m_tuningProfilesPage( 0 ),
         m_initComplete( false )
 {
+    m_ruleDocument = std::make_unique<DRC_RULE_DOCUMENT>( m_frame->GetBoard() );
+    m_ruleDocument->Load();
+
+    m_stagedSettings = std::make_unique<BOARD_DESIGN_SETTINGS>( m_frame->GetBoard()->GetDesignSettings() );
+
     SetEvtHandlerEnabled( false );
 
     /*
@@ -136,13 +143,6 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                 return new PANEL_SETUP_BOARD_FINISH( aParent, m_frame );
             }, _( "Board Finish" ) );
 
-    m_maskAndPastePage = m_treebook->GetPageCount();
-    m_treebook->AddLazySubPage(
-            [this]( wxWindow* aParent ) -> wxWindow*
-            {
-                return new PANEL_SETUP_MASK_AND_PASTE( aParent, m_frame );
-            }, _( "Solder Mask/Paste" ) );
-
     m_drillChartPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(
             [this]( wxWindow* aParent ) -> wxWindow*
@@ -166,6 +166,7 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                 return new PANEL_SETUP_FORMATTING( aParent, m_frame );
             }, _( "Formatting" ) );
 
+    m_textVarsPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(
             [this]( wxWindow* aParent ) -> wxWindow*
             {
@@ -174,12 +175,56 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
 
     m_treebook->AddPage( new wxPanel( GetTreebook() ), _( "Design Rules" ) );
 
-    m_constraintsPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(
             [this]( wxWindow* aParent ) -> wxWindow*
             {
-                return new PANEL_SETUP_CONSTRAINTS( aParent, m_frame );
-            }, _( "Constraints" ) );
+                return new PANEL_SETUP_CONSTRAINTS( aParent, m_frame, m_ruleDocument.get(), *m_stagedSettings );
+            },
+            _( "Constraints" ) );
+
+    const std::vector<std::pair<PANEL_SETUP_CONSTRAINT_RULES::FAMILY, wxString>> ruleFamilies = {
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::CLEARANCE, _( "Clearance" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::TRACKS_AND_VIAS, _( "Tracks and Vias" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::HOLES, _( "Holes" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::SILKSCREEN, _( "Silkscreen" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::SOLDER_MASK, _( "Mask and Paste" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::HIGH_SPEED, _( "High Speed" ) },
+        { PANEL_SETUP_CONSTRAINT_RULES::FAMILY::FOOTPRINT_RULES, _( "Footprints" ) }
+    };
+
+    for( const auto& [family, familyTitle] : ruleFamilies )
+    {
+        size_t familyPage = m_treebook->GetPageCount();
+
+        // An empty page, so selecting the family drops through to the first page under it, as
+        // the other tree level nodes do.
+        m_treebook->AddSubPage( new wxPanel( GetTreebook() ), familyTitle );
+
+        if( family == PANEL_SETUP_CONSTRAINT_RULES::FAMILY::SOLDER_MASK )
+        {
+            // The rules in this family are read against these defaults, so they sit together.
+            m_treebook->InsertLazySubPage(
+                    familyPage,
+                    [this]( wxWindow* aParent ) -> wxWindow*
+                    {
+                        return new PANEL_SETUP_MASK_AND_PASTE( aParent, m_frame, *m_stagedSettings );
+                    },
+                    _( "Solder Mask/Paste" ) );
+        }
+
+        for( const CONSTRAINT_SECTION& section : PANEL_SETUP_CONSTRAINT_RULES::SectionsFor( family ) )
+        {
+            m_ruleSearchSections.emplace( m_treebook->GetPageCount(), section );
+            m_treebook->InsertLazySubPage(
+                    familyPage,
+                    [this, section]( wxWindow* aParent ) -> wxWindow*
+                    {
+                        return new PANEL_SETUP_CONSTRAINT_RULES( aParent, m_frame, m_ruleDocument.get(),
+                                                                 *m_stagedSettings, section );
+                    },
+                    section.title );
+        }
+    }
 
     m_tracksAndViasPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(
@@ -259,7 +304,7 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
     m_treebook->AddLazySubPage(
             [this]( wxWindow* aParent ) -> wxWindow*
             {
-                return new PANEL_SETUP_RULES( aParent, m_frame );
+                return new PANEL_SETUP_RULES( aParent, m_frame, m_ruleDocument.get() );
             },
             _( "Custom Rules" ) );
 
@@ -291,6 +336,22 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
 
     m_initComplete = true;
 
+    std::set<size_t> reusablePages;
+
+    for( const auto& [page, section] : m_ruleSearchSections )
+        reusablePages.insert( page );
+
+    reusablePages.insert( m_textVarsPage );
+    reusablePages.insert( m_severitiesPage );
+
+    // The rule pages hide their editor while the custom rules do not parse, and their fields name
+    // the user's units, so the wording a page offers depends on both as well as on the project
+    ReuseSearchLabels( wxS( "Board Setup" ),
+                       wxString::Format( wxS( "%s:%d:%d" ), Prj().GetProjectFullName(),
+                                         m_ruleDocument->HasUnparsedText(),
+                                         static_cast<int>( m_frame->GetUserUnits() ) ),
+                       reusablePages );
+
     for( size_t i = 0; i < m_treebook->GetPageCount(); ++i )
         m_treebook->ExpandNode( i );
 
@@ -318,6 +379,21 @@ DIALOG_BOARD_SETUP::~DIALOG_BOARD_SETUP()
 {
     Unbind( wxEVT_BUTTON, &DIALOG_BOARD_SETUP::onCancelButton, this, wxID_CANCEL );
     Unbind( wxEVT_CLOSE_WINDOW, &DIALOG_BOARD_SETUP::onCloseWindow, this );
+
+    // Pages reading m_ruleDocument or m_stagedSettings would outlive them in ~wxWindow, so empty
+    // their lazy holders now and leave the tree intact for ~PAGED_DIALOG
+    for( size_t i = 0; i < m_treebook->GetPageCount(); ++i )
+    {
+        wxWindow* page = m_treebook->GetResolvedPage( i );
+
+        if( page && page != m_treebook->GetPage( i )
+            && ( dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( page ) || dynamic_cast<PANEL_SETUP_RULES*>( page )
+                 || dynamic_cast<PANEL_SETUP_CONSTRAINTS*>( page )
+                 || dynamic_cast<PANEL_SETUP_MASK_AND_PASTE*>( page ) ) )
+        {
+            m_treebook->GetPage( i )->DestroyChildren();
+        }
+    }
 }
 
 
@@ -325,7 +401,7 @@ bool DIALOG_BOARD_SETUP::canDiscardChanges()
 {
     auto* rules = static_cast<PANEL_SETUP_RULES*>( m_treebook->GetResolvedPage( m_customRulesPage ) );
 
-    if( !rules || !rules->IsModified() )
+    if( !m_ruleDocument->IsModified() && ( !rules || !rules->IsModified() ) )
         return true;
 
     return OKOrCancelDialog( this, _( "Confirmation" ), _( "Discard changes to custom rules?" ), wxEmptyString,
@@ -352,20 +428,28 @@ void DIALOG_BOARD_SETUP::onCloseWindow( wxCloseEvent& aEvent )
 }
 
 
-void DIALOG_BOARD_SETUP::onPageChanging( wxBookCtrlEvent& aEvent )
-{
-    // Rules are written to disk only on OK so Cancel can still discard them
-    if( aEvent.GetOldSelection() == (int) m_customRulesPage )
-        return;
-
-    PAGED_DIALOG::onPageChanging( aEvent );
-}
-
-
 bool DIALOG_BOARD_SETUP::TransferDataFromWindow()
 {
     if( !PAGED_DIALOG::TransferDataFromWindow() )
         return false;
+
+    bool saveRules = m_ruleDocument->IsModified() && !m_frame->GetBoard()->GetDesignRulesPath().IsEmpty();
+
+    if( saveRules )
+    {
+        wxString error;
+
+        if( !m_ruleDocument->Save( &error ) )
+        {
+            SetError( wxString::Format( _( "Cannot save design rules: %s" ), error ), nullptr, nullptr );
+            return false;
+        }
+    }
+
+    BOARD_DESIGN_SETTINGS& boardSettings = m_frame->GetBoard()->GetDesignSettings();
+
+    PANEL_SETUP_CONSTRAINTS::CopySettings( *m_stagedSettings, boardSettings );
+    PANEL_SETUP_MASK_AND_PASTE::CopySettings( *m_stagedSettings, boardSettings );
 
     // References to renamed profiles can only be fixed up after all pages have saved
     auto* tuningProfiles =
@@ -408,7 +492,24 @@ void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
 {
     PAGED_DIALOG::onPageChanged( aEvent );
 
-    size_t page = aEvent.GetSelection();
+    size_t page = m_treebook->GetSelection();
+
+    if( int selected = m_treebook->GetSelection(); selected != wxNOT_FOUND )
+        refreshRulePage( selected );
+
+    // A constraint can be set on its rule page or on the page it has always been set on, and
+    // leaving either one writes it, so every open page showing that value reads it again
+    for( size_t i = 0; i < m_treebook->GetPageCount(); ++i )
+    {
+        wxWindow* resolved = m_treebook->GetResolvedPage( i );
+
+        if( auto* rulesPage = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( resolved ) )
+            rulesPage->RefreshDefaults();
+        else if( auto* constraintsPage = dynamic_cast<PANEL_SETUP_CONSTRAINTS*>( resolved ) )
+            constraintsPage->RefreshDefaults();
+        else if( auto* maskPage = dynamic_cast<PANEL_SETUP_MASK_AND_PASTE*>( resolved ) )
+            maskPage->RefreshDefaults();
+    }
 
     if( m_initComplete )
     {
@@ -462,6 +563,156 @@ void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
     }
 
     m_currentPage = page;
+}
+
+
+void DIALOG_BOARD_SETUP::forEachOpenRulePage( const std::function<void( PANEL_SETUP_CONSTRAINT_RULES* )>& aAction )
+{
+    for( size_t i = 0; i < m_treebook->GetPageCount(); ++i )
+    {
+        if( auto* page = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( m_treebook->GetResolvedPage( i ) ) )
+            aAction( page );
+    }
+}
+
+
+void DIALOG_BOARD_SETUP::refreshStagedPages( const wxString& aGroup )
+{
+    // Pages of the other group may hold edits not yet written to the staged settings
+    for( size_t i = 0; i < m_treebook->GetPageCount(); ++i )
+    {
+        wxWindow* resolved = m_treebook->GetResolvedPage( i );
+
+        if( auto* rulesPage = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( resolved ) )
+        {
+            if( rulesPage->ImportGroup() == aGroup )
+                rulesPage->RefreshDefaults();
+        }
+        else if( dynamic_cast<PANEL_SETUP_CONSTRAINTS*>( resolved ) )
+        {
+            if( aGroup == _( "Constraints" ) )
+                resolved->TransferDataToWindow();
+        }
+        else if( dynamic_cast<PANEL_SETUP_MASK_AND_PASTE*>( resolved ) )
+        {
+            if( aGroup == _( "Solder Mask/Paste" ) )
+                resolved->TransferDataToWindow();
+        }
+    }
+}
+
+
+const DRC_RULE_DOCUMENT& DIALOG_BOARD_SETUP::searchDocument() const
+{
+    auto* textPage = static_cast<PANEL_SETUP_RULES*>( m_treebook->GetResolvedPage( m_customRulesPage ) );
+
+    return textPage ? textPage->GetSearchDocument() : *m_ruleDocument;
+}
+
+
+void DIALOG_BOARD_SETUP::BeginSearchPass()
+{
+    m_searchRuleIndices.reset();
+
+    int       selected = m_treebook->GetSelection();
+    wxWindow* page = selected == wxNOT_FOUND ? nullptr : m_treebook->GetResolvedPage( selected );
+
+    // Leaving the open page stages its defaults, and the pages sharing them search the staged values
+    if( auto* rulesPage = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( page ) )
+        rulesPage->StageEditedDefaults();
+    else if( auto* constraintsPage = dynamic_cast<PANEL_SETUP_CONSTRAINTS*>( page ) )
+        constraintsPage->StageEditedDefaults();
+    else if( auto* maskPage = dynamic_cast<PANEL_SETUP_MASK_AND_PASTE*>( page ) )
+        maskPage->StageEditedDefaults();
+}
+
+
+void DIALOG_BOARD_SETUP::AppendSearchTerms( size_t aPage, std::vector<wxString>& aTerms ) const
+{
+    wxWindow* page = m_treebook->GetResolvedPage( aPage );
+
+    if( auto ruleSection = m_ruleSearchSections.find( aPage ); ruleSection != m_ruleSearchSections.end() )
+    {
+        static const std::vector<int> noRules;
+
+        CONSTRAINT_SECTION       section = ruleSection->second;
+        const DRC_RULE_DOCUMENT& document = searchDocument();
+        const std::vector<int>*  rules = &noRules;
+        bool                     selected = static_cast<int>( aPage ) == m_treebook->GetSelection();
+
+        // Leaving a page stages its defaults, so only the open page's own fields are current
+        if( page && selected )
+            section.defaults.clear();
+
+        // Every rule page is asked in turn, so sort the rules onto pages once per query
+        if( !m_searchRuleIndices )
+            m_searchRuleIndices = document.IndicesByType();
+
+        if( section.ruleType )
+        {
+            if( auto it = m_searchRuleIndices->find( *section.ruleType ); it != m_searchRuleIndices->end() )
+                rules = &it->second;
+        }
+
+        PANEL_SETUP_CONSTRAINT_RULES::AppendSearchTerms( section, m_frame, *m_stagedSettings, document, *rules,
+                                                         aTerms );
+
+        if( auto* rulesPage = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( page ) )
+        {
+            aTerms.push_back( rulesPage->GetSearchActionLabel() );
+
+            // Forms on pages not shown may still hold values from before the raw text was edited
+            AppendControlSearchTerms( rulesPage, aTerms, selected );
+        }
+        else if( !m_frame->GetBoard()->GetDesignRulesPath().IsEmpty() && !document.HasUnparsedText() )
+        {
+            aTerms.push_back( _( "Add Rule" ) );
+        }
+
+        return;
+    }
+
+    // A page reusing the labels of an earlier opening is answered from the project
+    if( !page )
+    {
+        if( aPage == m_textVarsPage )
+            AppendTextVarSearchTerms( aTerms );
+
+        return;
+    }
+
+    bool                                       selected = static_cast<int>( aPage ) == m_treebook->GetSelection();
+    std::vector<std::pair<wxString, wxString>> stale;
+
+    if( PANEL_SETUP_RULES* textPage = dynamic_cast<PANEL_SETUP_RULES*>( page ) )
+    {
+        aTerms.push_back( textPage->GetSearchDocument().GetText() );
+        return;
+    }
+
+    // A page not shown still holds what it last read, and searches the staged values it will read
+    if( auto* constraintsPage = dynamic_cast<PANEL_SETUP_CONSTRAINTS*>( page ); constraintsPage && !selected )
+        stale = constraintsPage->StaleSearchValues();
+    else if( auto* maskPage = dynamic_cast<PANEL_SETUP_MASK_AND_PASTE*>( page ); maskPage && !selected )
+        stale = maskPage->StaleSearchValues();
+
+    const size_t first = aTerms.size();
+
+    PAGED_DIALOG::AppendSearchTerms( aPage, aTerms );
+
+    for( const auto& [shown, current] : stale )
+        ReplaceSearchTerm( aTerms, first, shown, current );
+}
+
+
+void DIALOG_BOARD_SETUP::refreshRulePage( size_t aPage )
+{
+    wxWindow* resolved = m_treebook->GetResolvedPage( aPage );
+
+    if( auto* rulesPage = dynamic_cast<PANEL_SETUP_CONSTRAINT_RULES*>( resolved ) )
+        rulesPage->RefreshFromDocument();
+    else if( auto* textPage = dynamic_cast<PANEL_SETUP_RULES*>( resolved ) )
+        textPage->RefreshFromDocument();
 }
 
 
@@ -577,7 +828,10 @@ void DIALOG_BOARD_SETUP::onAuxiliaryAction( wxCommandEvent& aEvent )
             RESOLVE_PAGE( PANEL_SETUP_FORMATTING, m_formattingPage )->ImportSettingsFrom( other );
 
         if( importDlg.m_ConstraintsOpt->GetValue() )
-            RESOLVE_PAGE( PANEL_SETUP_CONSTRAINTS, m_constraintsPage )->ImportSettingsFrom( other );
+        {
+            PANEL_SETUP_CONSTRAINTS::CopySettings( other->GetDesignSettings(), *m_stagedSettings );
+            refreshStagedPages( _( "Constraints" ) );
+        }
 
         if( importDlg.m_NetclassesOpt->GetValue() )
         {
@@ -611,13 +865,26 @@ void DIALOG_BOARD_SETUP::onAuxiliaryAction( wxCommandEvent& aEvent )
             RESOLVE_PAGE( PANEL_SETUP_TUNING_PATTERNS, m_tuningPatternsPage )->ImportSettingsFrom( other );
 
         if( importDlg.m_MaskAndPasteOpt->GetValue() )
-            RESOLVE_PAGE( PANEL_SETUP_MASK_AND_PASTE, m_maskAndPastePage )->ImportSettingsFrom( other );
+        {
+            PANEL_SETUP_MASK_AND_PASTE::CopySettings( other->GetDesignSettings(), *m_stagedSettings );
+            refreshStagedPages( _( "Solder Mask/Paste" ) );
+        }
 
         if( importDlg.m_ZoneHatchingOffsetsOpt->GetValue() )
             RESOLVE_PAGE( PANEL_SETUP_ZONES, m_zonesPage )->ImportHatchOffsetsFrom( other );
 
         if( importDlg.m_CustomRulesOpt->GetValue() )
-            RESOLVE_PAGE( PANEL_SETUP_RULES, m_customRulesPage )->ImportSettingsFrom( other );
+        {
+            m_ruleDocument->LoadFrom( other->GetDesignRulesPath() );
+
+            refreshRulePage( m_customRulesPage );
+
+            forEachOpenRulePage(
+                    []( PANEL_SETUP_CONSTRAINT_RULES* aPage )
+                    {
+                        aPage->RefreshFromDocument();
+                    } );
+        }
 
         if( importDlg.m_SeveritiesOpt->GetValue() )
         {
@@ -631,8 +898,9 @@ void DIALOG_BOARD_SETUP::onAuxiliaryAction( wxCommandEvent& aEvent )
         {
             PROJECT_FILE& otherProjectFile = otherPrj->GetProjectFile();
 
-            RESOLVE_PAGE( PANEL_SETUP_TUNING_PROFILES,
-                          m_tuningProfilesPage )->ImportSettingsFrom( otherProjectFile.TuningProfileParameters() );
+            RESOLVE_PAGE( PANEL_SETUP_TUNING_PROFILES, m_tuningProfilesPage )
+                    ->ImportSettingsFrom( otherProjectFile.TuningProfileParameters(),
+                                          m_physicalStackup->GetCopperLayerCount() );
         }
 
     }

@@ -182,7 +182,7 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
     int screenHeight  = wxSystemSettings::GetMetric( wxSYS_SCREEN_Y );
     m_pointSize       = wxSystemSettings::GetFont( wxSYS_DEFAULT_GUI_FONT ).GetPointSize();
 
-    m_layerPanelColour = m_panelLayers->GetBackgroundColour().ChangeLightness( 110 );
+    m_layerPanelColour = KIUI::GetBackgroundColour( m_panelLayers ).ChangeLightness( 110 );
     SetBorders( true, false, false, false );
 
     m_layersOuterSizer = new wxBoxSizer( wxVERTICAL );
@@ -466,7 +466,7 @@ void APPEARANCE_CONTROLS_3D::OnDarkModeToggle()
     // overriding some virtual method or responding to some wxWidgets event so that the parent
     // doesn't have to know what it contains.  But, that's not where we are, so... :shrug:
 
-    m_layerPanelColour = m_panelLayers->GetBackgroundColour().ChangeLightness( 110 );
+    m_layerPanelColour = KIUI::GetBackgroundColour( m_panelLayers ).ChangeLightness( 110 );
 
     m_windowLayers->SetBackgroundColour( m_layerPanelColour );
 
@@ -524,6 +524,7 @@ std::vector<VIEWPORT3D> APPEARANCE_CONTROLS_3D::GetUserViewports() const
 void APPEARANCE_CONTROLS_3D::SetUserViewports( std::vector<VIEWPORT3D>& aViewportList )
 {
     m_viewports.clear();
+    m_viewportMRU.clear();
 
     for( const VIEWPORT3D& viewport : aViewportList )
     {
@@ -540,6 +541,7 @@ void APPEARANCE_CONTROLS_3D::SetUserViewports( std::vector<VIEWPORT3D>& aViewpor
     // Now is as good a time as any to initialize the layer presets as well.
     rebuildLayerPresetsWidget( true );
 
+    m_presetMRU.clear();
     m_presetMRU.Add( FOLLOW_PCB );
     m_presetMRU.Add( FOLLOW_PLOT_SETTINGS );
 

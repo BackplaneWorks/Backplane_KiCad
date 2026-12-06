@@ -12,6 +12,7 @@
 #include <wx/intl.h>
 class STD_BITMAP_BUTTON;
 
+#include "wx/scrolwin.h"
 #include <wx/string.h>
 #include <wx/stattext.h>
 #include <wx/gdicmn.h>
@@ -28,6 +29,7 @@ class STD_BITMAP_BUTTON;
 #include <wx/textctrl.h>
 #include <wx/checkbox.h>
 #include <wx/statbox.h>
+#include <wx/hyperlink.h>
 #include <widgets/file_checklist_ctrl.h>
 #include <widgets/split_button.h>
 #include <wx/panel.h>
@@ -37,7 +39,7 @@ class STD_BITMAP_BUTTON;
 ///////////////////////////////////////////////////////////////////////////////
 /// Class GIT_COMMIT_PANE_BASE
 ///////////////////////////////////////////////////////////////////////////////
-class GIT_COMMIT_PANE_BASE : public wxPanel
+class GIT_COMMIT_PANE_BASE : public wxScrolledWindow
 {
 	private:
 
@@ -58,6 +60,7 @@ class GIT_COMMIT_PANE_BASE : public wxPanel
 		wxStaticText* m_changesLabel;
 		wxButton* m_showDiffButton;
 		wxStaticText* m_emptyLabel;
+		wxHyperlinkCtrl* m_workspaceLink;
 		wxBoxSizer* m_trustRow;
 		wxTextCtrl* m_trustCommand;
 		wxButton* m_copyTrustCommand;
@@ -65,6 +68,10 @@ class GIT_COMMIT_PANE_BASE : public wxPanel
 		FILE_CHECKLIST_CTRL* m_checklist;
 		SPLIT_BUTTON* m_commitButton;
 		wxButton* m_pullButton;
+
+		// Virtual event handlers, override them in your derived class
+		virtual void OnOpenWorkspace( wxHyperlinkEvent& event ) { event.Skip(); }
+
 
 	public:
 

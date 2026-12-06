@@ -17,10 +17,12 @@
 
 set( QA_API_SRCS
     test_api_module.cpp
+    test_api_annotation.cpp
     test_api_enums.cpp
     test_api_proto.cpp
     test_api_e2e.cpp
     test_api_handler_pcb.cpp
+    test_api_pcb_annotation.cpp
     test_api_tasks.cpp
     test_api_jobs.cpp
     test_api_run_action.cpp
@@ -37,11 +39,16 @@ add_executable( qa_api
     )
 
 add_dependencies( qa_api
+    eeschema
     pcbnew
     kicad-cli
     # The e2e and job cases open schematics in the headless api-server, which loads _eeschema.kiface
     eeschema_kiface
     )
+
+if( TARGET api_schema_build_copy )
+    add_dependencies( qa_api api_schema_build_copy )
+endif()
 
 target_link_libraries( qa_api
     kiapi
@@ -79,6 +86,7 @@ target_compile_definitions( qa_api PRIVATE
 
 kicad_add_boost_test( qa_api qa_api )
 
-set_tests_properties( qa_api PROPERTIES TIMEOUT 180 )
+# The e2e cases drive kicad-cli and take 8-12 s each under Windows Debug
+set_tests_properties( qa_api PROPERTIES TIMEOUT 200 )
 
 setup_qa_env( qa_api )

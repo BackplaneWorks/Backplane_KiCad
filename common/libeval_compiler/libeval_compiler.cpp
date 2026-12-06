@@ -32,6 +32,7 @@
 #endif
 
 #include <libeval_compiler/libeval_compiler.h>
+#include <libeval/numeric_evaluator.h>
 
 /* The (generated) lemon parser is written in C.
  * In order to keep its symbol from the global namespace include the parser code with
@@ -468,18 +469,26 @@ bool COMPILER::lexDefault( T_TOKEN& aToken )
         return true;
     }
 
-    auto isDecimalSeparator =
-            [&]( wxUniChar ch ) -> bool
-            {
-                return ( ch == m_localeDecimalSeparator || ch == '.' || ch == ',' );
-            };
-
     // Lambda: get value as string, store into clToken.token and update current index.
     auto extractNumber =
             [&]()
             {
                 bool      haveSeparator = false;
+                bool      haveDigit = false;
                 wxUniChar ch = m_tokenizer.GetChar();
+
+                auto isDecimalSeparator =
+                        [&]( wxUniChar c ) -> bool
+                            {
+                                double dummy;
+
+                                if( c == m_localeDecimalSeparator || c == '.' || c == ',' )
+                                    return true;
+
+                                // Infix only between digits so 4k7 scales while 5mm and 100ps keep their units
+                                return haveDigit && wxIsdigit( m_tokenizer.GetChar( 1 ) )
+                                       && NUMERIC_EVALUATOR::IsOldSchoolDecimalSeparator( c, &dummy );
+                            };
 
                 do
                 {
@@ -490,15 +499,18 @@ bool COMPILER::lexDefault( T_TOKEN& aToken )
 
                     if( isDecimalSeparator( ch ) )
                         haveSeparator = true;
+                    else
+                        haveDigit = true;
 
                     m_tokenizer.NextChar();
                     ch = m_tokenizer.GetChar();
                 } while( isdigit( ch ) || isDecimalSeparator( ch ) );
 
-                // Ensure that the systems decimal separator is used
+                // Ensure that the systems decimal separator is used.  Keep infix for now, as we'll need it later
+                // to scale the number.
                 for( int i = current.length(); i; i-- )
                 {
-                    if( isDecimalSeparator( current[i - 1] ) )
+                    if( current[i - 1] == '.' || current[i - 1] == ',' )
                         current[i - 1] = m_localeDecimalSeparator;
                 }
             };
@@ -701,6 +713,17 @@ void CONTEXT::ReportError( const wxString& aErrorMsg )
     if( m_errorCallback )
         m_errorCallback( aErrorMsg, -1 );
 }
+
+
+void CONTEXT::stackOverflow()
+{
+    ReportError( _( "Expression evaluation stack overflow" ) );
+    throw STACK_OVERFLOW{};
+}
+
+#if defined( __MINGW64__ ) // needed on MINGW to avoid a link issue
+constexpr int CONTEXT::STACK_CAPACITY;
+#endif
 
 
 void COMPILER::reportError( COMPILATION_STAGE stage, const wxString& aErrorMsg, int aPos )
@@ -997,14 +1020,9 @@ bool COMPILER::generateUCode( UCODE* aCode, CONTEXT* aPreflightContext )
 
                     if( func && literalArgs )
                     {
-                        for( TREE_NODE* pnode : params )
-                        {
-                            VALUE*   param = aPreflightContext->AllocValue();
-                            param->Set( formatNode( pnode ) );
-                            aPreflightContext->Push( param );
-                        }
+                        bool overflow = false;
 
-                        aPreflightContext->SetErrorCallback(
+                        auto previousCallback = aPreflightContext->ExchangeErrorCallback(
                                 [&]( const wxString& aMessage, int aOffset )
                                 {
                                     size_t loc = node->leaf[1]->leaf[1]->srcPos;
@@ -1013,12 +1031,31 @@ bool COMPILER::generateUCode( UCODE* aCode, CONTEXT* aPreflightContext )
 
                         try
                         {
+                            for( TREE_NODE* pnode : params )
+                            {
+                                VALUE* param = aPreflightContext->AllocValue();
+                                param->Set( formatNode( pnode ) );
+                                aPreflightContext->Push( param );
+                            }
+
                             func( aPreflightContext, vref.get() );
                             aPreflightContext->Pop();           // return value
+                        }
+                        catch( const CONTEXT::STACK_OVERFLOW& )
+                        {
+                            overflow = true;
                         }
                         catch( ... )
                         {
                         }
+
+                        // Each preflight checks one call.
+                        // Also reset the error callback, so we don't leak the local variables
+                        aPreflightContext->ClearStack();
+                        aPreflightContext->SetErrorCallback( std::move( previousCallback ) );
+
+                        if( overflow )
+                            return false;
                     }
 
                     node->leaf[0]->isVisited = true;
@@ -1132,6 +1169,16 @@ bool COMPILER::generateUCode( UCODE* aCode, CONTEXT* aPreflightContext )
             node->isTerminal = true;
             break;
         }
+
+        case TR_ARG_LIST:
+            // Lists consumed by a function call never reach here; a bare one would leave
+            // every operand on the evaluation stack
+            reportError( CST_CODEGEN, _( "Unexpected argument list outside a function call" ), node->srcPos );
+            node->SetUop( TR_UOP_PUSH_VALUE, 0.0, EDA_UNITS::UNSCALED );
+            node->leaf[0]->isVisited = true;
+            node->leaf[1]->isVisited = true;
+            node->isTerminal = true;
+            break;
 
         default:
             node->SetUop( node->op );
@@ -1279,19 +1326,37 @@ int UOP::Exec( CONTEXT* ctx )
 
     if( m_op & TR_OP_BINARY_MASK )
     {
+        LIBEVAL::VALUE  autoConverted;
         LIBEVAL::VALUE* arg2 = ctx->Pop();
         LIBEVAL::VALUE* arg1 = ctx->Pop();
         double          result;
 
-        if( ctx->HasErrorCallback() )
+        if( arg1 && arg1->GetType() == VT_STRING && arg2 && arg2->GetType() == VT_NUMERIC )
         {
-            if( arg1 && arg1->GetType() == VT_STRING && arg2 && arg2->GetType() == VT_NUMERIC )
+            double doubleVal;
+
+            if( !arg1->StringIsLiteral() && QuacksLikeADuck( arg1->AsString(), &doubleVal ) )
+            {
+                autoConverted = LIBEVAL::VALUE( doubleVal );
+                arg1 = &autoConverted;
+            }
+            else if( ctx->HasErrorCallback() )
             {
                 ctx->ReportError( wxString::Format( _( "Type mismatch between '%s' and %lf" ),
                                                     arg1->AsString(),
                                                     arg2->AsDouble() ) );
             }
-            else if( arg1 && arg1->GetType() == VT_NUMERIC && arg2 && arg2->GetType() == VT_STRING )
+        }
+        else if( arg1 && arg1->GetType() == VT_NUMERIC && arg2 && arg2->GetType() == VT_STRING )
+        {
+            double doubleVal;
+
+            if( !arg2->StringIsLiteral() && QuacksLikeADuck( arg2->AsString(), &doubleVal ) )
+            {
+                autoConverted = LIBEVAL::VALUE( doubleVal );
+                arg2 = &autoConverted;
+            }
+            else if( ctx->HasErrorCallback() )
             {
                 ctx->ReportError( wxString::Format( _( "Type mismatch between %lf and '%s'" ),
                                                     arg1->AsDouble(),
@@ -1445,8 +1510,9 @@ VALUE* UCODE::Run( CONTEXT* ctx )
                 op->Exec( ctx );
         }
     }
-    catch(...)
+    catch( ... )
     {
+        ctx->ClearStack();
         // rules which fail outright should not be fired; return 0/false
         return ctx->StoreValue( new VALUE( 0 ) );
     }
@@ -1455,17 +1521,11 @@ VALUE* UCODE::Run( CONTEXT* ctx )
     {
         return ctx->Pop();
     }
-    else
-    {
-        // If stack is corrupted after execution it suggests a problem with the compiler, not
-        // the rule....
 
-        // do not use "assert"; it crashes outright on OSX
-        wxASSERT( ctx->SP() == 1 );
-
-        // non-well-formed rules should not be fired on a release build
-        return ctx->StoreValue( new VALUE( 0 ) );
-    }
+    // Extra function arguments can leave values on the stack even without an overflow.
+    ctx->ClearStack();
+    ctx->ReportError( _( "Malformed expression" ) );
+    return ctx->StoreValue( new VALUE( 0 ) );
 }
 
 

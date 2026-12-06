@@ -81,7 +81,7 @@ EDA_SHAPE::EDA_SHAPE( const SHAPE& aShape ) :
         m_stroke( 0, LINE_STYLE::DEFAULT, COLOR4D::UNSPECIFIED ),
         m_startEnding(),
         m_endEnding(),
-        m_fill(),
+        m_fill( FILL_T::NO_FILL ),
         m_hatchingDirty( true ),
         m_rectangleHeight( 0 ),
         m_rectangleWidth( 0 ),
@@ -356,7 +356,9 @@ void EDA_SHAPE::Serialize( google::protobuf::Any &aContainer, const EDA_IU_SCALE
 {
     kiapi::common::types::GraphicShape shape;
     Serialize( shape, aScale );
-    aContainer.PackFrom( shape );
+
+    if( !aContainer.PackFrom( shape ) )
+        wxFAIL_MSG( wxT( "Failed to pack EDA_SHAPE" ) );
 }
 
 
@@ -806,11 +808,32 @@ void EDA_SHAPE::UpdateHatching() const
 
     switch( m_shape )
     {
+    case SHAPE_T::SEGMENT: return;
+
     case SHAPE_T::ARC:
-    case SHAPE_T::SEGMENT:
+    {
+        SHAPE_ARC        arc( GetStart(), GetArcMid(), GetEnd(), 0 );
+        SHAPE_LINE_CHAIN chain = arc.ConvertToPolyline( getMaxError() );
+        chain.Append( getCenter() );
+        chain.SetClosed( true );
+        shapeBuffer.AddOutline( chain );
+        break;
+    }
+
     case SHAPE_T::BEZIER:
-    case SHAPE_T::ELLIPSE_ARC:
-        return;
+    {
+        BEZIER_POLY           converter( GetStart(), GetBezierC1(), GetBezierC2(), GetEnd() );
+        std::vector<VECTOR2I> points;
+        converter.GetPoly( points, getMaxError() );
+
+        if( points.size() < 3 )
+            return;
+
+        SHAPE_LINE_CHAIN chain( points );
+        chain.SetClosed( true );
+        shapeBuffer.AddOutline( chain );
+        break;
+    }
 
     case SHAPE_T::RECTANGLE:
         {
@@ -845,8 +868,8 @@ void EDA_SHAPE::UpdateHatching() const
         break;
 
     case SHAPE_T::ELLIPSE:
+    case SHAPE_T::ELLIPSE_ARC:
     {
-        // Hatching only applies to closed, fillable shapes.
         SHAPE_ELLIPSE    e = buildShapeEllipse();
         SHAPE_LINE_CHAIN chain = e.ConvertToPolyline( getMaxError() );
         chain.SetClosed( true );
@@ -1178,7 +1201,9 @@ void EDA_SHAPE::flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection )
         MIRROR( m_end, aCentre, aFlipDirection );
         MIRROR( m_arcCenter, aCentre, aFlipDirection );
 
+        // Keep the arc direction.  The line endings stay with their points.
         std::swap( m_start, m_end );
+        std::swap( m_startEnding, m_endEnding );
         break;
 
     case SHAPE_T::POLY:
@@ -1238,9 +1263,17 @@ void EDA_SHAPE::mirror( const SEG& aAxis )
         break;
 
     case SHAPE_T::ARC:
-        SetArcGeometry( aAxis.ReflectPoint( m_start ), aAxis.ReflectPoint( GetArcMid() ),
-                        aAxis.ReflectPoint( m_end ) );
+    {
+        const VECTOR2I start = aAxis.ReflectPoint( m_start );
+
+        SetArcGeometry( start, aAxis.ReflectPoint( GetArcMid() ), aAxis.ReflectPoint( m_end ) );
+
+        // SetArcGeometry() swaps the ends of a reversed arc.  The line endings stay with their points.
+        if( m_start != start )
+            std::swap( m_startEnding, m_endEnding );
+
         break;
+    }
 
     case SHAPE_T::POLY:
         GetPolyShape().Mirror( aAxis );
@@ -1529,6 +1562,8 @@ void EDA_SHAPE::SetArcGeometry( const VECTOR2I& aStart, const VECTOR2I& aMid, co
     // m_arcMidData structure in order to ensure we get the calculated variant, not the cached.
     // The cache is keyed on the stored ends, so it must follow any swap or GetArcMid never hits it
     SetCachedArcData( m_start, aMid, m_end, m_arcCenter );
+
+    m_hatchingDirty = true;
 }
 
 
@@ -1795,6 +1830,9 @@ bool EDA_SHAPE::hitTest( const VECTOR2I& aPosition, int aAccuracy ) const
             return true;
 
         if( aPosition.Distance( m_end ) <= maxdist )
+            return true;
+
+        if( IsHatchedFill() && GetHatching().Collide( aPosition, maxdist ) )
             return true;
 
         double   radius = GetRadius();
@@ -3031,14 +3069,10 @@ void EDA_SHAPE::TransformWithLineEndingsToPolygon( SHAPE_POLY_SET& aBuffer, int 
             if( GetShortenedBodyPolyPoints( chain, 0, pts, width ) )
             {
                 for( size_t jj = 1; jj < pts.size(); ++jj )
-                {
                     TransformOvalToPolygon( aBuffer, pts[jj - 1], pts[jj], width, aError, aErrorLoc );
-                }
 
                 if( chain.IsClosed() )
-                {
                     TransformOvalToPolygon( aBuffer, pts.back(), pts.front(), width, aError, aErrorLoc );
-                }
             }
 
             break;
@@ -3937,7 +3971,8 @@ bool EDA_SHAPE::operator==( const EDA_SHAPE& aOther ) const
     if( m_fill != aOther.m_fill )
         return false;
 
-    if( m_stroke.GetWidth() != aOther.m_stroke.GetWidth() )
+    // Effective width, so pcbnew's clamped -1 sentinel equals 0
+    if( GetWidth() != aOther.GetWidth() )
         return false;
 
     if( m_stroke.GetLineStyle() != aOther.m_stroke.GetLineStyle() )
@@ -4143,24 +4178,45 @@ void EDA_SHAPE::GetEndingTangents( EDA_ANGLE& aStartTangent, EDA_ANGLE& aEndTang
     }
 
     case SHAPE_T::ELLIPSE_ARC:
+    {
+        // The shortening is deliberately left out of the angle, as it is for a circular arc.
+
+        // An ellipse tangent is not its radius turned by a quarter turn, so differentiate the
+        // parameterisation the body is drawn from. That body always runs the increasing way.
+        const double cosRot = std::cos( m_ellipse.Rotation.AsRadians() );
+        const double sinRot = std::sin( m_ellipse.Rotation.AsRadians() );
+
+        auto outwardTangent = [&]( const EDA_ANGLE& aTheta, double aSign )
+        {
+            const double dx = -m_ellipse.MajorRadius * std::sin( aTheta.AsRadians() ) * aSign;
+            const double dy = m_ellipse.MinorRadius * std::cos( aTheta.AsRadians() ) * aSign;
+
+            return EDA_ANGLE( VECTOR2D( dx * cosRot - dy * sinRot, dx * sinRot + dy * cosRot ) );
+        };
+
+        aStartTangent = outwardTangent( m_ellipse.StartAngle, -1.0 );
+        aEndTangent = outwardTangent( m_ellipse.EndAngle, 1.0 );
+
+        break;
+    }
+
     case SHAPE_T::ARC:
     {
         // Don't factor in the shortening.  If I have a cardinal-section arc, then I expect my arrowhead
         // to be cardinally rotated.  Having the arrow be on the tangent of the arc at the back of the
         // arrowhead looks prettier, but can be misleading as to intent.
 
-        EDA_ANGLE startAngle( GetStart() - getCenter() );
-        EDA_ANGLE endAngle( GetEnd() - getCenter() );
+        SHAPE_ARC arc( GetStart(), GetArcMid(), GetEnd(), 0 );
 
-        if( m_ellipse.StartAngle - m_ellipse.EndAngle > ANGLE_0 )
+        if( arc.GetCentralAngle() < ANGLE_0 )
         {
-            aStartTangent = startAngle + ANGLE_90;
-            aEndTangent = endAngle - ANGLE_90;
+            aStartTangent = arc.GetStartAngle() + ANGLE_90;
+            aEndTangent = arc.GetEndAngle() - ANGLE_90;
         }
         else
         {
-            aStartTangent = startAngle - ANGLE_90;
-            aEndTangent = endAngle + ANGLE_90;
+            aStartTangent = arc.GetStartAngle() - ANGLE_90;
+            aEndTangent = arc.GetEndAngle() + ANGLE_90;
         }
 
         break;
@@ -4841,11 +4897,13 @@ static struct EDA_SHAPE_DESC
 
         propMgr.AddProperty( new PROPERTY<EDA_SHAPE, int>( _HKI( "Line Width" ),
                     &EDA_SHAPE::SetWidth, &EDA_SHAPE::GetWidth, PROPERTY_DISPLAY::PT_SIZE ),
-                    shapeProps ).SetIsCopyable();
+                    shapeProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY_ENUM<EDA_SHAPE, LINE_STYLE>( _HKI( "Line Style" ),
                     &EDA_SHAPE::SetLineStyle, &EDA_SHAPE::GetLineStyle ),
-                    shapeProps ).SetIsCopyable();
+                    shapeProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<EDA_SHAPE, COLOR4D>( _HKI( "Line Color" ),
                     &EDA_SHAPE::SetLineColor, &EDA_SHAPE::GetLineColor ),
@@ -4909,7 +4967,8 @@ static struct EDA_SHAPE_DESC
         propMgr.AddProperty( new PROPERTY_ENUM<EDA_SHAPE, UI_FILL_MODE>( _HKI( "Fill" ),
                     &EDA_SHAPE::SetFillModeProp, &EDA_SHAPE::GetFillModeProp ),
                     shapeProps )
-                .SetAvailableFunc( fillAvailable ).SetIsCopyable();
+                .SetAvailableFunc( fillAvailable )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<EDA_SHAPE, COLOR4D>( _HKI( "Fill Color" ),
                     &EDA_SHAPE::SetFillColor, &EDA_SHAPE::GetFillColor ),

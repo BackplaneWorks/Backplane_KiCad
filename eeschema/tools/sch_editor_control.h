@@ -29,6 +29,8 @@
 class SCH_EDIT_FRAME;
 class SCH_SCREEN;
 class LIB_SYMBOL;
+class SCH_RULE_AREA;
+struct SCH_RULE_AREA_INSTANCE;
 
 /**
  * Handle actions specific to the schematic editor.
@@ -45,6 +47,9 @@ public:
     { }
 
     ~SCH_EDITOR_CONTROL() { }
+
+    /// Drop the clipboard's sheet screens when the whole schematic is replaced.
+    void Reset( RESET_REASON aReason ) override;
 
     int New( const TOOL_EVENT& aEvent );
     int Open( const TOOL_EVENT& aEvent );
@@ -85,6 +90,7 @@ public:
     int CommentToBackplane( const TOOL_EVENT& aEvent );
 
     int ExportSymbolsToLibrary( const TOOL_EVENT& aEvent );
+    int ExportForOlderVersion( const TOOL_EVENT& aEvent );
 
     int SimProbe( const TOOL_EVENT& aEvent );
     int SimTune( const TOOL_EVENT& aEvent );
@@ -113,6 +119,7 @@ public:
     int ShowCreateNetChain( const TOOL_EVENT& aEvent );
 
     int AssignNetclass( const TOOL_EVENT& aEvent );
+    int CreateBusAlias( const TOOL_EVENT& aEvent );
     int FindNetInInspector( const TOOL_EVENT& aEvent );
 
     int Undo( const TOOL_EVENT& aEvent );
@@ -233,6 +240,9 @@ private:
                                       const KIID_PATH& aClipPath, bool aForceKeepAnnotations,
                                       SCH_SHEET_LIST* aPastedSheets,
                                       std::map<SCH_SHEET_PATH, SCH_REFERENCE_LIST>& aPastedSymbols );
+
+    void updatePastedRuleArea( SCH_RULE_AREA* aRuleArea, const std::vector<SCH_RULE_AREA_INSTANCE>& aClipInstances,
+                               const SCH_SHEET_PATH& aPastePath, const KIID_PATH& aClipPath );
 
     /**
      * Reconcile every pasted symbol's instances against the current project.

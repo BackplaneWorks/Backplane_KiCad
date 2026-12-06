@@ -21,8 +21,10 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <mouse_drag_action.h>
+#include <project/board_opacity_defaults.h>
 #include <settings/environment.h>
 #include <settings/json_settings.h>
 #include <template_fieldnames.h>
@@ -228,9 +230,19 @@ public:
         bool enable_server;
     };
 
+    struct WORKSPACE
+    {
+        bool                         enable_integration;
+        wxString                     default_backend_id;
+        std::map<wxString, wxString> accounts; ///< Username by KIGIT::CredentialRealm(), under AccountsMutex()
+    };
+
     COMMON_SETTINGS();
 
     virtual ~COMMON_SETTINGS();
+
+    /// Held by every read of m_Workspace.accounts or the m_Git author off the UI thread and every write of them
+    static std::mutex& AccountsMutex();
 
     COMMON_SETTINGS_INTERNALS& CsInternals()             { return *m_csInternals; }
     const COMMON_SETTINGS_INTERNALS& CsInternals() const { return *m_csInternals; }
@@ -288,9 +300,11 @@ public:
     DO_NOT_SHOW_AGAIN   m_DoNotShowAgain;
     EMBED_FILE_DEFAULTS m_EmbedFileDefaults;
     RELATIVE_PATH_DEFAULTS m_RelativePathDefaults;
+    BOARD_OPACITY_DEFAULTS m_BoardOpacityDefaults;
     PACKAGE_MANAGER     m_PackageManager;
     GIT                 m_Git;
     API                 m_Api;
+    WORKSPACE           m_Workspace;
 
     /// Global field name templates shared by all project editors.
     TEMPLATES           m_FieldNameTemplates;

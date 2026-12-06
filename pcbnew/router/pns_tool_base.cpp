@@ -20,11 +20,14 @@
  */
 
 
+#include <algorithm>
 #include <functional>
+#include <iterator>
 using namespace std::placeholders;
 
 #include <gal/graphics_abstraction_layer.h>
 #include <geometry/geometry_utils.h>
+#include <connectivity/connectivity_data.h>
 #include <pcb_painter.h>
 #include <pcbnew_settings.h>
 #include <view/view_controls.h>
@@ -72,29 +75,46 @@ TOOL_BASE::~TOOL_BASE()
 }
 
 
+bool TOOL_BASE::isWorldInSync() const
+{
+    return m_router && m_router->GetWorld() && m_iface && m_iface->IsWorldInSync();
+}
+
+
 void TOOL_BASE::Reset( RESET_REASON aReason )
 {
     delete m_gridHelper;
-    delete m_router;
-    delete m_iface; // Delete after m_router because PNS::NODE dtor needs m_ruleResolver
+    m_gridHelper = nullptr;
 
-    if( aReason == RESET_REASON::SHUTDOWN )
+    // Rebuilding the world from a large board is the bulk of starting to route, so an unchanged
+    // board keeps the world of the last session
+    bool reuseWorld = aReason == RESET_REASON::RUN && m_worldReusable && m_iface && m_router
+                      && m_iface->GetBoard() == board() && !m_router->RoutingInProgress() && isWorldInSync();
+
+    if( !reuseWorld )
     {
-        m_gridHelper = nullptr;
+        delete m_router;
+        delete m_iface; // Delete after m_router because PNS::NODE dtor needs m_ruleResolver
         m_router = nullptr;
         m_iface = nullptr;
-        return;
     }
 
-    m_iface = new PNS_KICAD_IFACE;
-    m_iface->SetBoard( board() );
-    m_iface->SetView( getView() );
-    m_iface->SetHostTool( this );
+    if( aReason == RESET_REASON::SHUTDOWN )
+        return;
 
-    m_router = new ROUTER;
-    m_router->SetInterface( m_iface );
-    m_router->ClearWorld();
-    m_router->SyncWorld();
+    if( !reuseWorld )
+    {
+        m_iface = new PNS_KICAD_IFACE;
+        m_iface->SetBoard( board() );
+        m_iface->SetView( getView() );
+        m_iface->SetHostTool( this );
+
+        m_router = new ROUTER;
+        m_router->SetInterface( m_iface );
+        m_router->ClearWorld();
+        m_router->SyncWorld();
+        m_worldReusable = true;
+    }
 
     m_router->UpdateSizes( m_savedSizes );
 
@@ -260,10 +280,13 @@ ITEM* TOOL_BASE::pickSingleItem( const VECTOR2I& aWhere, NET_HANDLE aNet, int aL
 }
 
 
-void TOOL_BASE::highlightNets( bool aEnabled, std::set<NET_HANDLE> aNets )
+bool TOOL_BASE::highlightNets( bool aEnabled, std::set<NET_HANDLE> aNets )
 {
     RENDER_SETTINGS* rs = getView()->GetPainter()->GetSettings();
     std::set<int>    netcodes;
+
+    const bool          wasEnabled = rs->IsHighlightEnabled();
+    const std::set<int> wasNetcodes = rs->GetHighlightNetCodes();
 
     for( const NET_HANDLE& net : aNets )
         netcodes.insert( m_router->GetInterface()->GetNetCode( net ) );
@@ -297,9 +320,38 @@ void TOOL_BASE::highlightNets( bool aEnabled, std::set<NET_HANDLE> aNets )
         rs->SetHighlight( m_startHighlightNetcodes, m_startHighlightNetcodes.size() > 0 );
     }
 
+    const bool           isEnabled = rs->IsHighlightEnabled();
+    const std::set<int>& isNetcodes = rs->GetHighlightNetCodes();
+
+    if( wasEnabled == isEnabled && ( !isEnabled || wasNetcodes == isNetcodes ) )
+        return false;
+
+    // Moving the highlight between nets only recolours those nets, everything else stays dimmed
+    if( wasEnabled && isEnabled )
+    {
+        std::set<int> changed;
+
+        std::set_symmetric_difference( wasNetcodes.begin(), wasNetcodes.end(), isNetcodes.begin(),
+                                       isNetcodes.end(), std::inserter( changed, changed.end() ) );
+
+        std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
+
+        for( int netcode : changed )
+        {
+            for( BOARD_CONNECTED_ITEM* item : connectivity->GetNetItems(
+                         netcode, { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T, PCB_ZONE_T, PCB_SHAPE_T } ) )
+            {
+                getView()->Update( item, KIGFX::COLOR );
+            }
+        }
+
+        return false;
+    }
+
     // Do not remove this call.  This is required to update the layers when we highlight a net.
     // In this case, highlighting a net dims all other elements, so the colors need to update
     getView()->UpdateAllLayersColor();
+    return true;
 }
 
 

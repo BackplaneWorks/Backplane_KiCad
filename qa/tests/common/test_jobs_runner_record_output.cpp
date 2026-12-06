@@ -27,6 +27,8 @@
 #include <jobs_runner.h>
 #include <reporter.h>
 
+#include <wx/log.h>
+
 #include <filesystem>
 #include <fstream>
 
@@ -40,7 +42,7 @@ struct RECORD_OUTPUT_FIXTURE
 {
     RECORD_OUTPUT_FIXTURE() :
             m_destDir( wxS( "kicad_jobs_runner_record" ) ),
-            m_jobset( wxString::FromUTF8( ( m_destDir.Path() / "record.kicad_jobset" ).string().c_str() ) )
+            m_jobset( FromFsPath( m_destDir.Path() / "record.kicad_jobset" ) )
     {
         m_execute = new JOB_SPECIAL_EXECUTE();
         m_execute->m_command = wxS( "echo recorded" );
@@ -108,7 +110,7 @@ BOOST_AUTO_TEST_CASE( ExecuteCommandRecordOutputFailureNamesLog )
     fs::path blocker = m_destDir.Path() / "blocker";
     std::ofstream( blocker ).put( 'x' );
 
-    wxString logPath = wxString::FromUTF8( ( blocker / "run.log" ).string().c_str() );
+    wxString logPath = FromFsPath( blocker / "run.log" );
     m_execute->SetConfiguredOutputPath( logPath );
 
     WX_STRING_REPORTER reporter;
@@ -123,6 +125,9 @@ BOOST_AUTO_TEST_CASE( ExecuteCommandRecordOutputFailureNamesLog )
 BOOST_AUTO_TEST_CASE( ExecuteCommandRecordOutputWriteFailureNamesLog )
 {
     m_execute->SetConfiguredOutputPath( wxS( "/dev/full" ) );
+
+    // wx logs the expected ENOSPC itself, the reporter message is what the test checks
+    wxLogNull noLog;
 
     WX_STRING_REPORTER reporter;
 

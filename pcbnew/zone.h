@@ -246,7 +246,7 @@ public:
     }
 
     int GetThermalReliefGap() const { return m_thermalReliefGap; }
-    int GetThermalReliefGap( PAD* aPad, wxString* aSource = nullptr ) const;
+    int GetThermalReliefGap( PAD* aPad, PCB_LAYER_ID aLayer, wxString* aSource = nullptr ) const;
 
     void SetThermalReliefSpokeWidth( int aThermalReliefSpokeWidth )
     {
@@ -764,6 +764,23 @@ public:
     {
         m_insulatedIslands[aLayer].insert( aPolyIdx );
     }
+
+    /**
+     * Replace the insulated islands of a layer.
+     *
+     * @param aPolyIdxs are indices into m_FilledPolysList[aLayer]
+     */
+    void SetIslands( PCB_LAYER_ID aLayer, std::set<int> aPolyIdxs )
+    {
+        m_insulatedIslands[aLayer] = std::move( aPolyIdxs );
+    }
+
+    /**
+     * Drop the island flags of deleted outlines and renumber the rest.
+     *
+     * @param aDeleted are the deleted indices into the layer's fill as it was before the deletion
+     */
+    void RemapIslands( PCB_LAYER_ID aLayer, std::vector<int> aDeleted );
 
     bool BuildSmoothedPoly( SHAPE_POLY_SET& aSmoothedPoly, PCB_LAYER_ID aLayer, SHAPE_POLY_SET* aBoardOutline,
                             SHAPE_POLY_SET* aSmoothedPolyWithApron = nullptr ) const;

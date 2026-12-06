@@ -17,22 +17,232 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <text_eval/text_eval_environment.h>
 #include "project_git_utils.h"
 #include "git_backend.h"
 #include "kicad_git_common.h"
+#include "kigit_trace.h"
 
 #include <wx/file.h>
 #include <wx/filename.h>
+#include <wx/log.h>
 
 #include "kicad_git_memory.h"
+#include <git/kicad_git_compat.h>
+#include <trace_helpers.h>
+#include <wx/log.h>
 #include <wx/string.h>
-#include <string_utils.h>
+#include <wx/intl.h>
+
+#include <cstring>
+#include <new>
+#include <string>
+
+#include <git2/sys/config.h>
 
 #ifndef __WINDOWS__
 #include <climits>
 #include <cstdlib>
 #endif
+
+namespace
+{
+
+#if KIGIT_HAS_CONFIG_BACKEND_ENTRY
+using LEVEL_ENTRY = git_config_backend_entry;
+
+git_config_entry& baseEntry( LEVEL_ENTRY& aEntry )
+{
+    return aEntry.entry;
+}
+#else
+using LEVEL_ENTRY = git_config_entry;
+
+git_config_entry& baseEntry( LEVEL_ENTRY& aEntry )
+{
+    return aEntry;
+}
+#endif
+
+
+struct LONG_PATHS_LEVEL
+{
+    git_config_backend parent;
+    git_config_level_t level;
+};
+
+
+struct LONG_PATHS_ITERATOR
+{
+    git_config_iterator parent;
+    LEVEL_ENTRY         entry;
+    bool                done;
+};
+
+
+LONG_PATHS_LEVEL* levelOf( git_config_backend* aBackend )
+{
+    return reinterpret_cast<LONG_PATHS_LEVEL*>( aBackend );
+}
+
+
+int outOfMemory()
+{
+    git_error_set_str( GIT_ERROR_NOMEMORY, "out of memory" );
+    return -1;
+}
+
+
+int refuseWrite()
+{
+    git_error_set_str( GIT_ERROR_CONFIG, "the long path config level is read-only" );
+    return -1;
+}
+
+
+// The literals outlive the entry, as git_config_get_string returns the value after freeing it
+void fillEntry( LEVEL_ENTRY& aEntry, git_config_level_t aLevel, void ( *aFree )( LEVEL_ENTRY* ) )
+{
+    git_config_entry& entry = baseEntry( aEntry );
+
+    entry.name = "core.longpaths";
+    entry.value = "true";
+    entry.level = aLevel;
+    aEntry.free = aFree;
+}
+
+
+int levelGet( git_config_backend* aBackend, const char* aKey, LEVEL_ENTRY** aOut )
+{
+    *aOut = nullptr;
+
+    if( strcmp( aKey, "core.longpaths" ) != 0 )
+        return GIT_ENOTFOUND;
+
+    LEVEL_ENTRY* entry = new( std::nothrow ) LEVEL_ENTRY{};
+
+    if( !entry )
+        return outOfMemory();
+
+    fillEntry( *entry, levelOf( aBackend )->level,
+               []( LEVEL_ENTRY* aEntry )
+               {
+                   delete aEntry;
+               } );
+
+    *aOut = entry;
+    return 0;
+}
+
+
+int levelIterator( git_config_iterator** aOut, git_config_backend* aBackend )
+{
+    *aOut = nullptr;
+
+    LONG_PATHS_ITERATOR* iter = new( std::nothrow ) LONG_PATHS_ITERATOR{};
+
+    if( !iter )
+        return outOfMemory();
+
+    iter->parent.backend = aBackend;
+
+    iter->parent.next = []( LEVEL_ENTRY** aEntry, git_config_iterator* aIter )
+    {
+        LONG_PATHS_ITERATOR* self = reinterpret_cast<LONG_PATHS_ITERATOR*>( aIter );
+
+        if( self->done )
+            return static_cast<int>( GIT_ITEROVER );
+
+        self->done = true;
+        *aEntry = &self->entry;
+        return 0;
+    };
+
+    iter->parent.free = []( git_config_iterator* aIter )
+    {
+        delete reinterpret_cast<LONG_PATHS_ITERATOR*>( aIter );
+    };
+
+    // The iterator owns the entry it hands out
+    fillEntry( iter->entry, levelOf( aBackend )->level,
+               []( LEVEL_ENTRY* )
+               {
+               } );
+
+    *aOut = &iter->parent;
+    return 0;
+}
+
+
+git_config_backend* newLongPathsLevel()
+{
+    LONG_PATHS_LEVEL* level = new( std::nothrow ) LONG_PATHS_LEVEL{};
+
+    if( !level )
+        return nullptr;
+
+    git_config_backend& backend = level->parent;
+
+    backend.version = GIT_CONFIG_BACKEND_VERSION;
+
+    // libgit2 writes to the highest level that is not read-only
+    backend.readonly = 1;
+
+    backend.open = []( git_config_backend* aBackend, git_config_level_t aLevel, const git_repository* )
+    {
+        levelOf( aBackend )->level = aLevel;
+        return 0;
+    };
+
+    backend.get = levelGet;
+    backend.iterator = levelIterator;
+
+    backend.snapshot = []( git_config_backend** aOut, git_config_backend* )
+    {
+        *aOut = newLongPathsLevel();
+        return *aOut ? 0 : outOfMemory();
+    };
+
+    backend.set = []( git_config_backend*, const char*, const char* )
+    {
+        return refuseWrite();
+    };
+
+    backend.set_multivar = []( git_config_backend*, const char*, const char*, const char* )
+    {
+        return refuseWrite();
+    };
+
+    backend.del = []( git_config_backend*, const char* )
+    {
+        return refuseWrite();
+    };
+
+    backend.del_multivar = []( git_config_backend*, const char*, const char* )
+    {
+        return refuseWrite();
+    };
+
+    // Before libgit2 1.8 a composite git_config_lock locks this level, so lock the LOCAL level instead
+    backend.lock = []( git_config_backend* )
+    {
+        return refuseWrite();
+    };
+
+    backend.unlock = []( git_config_backend*, int )
+    {
+        return refuseWrite();
+    };
+
+    backend.free = []( git_config_backend* aBackend )
+    {
+        delete levelOf( aBackend );
+    };
+
+    return &backend;
+}
+
+} // namespace
+
 
 namespace KIGIT
 {
@@ -46,6 +256,64 @@ git_repository* PROJECT_GIT_UTILS::GetRepositoryForFile( const char* aFilename, 
         return nullptr;
 
     return backend->GetRepositoryForFile( aFilename, aError, aTrustCommand );
+}
+
+
+int PROJECT_GIT_UTILS::AllowLongPaths( git_repository* aRepo )
+{
+#ifdef __WINDOWS__
+    git_config* config = nullptr;
+
+    if( int rc = git_repository_config( &config, aRepo ) )
+        return rc;
+
+    GitConfigPtr configPtr( config );
+    int          allowed = 0;
+
+    if( git_config_get_bool( &allowed, config, "core.longpaths" ) == GIT_OK && allowed )
+        return GIT_OK;
+
+    return git_config_set_bool( config, "core.longpaths", true );
+#else
+    return GIT_OK;
+#endif
+}
+
+
+int PROJECT_GIT_UTILS::AttachLongPaths( git_repository* aRepo )
+{
+#ifdef __WINDOWS__
+    return AddLongPathsLevel( aRepo );
+#else
+    return GIT_OK;
+#endif
+}
+
+
+int PROJECT_GIT_UTILS::AddLongPathsLevel( git_repository* aRepo )
+{
+    git_config* config = nullptr;
+
+    if( int rc = git_repository_config( &config, aRepo ) )
+        return rc;
+
+    GitConfigPtr        configPtr( config );
+    git_config_backend* level = newLongPathsLevel();
+
+    if( !level )
+        return outOfMemory();
+
+    // Adding a level does not clear libgit2's cached settings, so this must come before any lookup
+    int rc = git_config_add_backend( config, level, GIT_CONFIG_LEVEL_APP, aRepo, 0 );
+
+    // The config owns the level only once it is added
+    if( rc != GIT_OK )
+        level->free( level );
+
+    if( rc != GIT_OK && rc != GIT_EEXISTS )
+        wxLogTrace( traceKigit, "Cannot attach the long path config: %s", KIGIT_COMMON::GetLastGitError() );
+
+    return rc == GIT_EEXISTS ? GIT_OK : rc;
 }
 
 
@@ -72,57 +340,6 @@ bool PROJECT_GIT_UTILS::RemoveVCS( git_repository*& aRepo, const wxString& aProj
 }
 
 
-git_oid PROJECT_GIT_UTILS::GetCapturedHeadOid( git_repository* aRepo )
-{
-    if( !aRepo )
-        return {};
-
-    using ENVIRONMENT = TEXT_EVAL::ENVIRONMENT;
-    const auto read = [&]() -> ENVIRONMENT::VCS_VALUE
-    {
-        git_oid oid{};
-
-        if( git_reference_name_to_id( &oid, aRepo, "HEAD" ) != 0 )
-            return {};
-
-        char hash[GIT_OID_HEXSZ + 1];
-        git_oid_tostr( hash, sizeof( hash ), &oid );
-        return { hash };
-    };
-    auto* environment = ENVIRONMENT::Current();
-    const char* path = git_repository_path( aRepo );
-    const auto value = environment && path
-            ? environment->VcsValue( { ENVIRONMENT::VCS_QUERY::HEAD, wxString::FromUTF8( path ), "", 0, false }, read )
-            : read();
-    git_oid oid{};
-
-    if( value.text.empty() || git_oid_fromstr( &oid, value.text.c_str() ) != 0 )
-        return {};
-
-    return oid;
-}
-
-
-wxString PROJECT_GIT_UTILS::GetCurrentHash( const wxString& aProjectFile, bool aShort )
-{
-    const auto read = [&]
-    {
-        GitRepositoryPtr repo( GetRepositoryForFile( TO_UTF8( aProjectFile ) ) );
-        const git_oid oid = GetCapturedHeadOid( repo.get() );
-
-        if( git_oid_is_zero( &oid ) )
-            return wxString( "no hash" );
-
-        char hash[GIT_OID_HEXSZ + 1];
-        git_oid_tostr( hash, sizeof( hash ), &oid );
-        return wxString::FromUTF8( hash );
-    };
-    auto*          environment = TEXT_EVAL::ENVIRONMENT::Current();
-    const wxString hash = environment ? environment->GitHash( aProjectFile, read ) : read();
-    return aShort ? hash.Left( 8 ) : hash;
-}
-
-
 // The path with its symlinks resolved and a trailing separator, or the path unchanged when it
 // cannot be resolved. git reports paths under the resolved root, so a path only compares against
 // one of git's once both have been through this.
@@ -143,6 +360,18 @@ static wxString canonicalDir( const wxString& aPath )
 
     return out;
 #endif
+}
+
+
+wxString PROJECT_GIT_UTILS::RepositoryWorkingFolder( const wxString& aProjectDir )
+{
+    GitRepositoryPtr repo( GetRepositoryForFile( aProjectDir.utf8_str() ) );
+    const char*      workdir = repo ? git_repository_workdir( repo.get() ) : nullptr;
+
+    if( !workdir )
+        return wxString();
+
+    return ComputeSymlinkPreservingWorkDir( aProjectDir, wxString::FromUTF8( workdir ) );
 }
 
 
@@ -295,24 +524,50 @@ bool PROJECT_GIT_UTILS::PathUsesGitLfs( git_repository* aRepo, const wxString& a
     if( !aRepo || aPath.IsEmpty() )
         return false;
 
-    const char*      value = nullptr;
+    const char* value = nullptr;
+
+#if LIBGIT2_VER_MAJOR > 1 || ( LIBGIT2_VER_MAJOR == 1 && LIBGIT2_VER_MINOR >= 3 )
+    // Check attributes from the index, working tree, and optionally the specified commit.
     git_attr_options opts = {};
     opts.version = GIT_ATTR_OPTIONS_VERSION;
     opts.flags = GIT_ATTR_CHECK_INDEX_THEN_FILE;
 
     if( aCommit )
     {
-        // The rules a version carries decide what its own files are, whatever is in hand.
+        // Include the commit's rules when checking a version before checkout.
         opts.flags |= GIT_ATTR_CHECK_INCLUDE_COMMIT;
         git_oid_cpy( &opts.attr_commit_id, aCommit );
     }
 
     if( git_attr_get_ext( &value, aRepo, &opts, aPath.utf8_string().c_str(), "filter" ) != GIT_OK )
-    {
         return false;
+#else
+    // Only check the index and working tree.
+
+    if( git_attr_get( &value, aRepo, GIT_ATTR_CHECK_INDEX_THEN_FILE, aPath.utf8_string().c_str(), "filter" ) != GIT_OK )
+    {
+        wxLogTrace( traceGit, "Could not read Git attributes: %s", KIGIT_COMMON::GetLastGitError() );
+        return true;
     }
+#endif
 
     return git_attr_value( value ) == GIT_ATTR_VALUE_STRING && strcmp( value, "lfs" ) == 0;
+}
+
+
+std::optional<wxString> PROJECT_GIT_UTILS::FilterDriver( git_repository* aRepo, const wxString& aPath )
+{
+    const char* filter = nullptr;
+
+    if( !aRepo
+        || git_attr_get( &filter, aRepo, GIT_ATTR_CHECK_FILE_THEN_INDEX, aPath.utf8_string().c_str(), "filter" )
+                   != GIT_OK )
+    {
+        return std::nullopt;
+    }
+
+    // A bare "filter" names no driver, so git runs none
+    return GIT_ATTR_HAS_VALUE( filter ) ? wxString::FromUTF8( filter ) : wxString();
 }
 
 
@@ -435,6 +690,9 @@ const std::vector<wxString>& PROJECT_GIT_UTILS::TransientGitIgnorePatterns()
         wxS( "~*" ),
         wxS( "*.[lL][cC][kK]" ),
         wxS( "*-bak" ),
+
+        // The symbol editor's copy of a library from before its last save
+        wxS( "*.bak" ),
         wxS( "*.[kK][iI][cC][aA][dD]_[pP][rR][lL]" ),
 
         // Recovery copies that earlier builds left beside the design files.
@@ -490,7 +748,7 @@ namespace
 } // namespace
 
 
-bool PROJECT_GIT_UTILS::IsTransientGitFile( const wxFileName& aFile )
+bool PROJECT_GIT_UTILS::IsTransientGitFile( const wxFileName& aFile, bool aIsDirectory )
 {
     static const PATHSPEC_PTR filePatterns = transientPathspec( false );
     static const PATHSPEC_PTR directoryPatterns = transientPathspec( true );
@@ -504,7 +762,55 @@ bool PROJECT_GIT_UTILS::IsTransientGitFile( const wxFileName& aFile )
             return true;
     }
 
-    return false;
+    return aIsDirectory && directoryPatterns
+           && git_pathspec_matches_path( directoryPatterns.get(), 0, aFile.GetFullName().utf8_str() );
+}
+
+
+bool PROJECT_GIT_UTILS::IsHiddenTransient( const wxString& aRelativePath, const wxString& aProjectPrefix,
+                                           unsigned int aGitStatus, bool aIsDirectory )
+{
+    if( !( aGitStatus & GIT_STATUS_WT_NEW ) || ( aGitStatus & GIT_STATUS_INDEX_NEW ) )
+        return false;
+
+    // Use the session prefix so a project opened through a symlink has the same paths
+    const wxString pathPrefix = aRelativePath.Left( aProjectPrefix.length() );
+
+#ifdef __WINDOWS__
+    bool inProject = pathPrefix.CmpNoCase( aProjectPrefix ) == 0;
+#else
+    bool inProject = pathPrefix == aProjectPrefix;
+#endif
+
+    return inProject && IsTransientGitFile( wxFileName( aRelativePath.Mid( aProjectPrefix.length() ) ), aIsDirectory );
+}
+
+
+bool PROJECT_GIT_UTILS::IsTransientGitlink( git_repository* aRepo, const wxString& aRelativePath )
+{
+    if( !IsTransientGitFile( wxFileName( aRelativePath.AfterLast( '/' ) ), true ) )
+        return false;
+
+    // Lookup finds a gitlink only in the index or HEAD, and gives GIT_EEXISTS for an unregistered nested
+    // repository. Any other failure keeps tracking it
+    git_submodule* submodule = nullptr;
+    int            rc = git_submodule_lookup( &submodule, aRepo, aRelativePath.utf8_str() );
+
+    if( rc == GIT_EEXISTS || rc == GIT_ENOTFOUND )
+    {
+        git_error_clear();
+        return true;
+    }
+
+    if( rc != GIT_OK )
+        return false;
+
+    unsigned int location = 0;
+    bool         configured =
+            git_submodule_location( &location, submodule ) != GIT_OK || ( location & GIT_SUBMODULE_STATUS_IN_CONFIG );
+
+    git_submodule_free( submodule );
+    return !configured;
 }
 
 
@@ -531,7 +837,7 @@ void PROJECT_GIT_UTILS::SafeFreeRepository( std::shared_ptr<KIGIT_COMMON> aCommo
     }
 
     {
-        std::unique_lock<std::mutex> gitLock = aCommon->TryLockAction();
+        KIGIT::ACTION_LOCK gitLock = aCommon->TryLockActionLocal();
 
         if( gitLock.owns_lock() )
         {
@@ -545,7 +851,7 @@ void PROJECT_GIT_UTILS::SafeFreeRepository( std::shared_ptr<KIGIT_COMMON> aCommo
     // finishes. The orphan registry frees it once the mutex is released.
     auto cleanup = [repo, old = std::move( aCommon )]() mutable
     {
-        std::unique_lock<std::mutex> g = old->LockAction();
+        KIGIT::ACTION_LOCK g = old->LockActionLocal();
         old->SetRepo( nullptr );
         git_repository_free( repo );
     };

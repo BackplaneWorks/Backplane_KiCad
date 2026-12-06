@@ -50,6 +50,7 @@
 #include <view/view_controls.h>
 #include <view/view.h>
 #include <sch_symbol.h>
+#include <mdw_part_field.h>
 #include <sch_no_connect.h>
 #include <sch_group.h>
 #include <sch_line.h>
@@ -438,6 +439,10 @@ int SCH_DRAWING_TOOLS::PlaceSymbol( const TOOL_EVENT& aEvent )
 
                 symbol = new SCH_SYMBOL( *libSymbol, &m_frame->GetCurrentSheet(), sel, cursorPos,
                                          &m_frame->Schematic() );
+
+                if( sel.PartIdentity )
+                    MdwWritePartField( *symbol, *sel.PartIdentity );
+
                 addSymbol( symbol );
                 annotate();
 
@@ -989,7 +994,7 @@ int SCH_DRAWING_TOOLS::ImportSheet( const TOOL_EVENT& aEvent )
                 else
                 {
                     commit.Revert();
-                    screen->SetContentModified( screenWasModified );
+                    m_frame->SetContentModified( screenWasModified );
                 }
 
                 selectionTool->RebuildSelection();
@@ -1720,7 +1725,8 @@ wxString SCH_DRAWING_TOOLS::findWireLabelDriverName( SCH_LINE* aWire )
 
 
 bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
-                                        std::list<std::unique_ptr<SCH_LABEL_BASE>>& aLabelList )
+                                        std::list<std::unique_ptr<SCH_LABEL_BASE>>& aLabelList,
+                                        const wxString& aText )
 {
     SCHEMATIC*          schematic = getModel<SCHEMATIC>();
     SCHEMATIC_SETTINGS& settings = schematic->Settings();
@@ -1786,7 +1792,11 @@ bool SCH_DRAWING_TOOLS::createNewLabel( const VECTOR2I& aPosition, int aType,
     labelItem->SetSpinStyle( m_lastTextOrientation );
     labelItem->SetFlags( IS_NEW | IS_MOVING );
 
-    if( !netName.IsEmpty() )
+    if( !aText.IsEmpty() )
+    {
+        labelItem->SetText( aText );
+    }
+    else if( !netName.IsEmpty() )
     {
         // Auto-create from attached wire
         labelItem->SetText( netName );
@@ -1912,6 +1922,14 @@ int SCH_DRAWING_TOOLS::TwoClickPlace( const TOOL_EVENT& aEvent )
         return 0;
 
     REENTRANCY_GUARD guard( &m_inDrawingTool );
+
+    wxString labelText;
+
+    if( wxString* textPtr = aEvent.ParameterIf<wxString*>().value_or( nullptr ) )
+    {
+        labelText = *textPtr;
+        delete textPtr;
+    }
 
     bool isText        = aEvent.IsAction( &SCH_ACTIONS::placeSchematicText );
     bool isGlobalLabel = aEvent.IsAction( &SCH_ACTIONS::placeGlobalLabel );
@@ -2109,7 +2127,8 @@ int SCH_DRAWING_TOOLS::TwoClickPlace( const TOOL_EVENT& aEvent )
                 }
                 else if( isNetLabel )
                 {
-                    createNewLabel( cursorPos, LAYER_LOCLABEL, itemsToPlace );
+                    createNewLabel( cursorPos, LAYER_LOCLABEL, itemsToPlace, labelText );
+                    labelText.Clear();
                     description = _( "Add Label" );
                 }
                 else if( isGlobalLabel )
@@ -3366,7 +3385,7 @@ SCH_HIERLABEL* SCH_DRAWING_TOOLS::importHierLabel( SCH_SHEET* aSheet )
     std::sort( labels.begin(), labels.end(),
                []( const SCH_HIERLABEL* label1, const SCH_HIERLABEL* label2 )
                {
-                   return StrNumCmp( label1->GetText(), label2->GetText(), true ) < 0;
+                   return StrNumCmp( label1->GetText(), label2->GetText(), CMP_T::IGNORE_CASE ) < 0;
                } );
 
     for( SCH_HIERLABEL* label : labels )

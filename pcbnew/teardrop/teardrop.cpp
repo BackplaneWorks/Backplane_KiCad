@@ -22,9 +22,12 @@
 
 #include <confirm.h>
 
+#include <advanced_config.h>
 #include <board_design_settings.h>
 #include <pcb_track.h>
+#include <footprint.h>
 #include <pad.h>
+#include <zone.h>
 #include <zone_filler.h>
 #include <board_commit.h>
 
@@ -48,10 +51,63 @@
 TEARDROP_MANAGER::TEARDROP_MANAGER( BOARD* aBoard, TOOL_MANAGER* aToolManager ) :
         m_board( aBoard ),
         m_toolManager( aToolManager ),
+        m_deferZoneTest( false ),
         m_copperIndexed( false )
 {
     m_prmsList = m_board->GetDesignSettings().GetTeadropParamsList();
     m_tolerance = 0;
+}
+
+
+bool TEARDROP_MANAGER::InUse( const std::vector<BOARD_ITEM*>& aPendingItems ) const
+{
+    if( m_prmsList->GetParameters( TARGET_TRACK )->m_Enabled )
+        return true;
+
+    bool enabled = false;
+
+    auto check =
+            [&]( BOARD_ITEM* aItem )
+            {
+                if( aItem->Type() == PCB_PAD_T )
+                    enabled |= static_cast<PAD*>( aItem )->GetTeardropParams().m_Enabled;
+                else if( aItem->Type() == PCB_VIA_T )
+                    enabled |= static_cast<PCB_VIA*>( aItem )->GetTeardropParams().m_Enabled;
+                else if( aItem->Type() == PCB_ZONE_T )
+                    enabled |= static_cast<ZONE*>( aItem )->IsTeardropArea();
+            };
+
+    for( BOARD_ITEM* item : aPendingItems )
+    {
+        check( item );
+        item->RunOnChildren( check, RECURSE_MODE::RECURSE );
+
+        if( enabled )
+            return true;
+    }
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->IsTeardropArea() )
+            return true;
+    }
+
+    for( PCB_TRACK* track : m_board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T && static_cast<PCB_VIA*>( track )->GetTeardropParams().m_Enabled )
+            return true;
+    }
+
+    for( FOOTPRINT* footprint : m_board->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->GetTeardropParams().m_Enabled )
+                return true;
+        }
+    }
+
+    return false;
 }
 
 
@@ -466,7 +522,17 @@ void TEARDROP_MANAGER::UpdateTeardrops( BOARD_COMMIT& aCommit,
     if( dirtyPadsAndVias )
         dirtyPadViaSet.insert( dirtyPadsAndVias->begin(), dirtyPadsAndVias->end() );
 
-    for( PCB_TRACK* track : m_board->Tracks() )
+    // Teardrops of different nets shrink to fit each other, so build them in an order no edit or
+    // reload can change
+    std::vector<PCB_TRACK*> tracks( m_board->Tracks().begin(), m_board->Tracks().end() );
+
+    std::sort( tracks.begin(), tracks.end(),
+               []( const PCB_TRACK* aLhs, const PCB_TRACK* aRhs )
+               {
+                   return aLhs->m_Uuid < aRhs->m_Uuid;
+               } );
+
+    for( PCB_TRACK* track : tracks )
     {
         if( ! ( track->Type() == PCB_TRACE_T || track->Type() == PCB_ARC_T ) )
             continue;
@@ -515,10 +581,14 @@ void TEARDROP_MANAGER::UpdateTeardrops( BOARD_COMMIT& aCommit,
                 continue;
             }
 
+            bool deferZoneTest = !tdParams.m_TdOnPadsInZones && m_deferZoneTest;
+
             // Skip case where pad and the track are within a copper zone with the same net
             // (and the pad can be connected to the zone)
-            if( !tdParams.m_TdOnPadsInZones && areItemsInSameZone( pad, track ) )
+            if( !tdParams.m_TdOnPadsInZones && !deferZoneTest && areItemsInSameZone( pad, track ) )
                 continue;
+
+            size_t firstCreated = m_createdTdList.size();
 
             // A track crossing the pad earns one teardrop per side, not one over the whole track.
             if( !startHitsPad && !endHitsPad && track->HitTest( pad->GetPosition() ) )
@@ -541,6 +611,12 @@ void TEARDROP_MANAGER::UpdateTeardrops( BOARD_COMMIT& aCommit,
                 tryCreateTrackTeardrop( aCommit, tdParams, TEARDROP_MANAGER::TD_TYPE_PADVIA, track,
                                         track, pad, pad->GetPosition(),
                                         teardropUuid( track, pad, 0 ) );
+            }
+
+            if( deferZoneTest )
+            {
+                for( size_t ii = firstCreated; ii < m_createdTdList.size(); ++ii )
+                    m_deferredZoneTests.push_back( { m_createdTdList[ii], pad, track } );
             }
         }
 
@@ -612,6 +688,100 @@ void TEARDROP_MANAGER::UpdateTeardrops( BOARD_COMMIT& aCommit,
     }
 
     // Now set priority of teardrops now all teardrops are added
+    setTeardropPriorities();
+}
+
+
+namespace
+{
+
+// Island removal counted the dropped teardrops as joining these outlines to their pads
+void removeOrphanedIslands( BOARD* aBoard, const std::set<int>& aNets )
+{
+    LSET cuMask = LSET::AllCuMask( aBoard->GetCopperLayerCount() );
+    std::map<ZONE*, std::map<PCB_LAYER_ID, ISOLATED_ISLANDS>> islandsMap;
+
+    // An orphan can reach other zones of its net through vias, so every one is reclassified
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( zone->GetIsRuleArea() || zone->IsTeardropArea() || zone->IsCopperThieving()
+            || !aNets.contains( zone->GetNetCode() ) )
+        {
+            continue;
+        }
+
+        LSET layers = zone->GetLayerSet() & cuMask;
+
+        for( PCB_LAYER_ID layer : layers )
+            islandsMap[zone][layer] = ISOLATED_ISLANDS();
+    }
+
+    if( islandsMap.empty() )
+        return;
+
+    aBoard->GetConnectivity()->FillIsolatedIslandsMap( islandsMap );
+    ZONE_FILLER::RemoveIslands( islandsMap, ADVANCED_CFG::GetCfg().m_DebugZoneFiller );
+}
+
+} // namespace
+
+
+void TEARDROP_MANAGER::PruneTeardropsInZones( BOARD_COMMIT& aCommit )
+{
+    std::set<ZONE*>          dropped;
+    std::unordered_set<KIID> droppedMasks;
+    std::set<int>            droppedNets;
+
+    // Cached against the fill the zone filler just replaced
+    m_zoneConnectionCache.clear();
+
+    for( const DEFERRED_ZONE_TEST& test : m_deferredZoneTests )
+    {
+        if( !areItemsInSameZone( test.m_pad, test.m_track ) )
+            continue;
+
+        droppedNets.insert( test.m_teardrop->GetNetCode() );
+        dropped.insert( test.m_teardrop );
+        droppedMasks.insert( maskUuidFor( test.m_teardrop->m_Uuid ) );
+    }
+
+    m_deferredZoneTests.clear();
+
+    if( dropped.empty() )
+        return;
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->IsTeardropArea() && droppedMasks.contains( zone->m_Uuid ) )
+            dropped.insert( zone );
+    }
+
+    std::lock_guard<KISPINLOCK> lock( m_board->GetConnectivity()->GetLock() );
+
+    for( ZONE* zone : dropped )
+    {
+        wxCHECK2( ( aCommit.GetStatus( zone ) & CHT_TYPE ) == CHT_ADD, continue );
+
+        m_board->Remove( zone, REMOVE_MODE::BULK );
+
+        // Never pushed, so unstaging frees it and leaves the undo stack nothing to hold
+        aCommit.Unstage( zone, nullptr );
+    }
+
+    removeOrphanedIslands( m_board, droppedNets );
+
+    // A dropped teardrop or island may have been the only fill reaching an annulus
+    ZONE_FILLER::UnflashUnreachedItems( m_board, &droppedNets );
+
+    std::erase_if( m_createdTdList,
+                   [&]( ZONE* aZone )
+                   {
+                       return dropped.contains( aZone );
+                   } );
+
+    m_createdTdRTree.clear();
+
+    // Numbered as if the dropped ones had never been built
     setTeardropPriorities();
 }
 
@@ -712,11 +882,17 @@ void TEARDROP_MANAGER::AddTeardropsOnTracks( BOARD_COMMIT& aCommit,
         if( sublist->size() <= 1 )  // We need at least 2 track segments
             continue;
 
-        // The sort function to sort by increasing track widths
+        // The sort function to sort by increasing track widths.  Unconnected copper has no net to
+        // tell its conductors apart, so equal widths still compete and need a stable order
         struct
         {
             bool operator()(PCB_TRACK* a, PCB_TRACK* b) const
-                { return a->GetWidth() < b->GetWidth(); }
+            {
+                if( a->GetWidth() != b->GetWidth() )
+                    return a->GetWidth() < b->GetWidth();
+
+                return a->m_Uuid < b->m_Uuid;
+            }
         } compareLess;
 
         std::sort( sublist->begin(), sublist->end(), compareLess );

@@ -38,6 +38,8 @@ class WALKAROUND : public ALGO_BASE
     static constexpr int MaxWalkPolicies = 3;
 
 public:
+    static constexpr int HULL_ROUNDING_TOLERANCE_IU = 5;
+
     WALKAROUND( NODE* aWorld, ROUTER* aRouter ) :
         ALGO_BASE ( aRouter ),
         m_world( aWorld )
@@ -169,6 +171,10 @@ private:
     NODE::OPT_OBSTACLE m_currentObstacle[ MaxWalkPolicies ];
     TOPOLOGY::CLUSTER m_currentCluster[ MaxWalkPolicies ];
     std::set<ITEM*> m_processedItems;
+
+    // Margin clusters that overflowed through branch items during this run.  Overflows of root
+    // items alone live in the router's session cache instead, since branches change between moves
+    ROUTER::CLUSTER_OVERFLOW_SET m_overflowObstacles;
     COLLISION_FILTER_FUNC m_collisionFilter;
     CLEARANCE_OVERRIDE_FUNC m_overrideClearance;
     RESULT m_currentResult;

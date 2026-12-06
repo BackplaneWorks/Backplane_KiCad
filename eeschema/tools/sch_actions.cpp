@@ -217,6 +217,13 @@ TOOL_ACTION SCH_ACTIONS::compareLibraryWithFile( TOOL_ACTION_ARGS()
         .Tooltip( _( "Diff the current symbol library against another .kicad_sym file" ) )
         .Icon( BITMAPS::library ) );
 
+TOOL_ACTION SCH_ACTIONS::upgradeTeamLibraryFormat( TOOL_ACTION_ARGS()
+        .Name( "eeschema.SymbolLibraryControl.upgradeTeamLibraryFormat" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Upgrade Team Library Format..." ) )
+        .Tooltip( _( "Save the team library in the current file format and check that in for the team" ) )
+        .Icon( BITMAPS::library ) );
+
 TOOL_ACTION SCH_ACTIONS::newSymbol( TOOL_ACTION_ARGS()
         .Name( "eeschema.SymbolLibraryControl.newSymbol" )
         .Scope( AS_GLOBAL )
@@ -1081,6 +1088,13 @@ TOOL_ACTION SCH_ACTIONS::assignNetclass( TOOL_ACTION_ARGS()
         .Tooltip( _( "Assign a netclass to nets matching a pattern" ) )
         .Icon( BITMAPS::netlist ) );
 
+TOOL_ACTION SCH_ACTIONS::createBusAlias( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InteractiveEdit.createBusAlias" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Create Bus Alias..." ) )
+        .Tooltip( _( "Create a bus alias from the selected nets" ) )
+        .Icon( BITMAPS::add_bus ) );
+
 TOOL_ACTION SCH_ACTIONS::findNetInInspector( TOOL_ACTION_ARGS()
         .Name( "eeschema.InteractiveEdit.findNetInInspector" )
         .Scope( AS_GLOBAL )
@@ -1340,6 +1354,12 @@ TOOL_ACTION SCH_ACTIONS::editSymbolFields( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Bulk Edit Symbol Fields..." ) )
         .Tooltip( _( "Edit a table of fields from all symbols in the schematic" ) )
         .Icon( BITMAPS::spreadsheet ) );
+
+TOOL_ACTION SCH_ACTIONS::mdwAssignPart( TOOL_ACTION_ARGS()
+        .Name( "eeschema.MdwPartTool.assignPart" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Assign Part..." ) )
+        .Tooltip( _( "Link the selected symbol to a workspace part that uses it" ) ) );
 
 TOOL_ACTION SCH_ACTIONS::editSymbolLibraryLinks( TOOL_ACTION_ARGS()
         .Name( "eeschema.EditorControl.editSymbolLibraryLinks" )
@@ -1690,7 +1710,11 @@ TOOL_ACTION SCH_ACTIONS::navigateNext( TOOL_ACTION_ARGS()
 TOOL_ACTION SCH_ACTIONS::showHierarchy( TOOL_ACTION_ARGS()
         .Name( "eeschema.EditorTool.showHierarchy" )
         .Scope( AS_GLOBAL )
+#if defined( __WXMAC__ )
+        .DefaultHotkey( MD_ALT + 'H' )
+#else
         .DefaultHotkey( MD_CTRL + 'H' )
+#endif
         .FriendlyName( _( "Hierarchy Navigator" ) )
         .Tooltip( _( "Show/hide the schematic sheet hierarchy navigator" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
@@ -1956,6 +1980,13 @@ TOOL_ACTION SCH_ACTIONS::toggleDarkModePlots( TOOL_ACTION_ARGS()
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Dark Mode Plots" ) )
         .Tooltip( _( "Draw plots with a black background" ) ) );
+
+TOOL_ACTION SCH_ACTIONS::toggleTrackCursor( TOOL_ACTION_ARGS()
+        .Name( "eeschema.Simulator.toggleTrackCursor" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Track Cursor" ) )
+        .Tooltip( _( "Show a crosshair that follows the mouse and reads out every signal's "
+                      "value" ) ) );
 
 TOOL_ACTION SCH_ACTIONS::simAnalysisProperties( TOOL_ACTION_ARGS()
         .Name( "eeschema.Simulation.simAnalysisProperties" )

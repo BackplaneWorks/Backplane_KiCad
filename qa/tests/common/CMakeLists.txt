@@ -53,10 +53,13 @@ set( QA_COMMON_SRCS
     test_dialog_kicad_merge_3way.cpp
     test_dialog_shim.cpp
     test_kiway_blocking_dialog.cpp
+    test_eda_item.cpp
     test_eda_shape.cpp
     test_eda_text.cpp
     test_editor_tabs_panel.cpp
     test_edit_relations.cpp
+    test_embedded_si_literals.cpp
+    test_observable.cpp
     test_union_find.cpp
     test_unit_binder.cpp
     test_wx_dataviewctrl.cpp
@@ -66,11 +69,13 @@ set( QA_COMMON_SRCS
     test_embed_click_focus.cpp
     test_documents_base.cpp
     test_env_paths.cpp
+    test_save_dialog_extension.cpp
     test_expand_text_vars.cpp
     test_text_var_dependency.cpp
     test_drawing_sheet_reactive.cpp
     test_file_history.cpp
     test_filename_resolver.cpp
+    test_frame_close_block.cpp
     test_hashtables.cpp
     test_hotkey_store.cpp
     test_increment.cpp
@@ -93,6 +98,7 @@ set( QA_COMMON_SRCS
     test_png_plotter.cpp
     test_render_utils.cpp
     test_kiid.cpp
+    test_kiway.cpp
     test_layer_ids.cpp
     test_line_ending.cpp
     test_lib_id.cpp
@@ -101,6 +107,7 @@ set( QA_COMMON_SRCS
     test_lset.cpp
     test_markup_parser.cpp
     test_notifications_manager.cpp
+    test_paged_dialog.cpp
     test_project_archiver.cpp
     test_property.cpp
     test_svg_plotter.cpp
@@ -125,10 +132,14 @@ set( QA_COMMON_SRCS
     test_template_fieldnames.cpp
     test_text_attributes.cpp
     test_tool_dispatcher.cpp
+    test_tool_dispatch_blocker.cpp
     test_tool_prime.cpp
     git/test_libgit_backend.cpp
+    git/test_git_clone_handler.cpp
     git/test_git_compare_handler.cpp
+    git/test_kigit_ignore.cpp
     git/test_text_diff.cpp
+    git/test_kigit_failure.cpp
     text_eval/test_text_eval_parser.cpp
     text_eval/test_text_eval_parser_core.cpp
     text_eval/test_text_eval_parser_datetime.cpp
@@ -139,6 +150,7 @@ set( QA_COMMON_SRCS
     test_title_block.cpp
     test_track_width_calculations.cpp
     test_pth_hole_size.cpp
+    test_r_divider_solver.cpp
     test_types.cpp
     test_utf8.cpp
     test_wildcards_and_files_ext.cpp
@@ -177,6 +189,24 @@ set( QA_COMMON_SRCS
     test_kigit_common.cpp
     test_scratch_doc.cpp
     test_kigit_orphan_registry.cpp
+    test_mdw_baseline_design.cpp
+    test_mdw_claim_text.cpp
+    test_mdw_compare_pair.cpp
+    test_mdw_event_notice.cpp
+    test_mdw_file_lock.cpp
+    test_mdw_item_locator.cpp
+    test_mdw_listed_facts.cpp
+    test_mdw_paged_read.cpp
+    test_mdw_part_actions.cpp
+    test_mdw_part_description.cpp
+    test_mdw_release_prompt.cpp
+    test_mdw_release_readiness.cpp
+    test_mdw_revision_labels.cpp
+    test_mdw_serial_worker.cpp
+    test_mdw_run_until_stopped.cpp
+    test_workspace_item_files.cpp
+    test_workspace_detail.cpp
+    test_workspace_tree.cpp
     test_throttle.cpp
     view/test_zoom_controller.cpp
     view/test_view_null_safety.cpp
@@ -186,6 +216,7 @@ set( QA_COMMON_SRCS
     test_netname_validator.cpp
 
     # GAL tests
+    test_gal_cursor.cpp
     test_gal_xor_mode.cpp
     test_gal_resize_strategy.cpp
 

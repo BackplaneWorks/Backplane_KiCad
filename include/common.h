@@ -69,6 +69,17 @@ KICOMMON_API bool EnsureFileDirectoryExists( wxFileName* aTargetFullFileName, co
 KICOMMON_API wxString EnsureFileExtension( const wxString& aFilename, const wxString& aExtension );
 
 /**
+ * Check whether saving to \a aSavePath replaces a file the save dialog never asked about.
+ *
+ * GTK confirms an overwrite for the name as typed, before the caller adds the extension.
+ *
+ * @param aDialogPath is the path returned by the save dialog.
+ * @param aSavePath is the path that will actually be written.
+ * @return true if the paths differ and \a aSavePath already exists.
+ */
+KICOMMON_API bool AddedExtensionOverwritesFile( const wxString& aDialogPath, const wxString& aSavePath );
+
+/**
  * Join a list of file extensions for use in a file dialog.
  * @param aExts
  * @return
@@ -131,19 +142,19 @@ KICOMMON_API std::vector<TEXT_VAR_REF_KEY> ExtractTextVarReferences( const wxStr
 /**
  * Multi-pass text variable expansion and math expression evaluation.
  *
- * Performs recursive resolution of both ${...} variable references and \@{...} math expressions,
- * then cleans up escape sequences (\${...} and \@{...}) to display literals.
+ * Performs recursive resolution of both ${...} variable references and \@{...} math expressions.
  *
  * This helper encapsulates the common pattern used across schematic text components:
  * - While text contains ${...} or \@{...} and depth < max:
  *   - Expand variables via ExpandTextVars()
  *   - Evaluate math expressions via EXPRESSION_EVALUATOR
- * - Convert escape markers back to literals
+ *
+ * Escaped references are left as markers.
  *
  * @param aSource The source text containing variables and/or expressions
  * @param aResolver Function to resolve variable references
  * @param aDepth Current recursion depth (passed by reference, will be incremented)
- * @return Fully expanded and evaluated text with escape sequences cleaned up
+ * @return Expanded and evaluated text, escaped references still as markers
  */
 KICOMMON_API wxString ResolveTextVars( const wxString& aSource, const std::function<bool( wxString* )>* aResolver,
                                        int& aDepth );

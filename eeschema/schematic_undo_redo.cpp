@@ -207,7 +207,7 @@ void SCH_EDIT_FRAME::SaveCopyInUndoList( const PICKED_ITEMS_LIST& aItemsList, UN
             if( commandToUndo->GetPickedItemLink( ii ) == nullptr )
                 commandToUndo->SetPickedItemLink( sch_item->Duplicate( IGNORE_PARENT_GROUP, nullptr, true ), ii );
 
-            wxASSERT( commandToUndo->GetPickedItemLink( ii ) );
+            wxCHECK2( commandToUndo->GetPickedItemLink( ii ), continue );
             break;
 
         case UNDO_REDO::NEWITEM:
@@ -508,7 +508,8 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
             item->Restore( &Schematic() );
             *item = std::move( alt_item );
 
-            UpdateVariantSelectionCtrl( Schematic().GetVariantNamesForUI() );
+            SyncVariantUI();
+            SetCurrentVariant( Schematic().GetCurrentVariant() );
         }
         else if( schItem )
         {
@@ -691,7 +692,7 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
     if( updateVariantCtrl && m_schematic )
     {
         m_schematic->LoadVariants();
-        UpdateVariantSelectionCtrl( m_schematic->GetVariantNamesForUI() );
+        SyncVariantUI();
     }
 }
 

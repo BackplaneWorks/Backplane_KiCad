@@ -32,6 +32,7 @@ set( QA_PCBNEW_SRCS
     # test compilation units (start test_)
     test_dimension_zero_suppression.cpp
     test_bbox_3d.cpp
+    test_creepage_groove_order.cpp
     test_3d_viewer_layer_presets.cpp
     test_array_pad_name_provider.cpp
     test_barcode_load_save.cpp
@@ -46,6 +47,7 @@ set( QA_PCBNEW_SRCS
     test_structure_router.cpp
     test_structure_partition.cpp
     test_backplane_rigid_flex_geometry.cpp
+    test_project_file_implicit_save.cpp
     test_board_item.cpp
     test_drill_chart.cpp
     test_board_commit.cpp
@@ -84,19 +86,23 @@ set( QA_PCBNEW_SRCS
     test_footprint_import_reconciler.cpp
     test_import_design_rules.cpp
     test_footprint_library_adapter.cpp
+    test_footprint_lib_table_reload.cpp
     test_footprint_load_save.cpp
     test_footprint_net_tie.cpp
     test_footprint_pad_fixup.cpp
     test_footprint_realignment.cpp
+    test_exchange_pad_changes.cpp
     test_cross_probe_selection.cpp
     test_footprint_transform_sync.cpp
     test_ref_suffix_split.cpp
     test_footprint_rescue_layer.cpp
+    test_board_net_settings_listener.cpp
     test_issue24735.cpp
     test_issue24901.cpp
     test_issue24967.cpp
     test_issue25010.cpp
     test_issue25880.cpp
+    test_issue26111.cpp
     test_issue25110_bezier_line_style.cpp
     test_issue25521.cpp
     test_issue25621_via_flashing_contact_layer.cpp
@@ -104,6 +110,7 @@ set( QA_PCBNEW_SRCS
     test_fp_lib_load_save.cpp
     test_io_mgr.cpp
     test_ellipse_roundtrip.cpp
+    test_embedded_model_extractor.cpp
     test_custom_pad_primitive_roundtrip.cpp
     test_custom_property_roundtrip.cpp
     test_active_layer_update.cpp
@@ -133,26 +140,33 @@ set( QA_PCBNEW_SRCS
     test_custom_drc_diff_merge.cpp
     test_lib_table_diff_merge.cpp
     test_applier_helpers.cpp
+    test_fp_digest.cpp
     test_fp_lib_differ.cpp
+    test_footprint_item_equality.cpp
     test_pad_setters.cpp
     test_pad_swap_positions.cpp
     test_pad_tenting.cpp
     test_plot_edge_cuts_drill_marks.cpp
     test_plot_job_layers.cpp
+    test_plot_job_color_theme.cpp
     test_plot_pad_mask.cpp
     test_plot_footprint_scaled_text.cpp
     test_pcb_textbox.cpp
+    test_pcb_table.cpp
     test_prettifier.cpp
     test_pcb_render_settings.cpp
     test_libeval_compiler.cpp
     test_reference_image_load.cpp
     test_complex_padstack_export.cpp
     test_padstack_clone.cpp
+    test_padstack_equality.cpp
     test_gencad_export.cpp
     test_idf_export.cpp
     test_d356_export.cpp
     test_specctra_export.cpp
     test_step_model_color_transfer.cpp
+    test_step_export_embedded_alternates.cpp
+    test_step_export_degenerate_bspline.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
     test_netlist_group_instances.cpp
@@ -164,6 +178,7 @@ set( QA_PCBNEW_SRCS
     test_pcb_grid_helper.cpp
     test_save_load.cpp
     test_stacked_pin_netlist.cpp
+    test_teardrop_marker_commit.cpp
     test_teardrop_shorts.cpp
     test_migrate_3d_models_commit.cpp
     test_teardrop_uuid.cpp
@@ -204,6 +219,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_backdrill_postmachining.cpp
     drc/test_drc_courtyard_invalid.cpp
     drc/test_drc_courtyard_overlap.cpp
+    drc/test_drc_courtyard_via_layers.cpp
     drc/test_drc_error_limit.cpp
     drc/test_footprint_courtyard_chaining.cpp
     drc/test_footprint_courtyard_index.cpp
@@ -225,6 +241,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_skew.cpp
     drc/test_drc_component_classes.cpp
     drc/test_drc_incorrect_text_mirror.cpp
+    drc/test_drc_schematic_parity_issue25687.cpp
     drc/test_drc_text_var_issue24442.cpp
     drc/test_drc_starved_thermal.cpp
     drc/test_drc_orientation.cpp
@@ -241,6 +258,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_tuner_agreement.cpp
     drc/test_drc_length_item_order.cpp
     drc/test_drc_skew_arc.cpp
+    drc/test_drc_linewidth.cpp
     drc/test_drc_unconnected_items_exclusion_loss.cpp
     drc/test_drc_via_dangling.cpp
     drc/test_drc_keepout_disallow.cpp
@@ -264,6 +282,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_creepage_issue24875.cpp
     drc/test_drc_creepage_issue24885.cpp
     drc/test_drc_creepage_issue25439.cpp
+    drc/test_drc_creepage_issue25821.cpp
     drc/test_drc_creepage_circle_prune.cpp
     drc/test_creepage_engine_parity.cpp
     drc/test_creepage_engine_incremental.cpp
@@ -281,6 +300,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_issue24211.cpp
     drc/test_drc_physical_clearance.cpp
     drc/test_drc_prepared_candidates.cpp
+    drc/test_drc_rule_document.cpp
     drc/test_drc_rule_editor.cpp
     drc/test_drc_violation_layers_issue24941.cpp
     drc/test_drc_net_chain_tuning_profiles.cpp
@@ -455,6 +475,7 @@ endif()
 
 # Keep build-system dependencies from the original single-entry registration
 add_dependencies( qa_all_tests qa_pcbnew )
+kicad_qa_fail_fast( qa_pcbnew )
 
 if( NOT KICAD_BUILD_QA_TESTS )
     set_target_properties( qa_pcbnew PROPERTIES EXCLUDE_FROM_ALL TRUE )

@@ -28,6 +28,7 @@
 #include <board_commit.h>
 #include <wx/log.h>
 #include <zone_filler.h>
+#include <tool/tool_manager.h>
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
 #include <pad.h>
@@ -1059,7 +1060,7 @@ BOOST_FIXTURE_TEST_CASE( RegressionThermalReliefAnnularRing45, ZONE_FILL_TEST_FI
                                                           "is inside the zone but not flashing on %s",
                                                           pad->GetNumber(),
                                                           pcbIUScale.IUTomm( pad->GetDrillSize().x ),
-                                                          pad->GetThermalSpokeAngle().AsDegrees(),
+                                                          pad->GetThermalSpokeAngle( PADSTACK::ALL_LAYERS ).AsDegrees(),
                                                           pad->GetNetname(),
                                                           m_board->GetLayerName( layer ) ) );
                     padsWithMissingFlashing++;
@@ -2091,6 +2092,93 @@ BOOST_FIXTURE_TEST_CASE( RegressionThermalReliefsToNowhere, ZONE_FILL_TEST_FIXTU
 
     BOOST_CHECK_MESSAGE( hasValidSpoke, "GND zone fill does not contain copper at the valid spoke test point "
                                         "(5.6, 5.0). The fix may have incorrectly removed valid spokes." );
+}
+
+
+// J1 pad 1 regains its In3.Cu spokes once island removal clears the +3.3V copper round it (issue 24175)
+BOOST_FIXTURE_TEST_CASE( RegressionSpokesRecoveredAfterIslandRemoval, ZONE_FILL_TEST_FIXTURE )
+{
+    ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
+    bool          originalIterativeRefill = cfg.m_ZoneFillIterativeRefill;
+    cfg.m_ZoneFillIterativeRefill = true;
+
+    struct ScopeGuard
+    {
+        bool& ref;
+        bool  orig;
+        ~ScopeGuard() { ref = orig; }
+    } guard{ cfg.m_ZoneFillIterativeRefill, originalIterativeRefill };
+
+    KI_TEST::LoadBoard( m_settingsManager, "issue24175/issue24175", m_board );
+
+    KI_TEST::FillZones( m_board.get() );
+
+    auto findPad =
+            [&]( const wxString& aReference ) -> PAD*
+            {
+                for( FOOTPRINT* footprint : m_board->Footprints() )
+                {
+                    if( footprint->GetReference() == aReference )
+                        return footprint->FindPadByNumber( wxT( "1" ) );
+                }
+
+                return nullptr;
+            };
+
+    // Thin strips along the four spoke directions, from aInner to aOuter mm off the pad centre
+    auto spokeStrips =
+            []( const PAD* aPad, double aInner, double aOuter ) -> SHAPE_POLY_SET
+            {
+                const EDA_ANGLE spokeAngle = aPad->GetOrientation() + aPad->GetThermalSpokeAngle( In3_Cu );
+                const int       halfWidth = pcbIUScale.mmToIU( 0.01 );
+                const int       inner = pcbIUScale.mmToIU( aInner );
+                const int       outer = pcbIUScale.mmToIU( aOuter );
+                SHAPE_POLY_SET  strips;
+
+                for( int ii = 0; ii < 4; ++ii )
+                {
+                    SHAPE_LINE_CHAIN strip( { VECTOR2I( inner, -halfWidth ), VECTOR2I( outer, -halfWidth ),
+                                              VECTOR2I( outer, halfWidth ), VECTOR2I( inner, halfWidth ) },
+                                            true );
+
+                    strip.Rotate( spokeAngle + ANGLE_90 * ii );
+                    strip.Move( aPad->GetPosition() );
+                    strips.AddOutline( strip );
+                }
+
+                return strips;
+            };
+
+    PAD* recovered = findPad( wxT( "J1" ) );
+
+    BOOST_REQUIRE( recovered );
+
+    SHAPE_POLY_SET gndFill;
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->GetNetname() == wxT( "GND" ) && zone->HasFilledPolysForLayer( In3_Cu ) )
+            gndFill.Append( *zone->GetFilledPolysList( In3_Cu ) );
+    }
+
+    // From just outside J1's 0.4 mm drill radius across the thermal gap into the plane
+    SHAPE_POLY_SET strips = spokeStrips( recovered, 0.45, 0.80 );
+    bool           connected = false;
+
+    for( int ii = 0; ii < gndFill.OutlineCount() && !connected; ++ii )
+    {
+        SHAPE_POLY_SET uncovered = strips.CloneDropTriangulation();
+        uncovered.BooleanSubtract( gndFill.UnitSet( ii ) );
+        connected = uncovered.IsEmpty();
+    }
+
+    BOOST_CHECK_MESSAGE( connected, "J1 pad 1 lacks one of its four In3.Cu spokes" );
+
+    SHAPE_POLY_SET drill;
+    recovered->TransformHoleToPolygon( drill, 0, pcbIUScale.mmToIU( 0.001 ), ERROR_INSIDE );
+    drill.BooleanIntersection( gndFill );
+
+    BOOST_CHECK_MESSAGE( drill.IsEmpty(), "GND fill reaches into the J1 pad 1 drill" );
 }
 
 
@@ -3250,6 +3338,60 @@ BOOST_FIXTURE_TEST_CASE( CopperThievingZone_HatchSurvivesTrackBisection, ZONE_FI
 
     // The mesh must have real structure on both sides.
     BOOST_CHECK_GT( fill->TotalVertices(), 200 );
+}
+
+
+/**
+ * Equal-priority zones on the same net must keep their shared copper during iterative refill.
+ */
+BOOST_FIXTURE_TEST_CASE( EqualPrioritySameNetRefillKeepsOverlap, ZONE_FILL_TEST_FIXTURE )
+{
+    ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
+    bool          originalIterativeRefill = cfg.m_ZoneFillIterativeRefill;
+
+    struct ScopeGuard
+    {
+        bool& ref;
+        bool  orig;
+        ~ScopeGuard() { ref = orig; }
+    } guard{ cfg.m_ZoneFillIterativeRefill, originalIterativeRefill };
+
+    for( bool iterative : { false, true } )
+    {
+        cfg.m_ZoneFillIterativeRefill = iterative;
+        KI_TEST::LoadBoard( m_settingsManager, "zone_refill_equal_priority", m_board );
+
+        std::map<wxString, ZONE*> zones;
+
+        for( ZONE* zone : m_board->Zones() )
+            zones[zone->GetZoneName()] = zone;
+
+        BOOST_REQUIRE_EQUAL( zones.size(), 3 );
+        BOOST_REQUIRE( zones.contains( wxS( "Equal A" ) ) );
+        BOOST_REQUIRE( zones.contains( wxS( "Equal B" ) ) );
+        BOOST_REQUIRE( zones.contains( wxS( "Refill trigger" ) ) );
+
+        ZONE* a = zones.at( wxS( "Equal A" ) );
+        ZONE* b = zones.at( wxS( "Equal B" ) );
+        ZONE* trigger = zones.at( wxS( "Refill trigger" ) );
+
+        BOOST_REQUIRE( a->SameNet( b ) );
+        BOOST_REQUIRE( a->SameNet( trigger ) );
+        BOOST_REQUIRE_EQUAL( a->GetAssignedPriority(), b->GetAssignedPriority() );
+        BOOST_REQUIRE_GT( trigger->GetAssignedPriority(), a->GetAssignedPriority() );
+
+        KI_TEST::FillZones( m_board.get() );
+
+        const VECTOR2I sharedPoint( pcbIUScale.mmToIU( 68 ), pcbIUScale.mmToIU( 55 ) );
+
+        for( ZONE* zone : { a, b } )
+        {
+            BOOST_REQUIRE( zone->HasFilledPolysForLayer( F_Cu ) );
+            BOOST_CHECK_MESSAGE( zone->GetFilledPolysList( F_Cu )->Contains( sharedPoint ),
+                                 wxString::Format( "%s lost shared copper with iterative refill %s",
+                                                   zone->GetZoneName(), iterative ? wxS( "on" ) : wxS( "off" ) ) );
+        }
+    }
 }
 
 
@@ -4514,7 +4656,7 @@ BOOST_FIXTURE_TEST_CASE( ThermalOverrideOnSolidZoneKeepsSpokes, ZONE_FILL_TEST_F
 
     BOOST_REQUIRE_MESSAGE( overriddenPad, "No same-net pad sits inside a zone on this board." );
 
-    overriddenPad->SetLocalZoneConnection( ZONE_CONNECTION::THERMAL );
+    overriddenPad->SetLocalZoneConnection( PADSTACK::ALL_LAYERS, ZONE_CONNECTION::THERMAL );
 
     KI_TEST::FillZones( m_board.get() );
 
@@ -4585,4 +4727,84 @@ BOOST_FIXTURE_TEST_CASE( RegressionSameNetTouchingZonesCorner, ZONE_FILL_TEST_FI
 
     BOOST_CHECK_MESSAGE( uncovered < 0.01,
                          wxString::Format( "%.4f mm^2 unfilled at the shared edge", uncovered ) );
+}
+
+
+
+// Filling one zone through an incremental commit must keep the ratsnest of every other net
+BOOST_FIXTURE_TEST_CASE( FillKeepsRatsnestOfUntouchedNets, ZONE_FILL_TEST_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "issue22267", m_board );
+    m_board->BuildConnectivity();
+
+    BOOST_REQUIRE( m_board->GetConnectivity()->GetUnconnectedCount( false ) > 0 );
+
+    TOOL_MANAGER toolMgr;
+    toolMgr.SetEnvironment( m_board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    BOARD_COMMIT commit( &toolMgr, true, false );
+    ZONE_FILLER  filler( m_board.get(), &commit );
+
+    BOOST_REQUIRE( filler.Fill( { m_board->Zones().front() } ) );
+    commit.Push( wxT( "Fill" ), SKIP_UNDO | SKIP_SET_DIRTY | ZONE_FILL_OP );
+
+    unsigned incremental = m_board->GetConnectivity()->GetUnconnectedCount( false );
+
+    m_board->BuildConnectivity();
+    BOOST_CHECK_EQUAL( incremental, m_board->GetConnectivity()->GetUnconnectedCount( false ) );
+}
+
+
+// OLIMEX solder jumpers stack a pad with a 0.0508 mm local clearance on one without
+// Each needs its own knockout, not just the tighter one
+BOOST_FIXTURE_TEST_CASE( StackedPadsKeepOwnClearance, ZONE_FILL_TEST_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "stacked_pad_clearance/bb-ch340t", m_board );
+    KI_TEST::FillZones( m_board.get() );
+
+    std::shared_ptr<DRC_ENGINE> drcEngine = m_board->GetDesignSettings().m_DRCEngine;
+    int                         checked = 0;
+
+    auto isStacked =
+            []( PAD* aPad )
+            {
+                for( PAD* other : aPad->GetParentFootprint()->Pads() )
+                {
+                    if( other != aPad && other->GetPosition() == aPad->GetPosition() )
+                        return true;
+                }
+
+                return false;
+            };
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->GetIsRuleArea() || zone->GetNetCode() == 0 )
+            continue;
+
+        for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+        {
+            const std::shared_ptr<SHAPE_POLY_SET>& fill = zone->GetFilledPolysList( layer );
+
+            for( PAD* pad : m_board->GetPads() )
+            {
+                if( !pad->IsOnLayer( layer ) || pad->GetNetCode() == zone->GetNetCode() || !isStacked( pad ) )
+                    continue;
+
+                int required = drcEngine->EvalRules( CLEARANCE_CONSTRAINT, pad, zone, layer ).GetValue().Min();
+                int actual = required;
+
+                fill->Collide( pad->GetEffectiveShape( layer ).get(), required, &actual );
+
+                BOOST_CHECK_MESSAGE( actual >= required - delta,
+                                     wxString::Format( "%s pad %s: clearance %d to %s fill, %d required",
+                                                       pad->GetParentFootprint()->GetReference(),
+                                                       pad->GetNumber(), actual, zone->GetNetname(),
+                                                       required ) );
+                checked++;
+            }
+        }
+    }
+
+    BOOST_CHECK_GT( checked, 0 );
 }

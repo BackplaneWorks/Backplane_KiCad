@@ -126,7 +126,8 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
             treeItems.push_back( fp );
 
         wxString desc = m_libs->GetLibraryDescription( libName ).value_or( wxEmptyString );
-        DoAddLibrary( libName, desc, treeItems, pinned, true );
+        LIB_TREE_NODE_LIBRARY& node = DoAddLibrary( libName, desc, treeItems, pinned, true );
+        RefreshLifecycle( node );
     }
 
     // Libraries an embedded KiCad left for later (DeferFullLoad) are loaded now, in the
@@ -166,6 +167,8 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
         m_check_pending_libraries_timer->Start( 1000 );
     }
 
+    FollowLifecycle();
+
     m_tree.AssignIntrinsicRanks( m_shownColumns );
 
     if( isLazyLoad && anyLoaded && m_lazyLoadHandler )
@@ -178,5 +181,5 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
 
 wxString FP_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUnit )
 {
-    return GenerateFootprintInfo( m_libs, aLibId );
+    return GenerateFootprintInfo( m_libs, aLibId ) + lifecycleInfo( aLibId );
 }

@@ -250,7 +250,7 @@ void CN_CONNECTIVITY_ALGO::RemoveInvalidRefs()
 }
 
 
-void CN_CONNECTIVITY_ALGO::searchConnections()
+void CN_CONNECTIVITY_ALGO::searchConnections( COMMIT* aCommit )
 {
     std::lock_guard lock( m_mutex );
 #ifdef PROFILE
@@ -266,8 +266,20 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
 
     m_itemList.RemoveInvalidItems( garbage );
 
+    // Vias that may take a zone net, resolved after the parallel search to avoid data races
+    std::vector<CN_ITEM*> zoneVias;
+
     for( CN_ITEM* item : garbage )
+    {
+        // A via that loses a contact is not searched again, so resolve it from what it still touches
+        for( CN_ITEM* neighbor : item->ConnectedItems() )
+        {
+            if( neighbor->CanChangeNet() && neighbor->Parent()->Type() == PCB_VIA_T )
+                zoneVias.push_back( neighbor );
+        }
+
         delete item;
+    }
 
 #ifdef PROFILE
     garbage_collection.Show();
@@ -287,26 +299,28 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
         m_progressReporter->SetMaxProgress( dirtyItems.size() );
 
         if( !m_progressReporter->KeepRefreshing() )
+        {
+            // The removed items are gone, so a retry must search these vias again
+            for( CN_ITEM* via : zoneVias )
+                via->SetDirty( true );
+
             return;
+        }
     }
 
     if( m_itemList.IsDirty() )
     {
-        // Collect deferred net code changes to avoid data races in parallel search.
-        // Vias connected to zones have their net codes updated after all parallel work
-        // completes, but only if the via has no higher-priority connections (tracks, pads).
-        std::vector<std::pair<CN_ITEM*, int>> deferredNetCodes;
-        std::mutex deferredNetCodesMutex;
+        std::mutex zoneViasMutex;
 
         // One task per item made the queue and its futures cost more than the searches they
         // carried, so hand the pool blocks of items instead.
         auto returns = tp.submit_loop( size_t( 0 ), dirtyItems.size(),
-                [&dirtyItems, this, &deferredNetCodes, &deferredNetCodesMutex]( const size_t ii )
+                [&dirtyItems, this, &zoneVias, &zoneViasMutex]( const size_t ii )
                 {
                     if( m_progressReporter && m_progressReporter->IsCancelled() )
                         return;
 
-                    CN_VISITOR visitor( dirtyItems[ii], &deferredNetCodes, &deferredNetCodesMutex );
+                    CN_VISITOR visitor( dirtyItems[ii], &zoneVias, &zoneViasMutex );
                     m_itemList.FindNearby( dirtyItems[ii], visitor );
 
                     if( m_progressReporter )
@@ -320,32 +334,29 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
                 m_progressReporter->KeepRefreshing();
         }
 
+        // A cancelled search found only some contacts, so leave everything for the retry
+        if( m_progressReporter && m_progressReporter->IsCancelled() )
+        {
+            for( CN_ITEM* item : dirtyItems )
+                item->SetDirty( true );
+
+            for( CN_ITEM* via : zoneVias )
+                via->SetDirty( true );
+
+            return;
+        }
+
         // Apply deferred zone net changes, but only for vias that have no non-zone
         // connections.  Tracks and pads take priority over zones for net assignment;
         // cluster-based propagation will handle those vias.
         //
-        // A single via can touch zones of several different nets (e.g. a through via
-        // crossing a GND plane and a power plane).  The order in which those candidate
-        // nets are collected depends on the parallel search and is not stable across
-        // connectivity rebuilds, so we must not simply pick the first one: doing so makes
-        // the via's net flip arbitrarily on every rebuild (i.e. on every undo/redo).
-        // Instead, if the via's existing net matches any zone it touches, we keep it.
-        // This preserves a deliberately-assigned net and only falls back to a
-        // deterministic choice (lowest net code) when the current net no longer touches
-        // any zone.
-        std::sort( deferredNetCodes.begin(), deferredNetCodes.end(),
-                   []( const auto& a, const auto& b ) { return a.first < b.first; } );
+        // Adjacency order is not stable across rebuilds, so keep the via's net while any zone it
+        // touches carries it, else fall back to the lowest net code
+        std::sort( zoneVias.begin(), zoneVias.end() );
+        zoneVias.erase( std::unique( zoneVias.begin(), zoneVias.end() ), zoneVias.end() );
 
-        for( auto it = deferredNetCodes.begin(); it != deferredNetCodes.end(); )
+        for( CN_ITEM* cnItem : zoneVias )
         {
-            CN_ITEM* cnItem = it->first;
-
-            // Entries for the same via are contiguous after the sort above.
-            auto groupEnd = it;
-
-            while( groupEnd != deferredNetCodes.end() && groupEnd->first == cnItem )
-                ++groupEnd;
-
             if( std::ranges::any_of( cnItem->ConnectedItems(),
                                      []( const CN_ITEM* c )
                                      {
@@ -353,7 +364,6 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
                                      } ) )
             {
                 // Connected to a track or pad, so cluster propagation owns the net.
-                it = groupEnd;
                 continue;
             }
 
@@ -361,21 +371,31 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
             bool keepExisting = false;
             int  bestNet = std::numeric_limits<int>::max();
 
-            for( auto entry = it; entry != groupEnd; ++entry )
+            // A partial rebuild re-adds only some zones, so weigh every zone the via touches
+            for( const CN_ITEM* zoneItem : cnItem->ConnectedItems() )
             {
-                if( entry->second == existingNet )
+                // Thieving stamps are deliberately netless and must never give a via its net
+                if( static_cast<const ZONE*>( zoneItem->Parent() )->IsCopperThieving() )
+                    continue;
+
+                if( zoneItem->Net() == existingNet )
                 {
                     keepExisting = true;
                     break;
                 }
 
-                bestNet = std::min( bestNet, entry->second );
+                bestNet = std::min( bestNet, zoneItem->Net() );
             }
 
-            if( !keepExisting )
-                cnItem->Parent()->SetNetCode( bestNet );
+            if( !keepExisting && bestNet != std::numeric_limits<int>::max() )
+            {
+                if( aCommit )
+                    aCommit->Modify( cnItem->Parent() );
 
-            it = groupEnd;
+                MarkNetAsDirty( existingNet );
+                MarkNetAsDirty( bestNet );
+                cnItem->Parent()->SetNetCode( bestNet );
+            }
         }
 
         if( m_progressReporter )
@@ -392,12 +412,13 @@ void CN_CONNECTIVITY_ALGO::searchConnections()
 
 const CN_CONNECTIVITY_ALGO::CLUSTERS CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode )
 {
-    return SearchClusters( aMode, ( aMode == CSM_PROPAGATE ), -1 );
+    return SearchClusters( aMode, ( aMode == CSM_PROPAGATE ), nullptr );
 }
 
 
 const CN_CONNECTIVITY_ALGO::CLUSTERS
-CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZones, int aSingleNet )
+CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZones,
+                                      const BOARD_CONNECTED_ITEM* aSingleNetSource )
 {
     bool withinAnyNet = ( aMode != CSM_PROPAGATE );
 
@@ -406,6 +427,9 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
     if( m_itemList.IsDirty() )
         searchConnections();
 
+    // Read after the search, which can move a zone-only via to another net
+    const int singleNet = aSingleNetSource ? aSingleNetSource->GetNetCode() : -1;
+
     // Numbering stays local rather than stamped on the items because several DRC threads can
     // be inside this function at once, each with a different view of who takes part
     std::vector<CN_ITEM*> members;
@@ -413,7 +437,7 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
 
     members.reserve( m_itemList.Size() );
 
-    // aSingleNet restricts which items may seed a cluster, not which may be reached, since
+    // singleNet restricts which items may seed a cluster, not which may be reached, since
     // propagation mode crosses nets once started.  Hold the net test back for the emit
     std::vector<bool> selected;
     selected.reserve( m_itemList.Size() );
@@ -422,14 +446,14 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
     {
         bool participates = item->Valid()
                             && !( withinAnyNet && item->Net() <= 0 )
-                            && !( withinAnyNet && aSingleNet >= 0 && item->Net() != aSingleNet )
+                            && !( withinAnyNet && singleNet >= 0 && item->Net() != singleNet )
                             && !( aExcludeZones && item->Parent()->Type() == PCB_ZONE_T );
 
         if( participates )
         {
             memberOf[item->ListIndex()] = static_cast<int>( members.size() );
             members.push_back( item );
-            selected.push_back( aSingleNet < 0 || item->Net() == aSingleNet );
+            selected.push_back( singleNet < 0 || item->Net() == singleNet );
         }
     }
 
@@ -491,8 +515,8 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
             clusterSelected[clusterOf[root]] = true;
     }
 
-    // A component reached only from items outside aSingleNet was never a result
-    if( aSingleNet >= 0 )
+    // A component reached only from items outside singleNet was never a result
+    if( singleNet >= 0 )
     {
         CLUSTERS keep;
 
@@ -740,13 +764,18 @@ void CN_CONNECTIVITY_ALGO::propagateConnections( BOARD_COMMIT* aCommit )
 void CN_CONNECTIVITY_ALGO::PropagateNets( BOARD_COMMIT* aCommit )
 {
     updateJumperPads();
+
+    // Search here so a via that takes a zone's net is recorded in the commit
+    if( m_itemList.IsDirty() )
+        searchConnections( aCommit );
+
     m_connClusters = SearchClusters( CSM_PROPAGATE );
     propagateConnections( aCommit );
 }
 
 
 void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_LAYER_ID, ISOLATED_ISLANDS>>& aMap,
-                                                   bool aConnectivityAlreadyRebuilt )
+                                                   bool aConnectivityAlreadyRebuilt, COMMIT* aCommit )
 {
     int progressDelta = 50;
     int ii = 0;
@@ -771,6 +800,10 @@ void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_
                 return;
         }
     }
+
+    // Search here so a via that takes a zone's net is recorded in the fill commit
+    if( m_itemList.IsDirty() )
+        searchConnections( aCommit );
 
     m_connClusters = SearchClusters( CSM_CONNECTIVITY_CHECK );
 
@@ -828,11 +861,15 @@ void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_
             }
 
             // Non-copper zones (silk, mask, etc.) are never added to the connectivity graph,
-            // so notInConnectivity is always true for them.  Without the IsCopperLayer guard
-            // outline 0 of every non-copper multi-island fill gets dropped on every refill
-            // (issue 24089).
+            // so notInConnectivity is always true for them. The copper test keeps them out
+            // of a list that means isolated copper and that DRC reports from (issue 24089).
             if( notInConnectivity && IsCopperLayer( layer ) )
-                layerIslands.m_IsolatedOutlines.push_back( 0 );
+            {
+                const int count = zone->GetFilledPolysList( layer )->OutlineCount();
+
+                for( int idx = 0; idx < count; ++idx )
+                    layerIslands.m_IsolatedOutlines.push_back( idx );
+            }
         }
     }
 }
@@ -882,8 +919,8 @@ void CN_VISITOR::checkZoneItemConnection( CN_ZONE_LAYER* aZoneLayer, CN_ITEM* aI
                 // and applied only if the via has no higher-priority connections (tracks, pads).
                 if( aItem->Parent()->Type() == PCB_VIA_T && aItem->CanChangeNet() )
                 {
-                    std::lock_guard<std::mutex> lock( *m_deferredNetCodesMutex );
-                    m_deferredNetCodes->emplace_back( aItem, aZoneLayer->Net() );
+                    std::lock_guard<std::mutex> lock( *m_zoneViasMutex );
+                    m_zoneVias->push_back( aItem );
                 }
 
                 aZoneLayer->Connect( aItem );

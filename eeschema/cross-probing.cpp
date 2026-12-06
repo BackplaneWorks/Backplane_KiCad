@@ -22,7 +22,8 @@
 #include <api/api_server.h>
 #include <wx/tokenzr.h>
 #include <api/api_utils.h>
-#include <api/common/commands/cross_probe_commands.pb.h>
+#include <api/api_sch_annotation.h>
+#include <api/internal/cross_probe_commands.pb.h>
 #include <api/cross_probe_client.h>
 #include <fmt.h>
 #include <kiface_base.h>
@@ -332,7 +333,7 @@ void SCH_EDIT_FRAME::HandleRemoteNetHighlight( const wxString& aNetName )
 
 void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems, bool aForce )
 {
-    kiapi::common::commands::SyncSelection sync;
+    kiapi::internal::SyncSelection sync;
 
     for( EDA_ITEM* item : aItems )
     {
@@ -341,7 +342,7 @@ void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems,
         case SCH_SYMBOL_T:
         {
             SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
-            kiapi::common::commands::SelectionSpec* spec = sync.add_items();
+            kiapi::internal::SelectionSpec* spec = sync.add_items();
             spec->mutable_footprint()->set_reference( symbol->GetCurrentSheetRef().ToUTF8() );
             break;
         }
@@ -353,7 +354,7 @@ void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems,
             KIID_PATH path = GetCurrentSheet().Path();
             path.push_back( item->m_Uuid );
 
-            kiapi::common::commands::SelectionSpec* spec = sync.add_items();
+            kiapi::internal::SelectionSpec* spec = sync.add_items();
             kiapi::common::PackSheetPath( *spec->mutable_sheet_path(), path );
             break;
         }
@@ -370,7 +371,7 @@ void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems,
 
             for( const wxString& pad : ExpandStackedPinNotation( effective ) )
             {
-                kiapi::common::commands::SelectionSpec* spec = sync.add_items();
+                kiapi::internal::SelectionSpec* spec = sync.add_items();
                 spec->mutable_pad()->set_reference( ref.ToUTF8() );
                 spec->mutable_pad()->set_number( pad.ToUTF8() );
             }
@@ -386,8 +387,8 @@ void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems,
     if( sync.items_size() == 0 )
         return;
 
-    sync.set_context( aForce ? commands::SyncSelectionContext::SSC_EXPLICIT
-                             : commands::SyncSelectionContext::SSC_IMPLICIT );
+    sync.set_context( aForce ? kiapi::internal::SyncSelectionContext::SSC_EXPLICIT
+                             : kiapi::internal::SyncSelectionContext::SSC_IMPLICIT );
 
     if( Kiface().IsSingle() )
     {
@@ -396,13 +397,14 @@ void SCH_EDIT_FRAME::SendSelectItemsToPcb( const std::vector<EDA_ITEM*>& aItems,
     else
     {
         std::string payload;
-        kiapi::common::PackKiwayApiMessage( sync, payload );
-        Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SELECTION, payload, this );
+
+        if( kiapi::common::PackKiwayApiMessage( sync, payload ) )
+            Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SELECTION, payload, this );
     }
 }
 
 
-static void sendHighlightNets( SCH_EDIT_FRAME* aFrame, const kiapi::common::commands::HighlightNets& aMessage )
+static void sendHighlightNets( SCH_EDIT_FRAME* aFrame, const kiapi::internal::HighlightNets& aMessage )
 {
     if( Kiface().IsSingle() )
     {
@@ -411,15 +413,16 @@ static void sendHighlightNets( SCH_EDIT_FRAME* aFrame, const kiapi::common::comm
     else
     {
         std::string payload;
-        kiapi::common::PackKiwayApiMessage( aMessage, payload );
-        aFrame->Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_CROSS_PROBE, payload, aFrame );
+
+        if( kiapi::common::PackKiwayApiMessage( aMessage, payload ) )
+            aFrame->Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_CROSS_PROBE, payload, aFrame );
     }
 }
 
 
 void SCH_EDIT_FRAME::SendCrossProbeNetName( const wxString& aNetName )
 {
-    kiapi::common::commands::HighlightNets message;
+    kiapi::internal::HighlightNets message;
 
     message.add_net_name( aNetName.ToUTF8() );
     sendHighlightNets( this, message );
@@ -436,7 +439,7 @@ void SCH_EDIT_FRAME::SetCrossProbeConnection( const wxString& aName )
         return;
     }
 
-    kiapi::common::commands::HighlightNets message;
+    kiapi::internal::HighlightNets message;
 
     for( const wxString& name : names )
         message.add_net_name( name.ToUTF8() );
@@ -515,15 +518,11 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
         PrepareForNetlist();
         KICAD_API_SERVER::ServeDuringTask();
 
-        NETLIST_EXPORTER_KICAD exporter( &Schematic(), &Kiway() );
-        STRING_FORMATTER formatter;
-
-        exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
+        FormatSchematicNetlist( Schematic(), &Kiway(), payload );
         KICAD_API_SERVER::ServeDuringTask();
 
         RefreshConnectivity( true );
         KICAD_API_SERVER::ServeDuringTask();
-        payload = formatter.GetString();
         break;
     }
 
@@ -652,6 +651,10 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
 
         break;
 
+    case MAIL_REVIEW_LIBRARY_UPDATES:
+        m_toolManager->PostAction( SCH_ACTIONS::updateSymbols );
+        break;
+
     case MAIL_SCH_RELOAD:
     {
         // A git operation rewrote files on disk. Reload the schematic so the editor matches.
@@ -681,26 +684,21 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
                 }
             }
 
-            if( !mine )
+            // A new top-level sheet is not one of this schematic's files yet
+            if( !TopLevelSheetsChangedOnDisk() && !mine )
                 break;
         }
 
         // Neither choice is safe without asking: reloading discards the unsaved edits, keeping
         // them means the next save overwrites what arrived.
-        if( IsContentModified() )
+        if( !ConfirmReloadFromDisk( _( "The schematic changed on disk while you were editing it.\n\n"
+                                       "Reloading loses your unsaved edits. Keeping them means your "
+                                       "next save overwrites the changes that just arrived. To get those "
+                                       "back later, use Discard Changes on the file in the Version Control "
+                                       "panel, which drops your edits to it." ),
+                                    _( "Schematic Changed on Disk" ) ) )
         {
-            wxMessageDialog dlg( this,
-                                 _( "The schematic changed on disk while you were editing it.\n\n"
-                                    "Reloading loses your unsaved edits. Keeping them means your "
-                                    "next save overwrites the changes that just arrived. To get those "
-                                    "back later, use Discard Changes on the file in the Version Control "
-                                    "panel, which drops your edits to it." ),
-                                 _( "Schematic Changed on Disk" ),
-                                 wxYES_NO | wxNO_DEFAULT | wxICON_WARNING | wxCENTER );
-            dlg.SetYesNoLabels( _( "&Reload" ), _( "&Keep My Edits" ) );
-
-            if( dlg.ShowModal() != wxID_YES )
-                break;
+            break;
         }
 
         ReloadFromDisk();
@@ -712,14 +710,7 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
         break;
 
     case MAIL_SCH_PROJECT_SETTINGS_CHANGED:
-        // Net colors and widths resolve through per-net caches, and text variables at draw time,
-        // so both need a flush and a repaint.
-        Prj().GetProjectFile().NetSettings()->ClearAllCaches();
-        Prj().IncrementNetclassesTicker();
-        Prj().IncrementTextVarsTicker();
-
-        GetCanvas()->GetView()->UpdateAllItems( KIGFX::ALL );
-        GetCanvas()->Refresh();
+        ReloadProjectFileSettings();
         break;
 
     case MAIL_RELOAD_LIB:
@@ -736,6 +727,12 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
 
         break;
     }
+
+    case MAIL_SCH_GET_CURRENT_SHEET:
+        if( GetScreen() )
+            payload = TO_UTF8( GetCurrentSheet().PathAsString() );
+
+        break;
 
     case MAIL_SCH_NAVIGATE_TO_SHEET:
     {

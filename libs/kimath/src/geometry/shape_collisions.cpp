@@ -922,6 +922,21 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN& aB, int
 }
 
 
+static inline VECTOR2I shortestEscape( const BOX2I& aMoving, const BOX2I& aFixed )
+{
+    const VECTOR2I escapes[] = { VECTOR2I( aFixed.GetRight() - aMoving.GetLeft(), 0 ),
+                                 VECTOR2I( aFixed.GetLeft() - aMoving.GetRight(), 0 ),
+                                 VECTOR2I( 0, aFixed.GetBottom() - aMoving.GetTop() ),
+                                 VECTOR2I( 0, aFixed.GetTop() - aMoving.GetBottom() ) };
+
+    return *std::min_element( std::begin( escapes ), std::end( escapes ),
+                              []( const VECTOR2I& aLhs, const VECTOR2I& aRhs )
+                              {
+                                  return aLhs.SquaredEuclideanNorm() < aRhs.SquaredEuclideanNorm();
+                              } );
+}
+
+
 static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_RECT& aB, int aClearance,
                             int* aActual, VECTOR2I* aLocation, VECTOR2I* aMTV )
 {
@@ -937,6 +952,21 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_RECT& aB, int aClea
             *aMTV = - *aMTV;
 
         return retval;
+    }
+
+    // The distance below is measured to the outline, which a contained arc never reaches
+    if( aB.BBox().Contains( aA.GetP0() ) )
+    {
+        if( aActual )
+            *aActual = 0;
+
+        if( aLocation )
+            *aLocation = aA.GetP0();
+
+        if( aMTV )
+            *aMTV = shortestEscape( aB.BBox(), aA.BBox( aClearance + 3 ) );
+
+        return true;
     }
 
     VECTOR2I ptA, ptB;
@@ -1012,14 +1042,13 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN_BASE& aB
     else
     {
         const BOX2I arc_bbox = aA.BBox( aClearance );
-        const bool near_full_circle = ( aA.GetP0() - aA.GetP1() ).SquaredEuclideanNorm() < SEG::Square( aClearance )
-                                      && aA.GetCentralAngle().AsDegrees() > 180.0;
+        const bool  near_full_circle = aA.CollisionUsesFullCircle( aClearance );
 
         for( size_t i = 0; i < aB.GetSegmentCount(); i++ )
         {
             const SEG segment = aB.GetSegment( i );
 
-            // SHAPE_ARC::Collide( SEG ) uses the full circle for near-full arcs
+            // The full circle reaches past the box, so nothing can be rejected by it
             if( !near_full_circle
                 && ( std::max( segment.A.x, segment.B.x ) < arc_bbox.GetLeft()
                      || std::min( segment.A.x, segment.B.x ) > arc_bbox.GetRight()

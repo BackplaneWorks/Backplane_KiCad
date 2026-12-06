@@ -30,6 +30,7 @@
 #include <widgets/ui_common.h>
 #include <widgets/wx_event_utils.h>
 #include <widgets/wx_progress_reporters.h>
+#include <wx/dcclient.h>
 
 
 /// What wxGenericProgressDialog::Update() does after each update and the hidden dialog no longer
@@ -58,7 +59,8 @@ WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& a
         m_reservedSize( aReserveSpaceForMessage ),
         m_updateThrottle( std::chrono::milliseconds( 100 ) ),
         m_lastUpdateResult( true ),
-        m_indeterminate( false )
+        m_indeterminate( false ),
+        m_shownPhase( -1 )
 {
     // Embedded, the job is the host's to draw: the dialog is created (Create() shows it, which
     // Show() vetoes) and never maps.  Before Create(), so that veto already holds.
@@ -182,13 +184,48 @@ bool WX_PROGRESS_REPORTER::Show( bool aShow )
 }
 
 
+void WX_PROGRESS_REPORTER::PinMessage( const wxString& aMessage )
+{
+    std::lock_guard<std::mutex> guard( m_mutex );
+
+    m_messageChanged = m_rptMessage != aMessage;
+    m_rptMessage = aMessage;
+    m_messagePinned = true;
+}
+
+
+void WX_PROGRESS_REPORTER::UnpinMessage()
+{
+    std::lock_guard<std::mutex> guard( m_mutex );
+
+    m_messagePinned = false;
+}
+
+
+void WX_PROGRESS_REPORTER::Report( const wxString& aMessage )
+{
+    // Checked and written under one lock, so a worker's report cannot land after a pin
+    std::lock_guard<std::mutex> guard( m_mutex );
+
+    if( m_messagePinned )
+        return;
+
+    m_messageChanged = m_rptMessage != aMessage;
+    m_rptMessage = aMessage;
+}
+
+
 bool WX_PROGRESS_REPORTER::updateUI()
 {
-    if( !shouldRefresh( m_progress.load(), m_maxProgress.load(), m_phase.load(), m_numPhases.load(),
-                        m_updateThrottle ) )
+    const int phase = m_phase.load();
+
+    if( !shouldRefresh( m_progress.load(), m_maxProgress.load(), phase, m_numPhases.load(), m_shownPhase.load(),
+                        m_refreshOnPhaseChange, m_updateThrottle ) )
     {
         return !m_cancelled.load() && m_lastUpdateResult.load();
     }
+
+    m_shownPhase.store( phase );
 
     int cur = CurrentProgress();
 
@@ -238,17 +275,23 @@ bool WX_PROGRESS_REPORTER::updateUI()
     // Allowing interaction with other windows has unintended consequences
     wxWindowDisabler ed( this );
 
+    // Past the declared phases the gauge maximum would finish the dialog early and hide its Cancel button
+    bool pulse = m_indeterminate.load() || phase >= m_numPhases.load();
+
     // Returns false when cancelled (if it's a cancellable dialog). A phase whose total is not
     // known yet pulses instead, so the gauge shows that work is still going on.
-    bool diag = m_indeterminate.load() ? WX_PROGRESS_REPORTER_BASE::Pulse( message )
-                                       : WX_PROGRESS_REPORTER_BASE::Update( cur, message );
+    bool diag = pulse ? WX_PROGRESS_REPORTER_BASE::Pulse( message )
+                      : WX_PROGRESS_REPORTER_BASE::Update( cur, message );
 
     if( !message.empty() )
         Fit();
 
-    DrainPendingEvents();
+    DrainPendingEvents( drainCategories() );
 
     m_lastUpdateResult.store( diag );
+
+    // Time the interval from the end of the refresh so a slow display cannot starve the work
+    m_updateThrottle.Restart();
 
     return diag;
 }

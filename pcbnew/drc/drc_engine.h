@@ -19,11 +19,12 @@
 
 #pragma once
 
-#include <atomic>
-#include <map>
 #include <memory>
 #include <mutex>
+#include <map>
+#include <thread>
 #include <shared_mutex>
+#include <set>
 #include <vector>
 #include <unordered_map>
 
@@ -102,6 +103,23 @@ class DRC_CONSTRAINT;
 typedef std::function<void( const std::shared_ptr<DRC_ITEM>& aItem,
                             const VECTOR2I& aPos, int aLayer,
                             const std::function<void( PCB_MARKER* )>& aPathGenerator )> DRC_VIOLATION_HANDLER;
+
+
+/**
+ * Rule condition results reused across EvalRules() calls that pass the same items and layer while
+ * only the geometry of those items changes, as when the router tests a line segment by segment.
+ * Conditions whose result can depend on item geometry are never stored.  A call with other items or
+ * another layer starts the memo afresh; changing any other property of the items between calls is
+ * not allowed.
+ */
+struct DRC_GEOMETRY_INVARIANT_CONDITIONS
+{
+    const BOARD_ITEM* m_itemA = nullptr;
+    const BOARD_ITEM* m_itemB = nullptr;
+    PCB_LAYER_ID      m_layer = UNDEFINED_LAYER;
+
+    std::map<std::pair<const DRC_RULE_CONDITION*, DRC_CONSTRAINT_T>, bool> m_results;
+};
 
 
 /**
@@ -203,6 +221,11 @@ public:
     void RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aTestFootprints,
                    BOARD_COMMIT* aCommit = nullptr );
 
+    /**
+     * On the thread running RunTests this first passes on the violations held back so far, so a
+     * provider can skip a later phase once an earlier one filled the limit.  Worker threads see
+     * only what was already passed on, which does not depend on scheduling.
+     */
     bool IsErrorLimitExceeded( int error_code );
 
     /**
@@ -221,9 +244,14 @@ public:
      */
     void SetErrorLimitOverride( int aErrorCode, int aLimit );
 
+    /**
+     * @param aInvariantConditions optional condition results to share with other calls on the same
+     *                             items and layer that differ only in item geometry.
+     */
     DRC_CONSTRAINT EvalRules( DRC_CONSTRAINT_T aConstraintType, const BOARD_ITEM* a,
                               const BOARD_ITEM* b, PCB_LAYER_ID aLayer,
-                              REPORTER* aReporter = nullptr );
+                              REPORTER* aReporter = nullptr,
+                              DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions = nullptr );
 
     DRC_CONSTRAINT EvalZoneConnection( const BOARD_ITEM* a, const BOARD_ITEM* b,
                                        PCB_LAYER_ID aLayer, REPORTER* aReporter = nullptr );
@@ -284,7 +312,11 @@ public:
 
     bool HasRulesForConstraintType( DRC_CONSTRAINT_T constraintID );
 
-    bool HasGeometryDependentRules() const { return m_hasGeometryDependentRules; }
+    /**
+     * @return true if a user rule for \a aConstraintType has a condition that depends on item
+     *         geometry, such as intersectsCourtyard().
+     */
+    bool HasGeometryDependentRules( DRC_CONSTRAINT_T aConstraintType ) const;
 
     bool GetReportAllTrackErrors() const { return m_reportAllTrackErrors; }
     bool GetTestFootprints() const { return m_testFootprints; }
@@ -292,12 +324,11 @@ public:
     bool RulesValid() { return m_rulesValid; }
 
     /**
-     * Report a violation found by a test provider.
+     * Report a violation to the handler.
      *
-     * During RunTests() violations are buffered per provider and handed to the violation handler
-     * when the provider finishes, sorted by a key that depends only on the violation's content,
-     * so the report is the same whatever the number of threads and their scheduling.  Outside
-     * RunTests() they are handed on at once.
+     * During RunTests() violations are held back and passed on in a content-defined order when
+     * the provider finishes or the RunTests thread checks a limit, so the report does not depend
+     * on the order in which worker threads found them.
      */
     void ReportViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
                           int aMarkerLayer, const std::function<void( PCB_MARKER* )>& aPathGenerator = {} );
@@ -385,14 +416,18 @@ private:
     void loadImplicitRules();
     std::shared_ptr<DRC_RULE> createImplicitRule( const wxString& name, DRC_IMPLICIT_SOURCE aImplicitSource );
 
-    /// Hand a violation to the handler and log reporter, counting it against its error limit.
-    void dispatchViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
-                            int aMarkerLayer, const std::function<void( PCB_MARKER* )>& aPathGenerator );
+protected:
+    struct PENDING_VIOLATION;
 
-    /// Hand the violations buffered while a provider ran to the handler, in canonical order.
+    void emitViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aMarkerLayer,
+                        const std::function<void( PCB_MARKER* )>& aPathGenerator );
+
     void flushPendingViolations();
 
-    struct PENDING_VIOLATION;
+    void flushOnRunTestsThread();
+
+    static bool pendingViolationLess( const std::unique_ptr<PENDING_VIOLATION>& a,
+                                      const std::unique_ptr<PENDING_VIOLATION>& b );
 
 protected:
     BOARD_DESIGN_SETTINGS*     m_designSettings;
@@ -404,17 +439,9 @@ protected:
     bool                                    m_rulesValid;
     std::vector<DRC_TEST_PROVIDER*>         m_testProviders;
 
-    // Remaining violations each error code may report.  Atomic so providers running in
-    // parallel can poll IsErrorLimitExceeded() without contending on a lock.
-    std::unique_ptr<std::atomic<int>[]>         m_errorLimits;
-
-    // Per-code limits replacing the defaults in RunTests(), see SetErrorLimitOverride()
-    std::map<int, int>                          m_errorLimitOverrides;
-
-    // Violations reported by the running provider, per error code, while m_bufferViolations.
-    bool                                          m_bufferViolations = false;
-    std::mutex                                    m_pendingMutex;
-    std::vector<std::vector<PENDING_VIOLATION>>   m_pending;
+    std::vector<int>           m_errorLimits;
+    mutable std::mutex         m_errorLimitsMutex;
+    std::map<int, int>         m_errorLimitOverrides;
     bool                       m_reportAllTrackErrors;
     bool                       m_testFootprints;
 
@@ -422,6 +449,14 @@ protected:
     std::map<DRC_CONSTRAINT_T, std::vector<DRC_ENGINE_CONSTRAINT*>*> m_constraintMap;
 
     DRC_VIOLATION_HANDLER      m_violationHandler;
+    std::mutex                 m_violationMutex;
+    bool                       m_deferViolations;
+    bool                       m_flushingViolations;
+    std::thread::id            m_runTestsThread;
+    int                        m_pendingCount;
+
+    /// Held-back violations per error code, each a max-heap bounded by the code's limit
+    std::vector<std::vector<std::unique_ptr<PENDING_VIOLATION>>> m_pendingViolations;
     REPORTER*                  m_logReporter;
     PROGRESS_REPORTER*         m_progressReporter;
 
@@ -441,7 +476,7 @@ protected:
     // Uses shared_mutex for reader-writer pattern (many concurrent reads, exclusive writes).
     mutable std::shared_mutex m_clearanceCacheMutex;
     bool m_hasExplicitClearanceRules = false;
-    bool m_hasGeometryDependentRules = false;
+    std::set<DRC_CONSTRAINT_T> m_geometryDependentConstraints;
     bool m_hasDiffPairClearanceOverrides = false;
     std::map<DRC_CONSTRAINT_T, std::vector<DRC_ENGINE_CONSTRAINT*>> m_explicitConstraints;
 };
