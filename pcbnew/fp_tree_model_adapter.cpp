@@ -93,7 +93,7 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
             toLoad.emplace_back( row->Nickname() );
         }
 
-        StrNumSort( toLoad, CASE_SENSITIVITY::INSENSITIVE );
+        StrNumSort( toLoad, CMP_T::IGNORE_CASE );
     }
 
     bool anyLoaded = false;

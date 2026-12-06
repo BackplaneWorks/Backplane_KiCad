@@ -50,7 +50,8 @@
 */
 
 // Connection items are held by pointer, so report them in UUID order
-static std::vector<BOARD_CONNECTED_ITEM*> itemsByUuid( const std::set<BOARD_CONNECTED_ITEM*>& aItems )
+template <typename Set>
+static std::vector<BOARD_CONNECTED_ITEM*> itemsByUuid( const Set& aItems )
 {
     std::vector<BOARD_CONNECTED_ITEM*> items( aItems.begin(), aItems.end() );
     std::sort( items.begin(), items.end(), CompareByUuid() );

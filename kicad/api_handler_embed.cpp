@@ -30,7 +30,7 @@
 #include <kiway_player.h>
 #include <mail_type.h>
 
-#include <api/common/commands/cross_probe_commands.pb.h>
+#include <api/internal/cross_probe_commands.pb.h>
 #include <api/common/envelope.pb.h>
 
 using namespace kiapi::backplane::embed;
@@ -89,9 +89,9 @@ const char* managerActionFor( EMBED_FRAME_KIND aKind )
 /// Select (and centre on) a reference in the PCB or schematic editor, as cross-probing does.
 void crossProbe( KIWAY& aKiway, FRAME_T aFrame, const std::string& aReference )
 {
-    kiapi::common::commands::SyncSelection sync;
-    sync.set_context( kiapi::common::commands::SSC_EXPLICIT );
-    sync.set_mode( kiapi::common::commands::SSM_ITEMS_ONLY );
+    kiapi::internal::SyncSelection sync;
+    sync.set_context( kiapi::internal::SSC_EXPLICIT );
+    sync.set_mode( kiapi::internal::SSM_ITEMS_ONLY );
     sync.mutable_focus_item()->mutable_footprint()->set_reference( aReference );
     sync.add_items()->mutable_footprint()->set_reference( aReference );
 

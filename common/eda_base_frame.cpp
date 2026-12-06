@@ -613,7 +613,8 @@ void EDA_BASE_FRAME::Raise()
     if( embed.Enabled() && embed.OnFrameRaise( this, m_ident, IsModal(), embedOps() ) )
         return;
 
-    wxFrame::Raise();
+    if( !KIPLATFORM::UI::ActivateWithoutPresenting( this ) )
+        wxFrame::Raise();
 }
 
 
@@ -2438,13 +2439,6 @@ void EDA_BASE_FRAME::ChangeUserUnits( EDA_UNITS aUnits )
     e.SetInt( static_cast<int>( aUnits ) );
     e.SetClientData( this );
     ProcessEventLocally( e );
-}
-
-
-void EDA_BASE_FRAME::Raise()
-{
-    if( !KIPLATFORM::UI::ActivateWithoutPresenting( this ) )
-        wxFrame::Raise();
 }
 
 

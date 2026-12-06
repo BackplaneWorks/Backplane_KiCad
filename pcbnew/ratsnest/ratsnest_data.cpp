@@ -46,6 +46,23 @@ using namespace std::placeholders;
 
 #include <delaunator.hpp>
 
+bool CN_PTR_CMP::operator()( const std::shared_ptr<CN_ANCHOR>& aItem,
+                             const std::shared_ptr<CN_ANCHOR>& bItem ) const
+{
+    if( aItem->Pos().x != bItem->Pos().x )
+        return aItem->Pos().x < bItem->Pos().x;
+
+    if( aItem->Pos().y != bItem->Pos().y )
+        return aItem->Pos().y < bItem->Pos().y;
+
+    // Anchors of one item at one position keep their order in the item, which is fixed
+    int aIndex = aItem->Item() ? aItem->Item()->ListIndex() : -1;
+    int bIndex = bItem->Item() ? bItem->Item()->ListIndex() : -1;
+
+    return aIndex < bIndex;
+}
+
+
 void RN_NET::kruskalMST( std::vector<CN_EDGE>& aEdges )
 {
     m_rnEdges.clear();

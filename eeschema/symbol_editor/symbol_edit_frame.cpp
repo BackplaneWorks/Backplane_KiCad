@@ -3296,7 +3296,13 @@ bool SYMBOL_EDIT_FRAME::EmbedReload()
     const double   scale = view->GetScale();
 
     // The edited symbol lives in the library buffer that is about to go.
-    emptyScreen();
+    GetLibTree()->Unselect();
+    closeLibraryTabs( library, wxEmptyString );
+    SetCurSymbol( nullptr, false );
+    SetScreen( m_dummyScreen );
+    ClearUndoRedoList();
+    m_toolManager->RunAction( ACTIONS::zoomFitScreen );
+    Refresh();
     m_libMgr->RevertLibrary( library );
     SyncLibraries( false, false, library );
 
