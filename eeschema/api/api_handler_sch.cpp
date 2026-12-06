@@ -20,6 +20,7 @@
 
 #include <backplane_embed.h>
 #include <backplane_embed_proto.h>
+#include <backplane_comment.h>
 #include <backplane_comment_sch.h>
 #include <connection_graph.h>
 #include <sch_connection.h>
@@ -53,6 +54,15 @@
 #include <sch_commit.h>
 #include <string_utils.h>
 #include <sch_edit_frame.h>
+#include <sch_marker.h>
+#include <preview_items/host_markers_item.h>
+#include <tool/host_markers_tool.h>
+#include <view/view_controls.h>
+#include <rc_item.h>
+#include <rc_json_schema.h>
+#include <units_provider.h>
+#include <erc/erc_item.h>
+#include <set>
 #include <io/kicad/kicad_io_utils.h>
 #include <ki_error.h>
 #include <pgm_base.h>
@@ -71,6 +81,7 @@
 #include <tool/actions.h>
 #include <view/view.h>
 #include <tool/common_tools.h>
+#include <tool/action_manager.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_actions.h>
 #include <tools/sch_selection_tool.h>
@@ -114,6 +125,104 @@ static void CopyLibraryFieldDefault( kiapi::schematic::types::SchematicField* aT
 }
 
 
+/// A mandatory field sent with no place (only its text): placed as the library places it, with
+/// the given text.  It became a field at the sheet origin, hidden.  A shown or autoplaced flag that
+/// is set is kept too; anything with a place is the client's own field and stays as sent.
+static void MergeLibraryFieldDefault( kiapi::schematic::types::SchematicField* aTarget,
+                                      const kiapi::schematic::types::SchematicField& aLibrary,
+                                      const kiapi::common::types::Vector2& aSymbolPosition )
+{
+    if( aTarget->text().has_position() )
+        return;
+
+    kiapi::schematic::types::SchematicField given = *aTarget;
+    CopyLibraryFieldDefault( aTarget, aLibrary, aSymbolPosition );
+    aTarget->mutable_text()->set_text( given.text().text() );
+
+    if( !given.text().hyperlink().empty() )
+        aTarget->mutable_text()->set_hyperlink( given.text().hyperlink() );
+
+    if( given.visible() )
+        aTarget->set_visible( true );
+
+    if( given.show_name() )
+        aTarget->set_show_name( true );
+
+    if( given.allow_auto_place() )
+        aTarget->set_allow_auto_place( true );
+
+    if( given.custom_properties_size() > 0 )
+        *aTarget->mutable_custom_properties() = given.custom_properties();
+}
+
+
+/// A user field named as a mandatory field (Reference, Value, Footprint, Datasheet, Description)
+/// is that field: it was answered ISC_OK and dropped, as user fields never replace a mandatory one.
+/// Its text goes into the mandatory field (kept where it is when that is sent too).
+static void MapMandatoryUserFields( kiapi::schematic::types::SchematicSymbolInstance& aSymbol )
+{
+    using kiapi::schematic::types::SchematicField;
+
+    auto slot = [&]( const std::string& aName, bool& aHave ) -> SchematicField*
+                {
+                    wxString name = wxString::FromUTF8( aName );
+
+                    if( name.IsSameAs( wxS( "Reference" ), false ) )
+                    {
+                        aHave = aSymbol.has_reference_field();
+                        return aSymbol.mutable_reference_field();
+                    }
+
+                    if( name.IsSameAs( wxS( "Value" ), false ) )
+                    {
+                        aHave = aSymbol.has_value_field();
+                        return aSymbol.mutable_value_field();
+                    }
+
+                    if( name.IsSameAs( wxS( "Footprint" ), false ) )
+                    {
+                        aHave = aSymbol.has_footprint_field();
+                        return aSymbol.mutable_footprint_field();
+                    }
+
+                    if( name.IsSameAs( wxS( "Datasheet" ), false ) )
+                    {
+                        aHave = aSymbol.has_datasheet_field();
+                        return aSymbol.mutable_datasheet_field();
+                    }
+
+                    if( name.IsSameAs( wxS( "Description" ), false ) )
+                    {
+                        aHave = aSymbol.has_description_field();
+                        return aSymbol.mutable_description_field();
+                    }
+
+                    return nullptr;
+                };
+
+    google::protobuf::RepeatedPtrField<SchematicField> kept;
+
+    for( const SchematicField& field : aSymbol.user_fields() )
+    {
+        bool            have = false;
+        SchematicField* target = slot( field.name(), have );
+
+        if( !target )
+        {
+            *kept.Add() = field;
+            continue;
+        }
+
+        if( have )
+            target->mutable_text()->set_text( field.text().text() );
+        else
+            *target = field;
+    }
+
+    aSymbol.mutable_user_fields()->Swap( &kept );
+}
+
+
 static bool ResolveLibraryOnlySymbol( kiapi::schematic::types::SchematicSymbolInstance& aSymbol,
                                       SYMBOL_LIBRARY_ADAPTER* aAdapter, std::string& aError )
 {
@@ -134,8 +243,16 @@ static bool ResolveLibraryOnlySymbol( kiapi::schematic::types::SchematicSymbolIn
         return false;
     }
 
+    // A symbol that extends another is the flattened symbol, as PlaceSymbolFromLibrary and the
+    // library API give it; unflattened, the sheet's lib_symbols copy was a library mismatch (ERC)
+    std::unique_ptr<LIB_SYMBOL> flattened;
+
+    // (SCH_SYMBOL's constructor from a library symbol flattens the same way)
+    if( librarySymbol->IsDerived() )
+        flattened = librarySymbol->Flatten();
+
     kiapi::schematic::types::SchematicSymbol libraryDefinition;
-    librarySymbol->Serialize( libraryDefinition );
+    ( flattened ? flattened.get() : librarySymbol )->Serialize( libraryDefinition );
     aSymbol.mutable_definition()->CopyFrom( libraryDefinition );
 
     // A minimal instance gets the library defaults, while explicit client fields remain intact.
@@ -143,20 +260,33 @@ static bool ResolveLibraryOnlySymbol( kiapi::schematic::types::SchematicSymbolIn
 
     if( !aSymbol.has_reference_field() )
         CopyLibraryFieldDefault( aSymbol.mutable_reference_field(), libraryDefinition.reference_field(), position );
+    else
+        MergeLibraryFieldDefault( aSymbol.mutable_reference_field(), libraryDefinition.reference_field(), position );
 
     if( !aSymbol.has_value_field() )
         CopyLibraryFieldDefault( aSymbol.mutable_value_field(), libraryDefinition.value_field(), position );
+    else
+        MergeLibraryFieldDefault( aSymbol.mutable_value_field(), libraryDefinition.value_field(), position );
 
     if( !aSymbol.has_footprint_field() )
         CopyLibraryFieldDefault( aSymbol.mutable_footprint_field(), libraryDefinition.footprint_field(), position );
+    else
+        MergeLibraryFieldDefault( aSymbol.mutable_footprint_field(), libraryDefinition.footprint_field(), position );
 
     if( !aSymbol.has_datasheet_field() )
         CopyLibraryFieldDefault( aSymbol.mutable_datasheet_field(), libraryDefinition.datasheet_field(), position );
+    else
+        MergeLibraryFieldDefault( aSymbol.mutable_datasheet_field(), libraryDefinition.datasheet_field(), position );
 
     if( !aSymbol.has_description_field() )
     {
         CopyLibraryFieldDefault( aSymbol.mutable_description_field(), libraryDefinition.description_field(),
                                  position );
+    }
+    else
+    {
+        MergeLibraryFieldDefault( aSymbol.mutable_description_field(), libraryDefinition.description_field(),
+                                  position );
     }
 
     return true;
@@ -214,15 +344,39 @@ API_HANDLER_SCH::API_HANDLER_SCH( SCH_EDIT_FRAME* aFrame ) :
 }
 
 
+API_HANDLER_SCH::~API_HANDLER_SCH()
+{
+    *m_alive = false;
+    detachSimulation();
+}
+
+
 API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
                                   SCH_EDIT_FRAME* aFrame ) :
         API_HANDLER_EDITOR( aFrame ),
         m_context( std::move( aContext ) )
 {
+    // Embedded: a click on a host or ERC marker tells the host (ET_MARKER_CLICKED)
+    if( aFrame && aFrame->GetCanvas() && BACKPLANE_EMBED::Get().Enabled() )
+    {
+        std::weak_ptr<bool> alive = m_alive;
+
+        aFrame->GetCanvas()->Bind( wxEVT_LEFT_UP,
+                                   [this, alive]( wxMouseEvent& aEvent )
+                                   {
+                                       aEvent.Skip();
+
+                                       if( std::shared_ptr<bool> on = alive.lock(); on && *on )
+                                           onCanvasClick();
+                                   } );
+    }
+
     using namespace kiapi::schematic::jobs;
     using namespace kiapi::schematic::types;
     using namespace kiapi::schematic::commands;
 
+    registerHandler<kiapi::common::commands::RunAction, kiapi::common::commands::RunActionResponse>(
+            &API_HANDLER_SCH::handleRunAction );
     registerHandler<GetOpenDocuments, GetOpenDocumentsResponse>(
             &API_HANDLER_SCH::handleGetOpenDocuments );
     registerHandler<SaveDocument, google::protobuf::Empty>(
@@ -273,6 +427,14 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
     registerHandler<HighlightNets, HighlightNetsResponse>( &API_HANDLER_SCH::handleHighlightNets );
     registerHandler<kiapi::backplane::embed::SelectItems, kiapi::backplane::embed::SelectItemsResponse>(
             &API_HANDLER_SCH::handleSelectItems );
+    registerHandler<kiapi::backplane::embed::RunChecks, kiapi::backplane::embed::RunChecksResponse>(
+            &API_HANDLER_SCH::handleRunChecks );
+    registerHandler<kiapi::backplane::embed::GetMarkers, kiapi::backplane::embed::GetMarkersResponse>(
+            &API_HANDLER_SCH::handleGetMarkers, true );
+    registerHandler<kiapi::backplane::embed::SetHostMarkers, kiapi::backplane::embed::SetHostMarkersResponse>(
+            &API_HANDLER_SCH::handleSetHostMarkers );
+    registerHandler<kiapi::backplane::embed::ClickMarker, kiapi::backplane::embed::ClickMarkerResponse>(
+            &API_HANDLER_SCH::handleClickMarker );
     registerHandler<kiapi::backplane::embed::CommentSelection,
                     kiapi::backplane::embed::CommentSelectionResponse>(
             &API_HANDLER_SCH::handleCommentSelection );
@@ -289,6 +451,18 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
             &API_HANDLER_SCH::handleExpandTextVariables );
     registerHandler<PlaceSymbolFromLibrary, PlaceFromLibraryResponse>(
             &API_HANDLER_SCH::handlePlaceSymbolFromLibrary );
+
+    registerSimHandlers();
+}
+
+
+bool API_HANDLER_SCH::undoChangeBySeq( uint64_t aSeq, std::string& aError )
+{
+    if( m_frame )
+        return static_cast<SCH_EDIT_FRAME*>( m_frame )->UndoChangeBySeq( aSeq, aError );
+
+    aError = "the headless server keeps no undo history";
+    return false;
 }
 
 
@@ -311,6 +485,55 @@ SCHEMATIC* API_HANDLER_SCH::schematic() const
 SCH_EDIT_FRAME* API_HANDLER_SCH::frame() const
 {
     return static_cast<SCH_EDIT_FRAME*>( m_frame );
+}
+
+
+HANDLER_RESULT<RunActionResponse> API_HANDLER_SCH::handleRunAction( const HANDLER_CONTEXT<RunAction>& aCtx )
+{
+    // Ours when the request names the schematic editor, or names no editor and is the
+    // schematic's own (eeschema.InspectionTool.runERC and the like).  A shared action (common.*:
+    // undo, redo, zoom) with no editor named is the PCB editor's while one is open (as before the
+    // schematic had a handler), else ours.  One this editor does not have goes on to the next.
+    using namespace kiapi::common::types;
+    TOOL_MANAGER*      mgr = m_frame ? toolManager() : nullptr;
+    const std::string& action = aCtx.Request.action();
+    FrameType          target = aCtx.Request.frame();
+    bool               mine = target == FT_SCHEMATIC_EDITOR;
+
+    if( target == FT_UNKNOWN && m_frame )
+    {
+        mine = action.rfind( "eeschema.", 0 ) == 0
+               || ( action.rfind( "pcbnew.", 0 ) != 0
+                    && !m_frame->Kiway().Player( FRAME_PCB_EDITOR, false ) );
+    }
+
+    if( target == FT_SCHEMATIC_EDITOR && mgr && !mgr->GetActionManager()->FindAction( action ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( fmt::format( "RunAction: FT_SCHEMATIC_EDITOR has no action {}", action ) );
+        return tl::unexpected( e );
+    }
+
+    if( !mine || !mgr || !mgr->GetActionManager()->FindAction( action ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    RunActionResponse response;
+
+    // By name only, so the action keeps its own parameter
+    if( mgr->RunAction( aCtx.Request.action() ) )
+        response.set_status( RunActionStatus::RAS_OK );
+    else
+        response.set_status( RunActionStatus::RAS_INVALID );
+
+    return response;
 }
 
 
@@ -433,6 +656,18 @@ HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleSaveDocument( con
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( "the schematic is untitled; use SaveDocumentAs to save it to a new file" );
         return tl::unexpected( e );
+    }
+
+    // Embedded (Backplane), an open editor with nothing changed writes nothing: a schematic opened and
+    // saved stays byte for byte as it was (no format upgrade, no rewrite of what the loader
+    // normalised).  A plain KiCad saves as upstream does; SaveDocumentAs and copies always write.
+    if( BACKPLANE_EMBED::Get().Enabled() )
+    {
+        if( auto* editor = frame(); editor && !editor->IsContentModified() )
+        {
+            m_okNote = "not modified: nothing written";
+            return google::protobuf::Empty();
+        }
     }
 
     if( !context()->SaveSchematic() )
@@ -1291,6 +1526,8 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
             {
                 std::string symbolError;
 
+                MapMandatoryUserFields( symbolProto );
+
                 // Only a create builds a symbol from its library id; an update keeps the
                 // existing (possibly edited) definition.
                 if( aCreate
@@ -1561,6 +1798,10 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_SCH::handleCreateUpdateItemsIntern
                     aItemHandler( status, anyItem );
                     continue;
                 }
+
+                // A new symbol asked to be autoplaced is placed as the editor places one
+                if( symbolProto.fields_autoplaced() )
+                    symbol->AutoplaceFields( targetScreen, AUTOPLACE_AUTO );
 
                 if( PackSymbol( &packed, symbol, targetPath, schematic() ) )
                     newItem.PackFrom( packed );
@@ -2852,10 +3093,20 @@ API_HANDLER_SCH::handleCommentSelection(
 
     BOX2I         box;
     EMBED_COMMENT comment = BackplaneBuildSchComment( frame(), box );
-    comment.note = aCtx.Request.note();
     comment.fromApi = true;
 
     embed::CommentSelectionResponse response;
+
+    if( aCtx.Request.capture_only() )
+    {
+        // The host takes the note itself: the selection and its picture only, nothing pushed
+        BackplaneCommentScreenshot( frame(), box, schIUScale.IU_PER_MM, comment );
+        response.set_seq( 0 );
+        FillEmbedComment( response.mutable_comment(), comment );
+        return response;
+    }
+
+    comment.note = aCtx.Request.note();
     response.set_seq( BackplaneSendSchComment( frame(), comment, box ) );
     FillEmbedComment( response.mutable_comment(), comment );
     return response;
@@ -2994,12 +3245,42 @@ API_HANDLER_SCH::handleSelectItems( const HANDLER_CONTEXT<kiapi::backplane::embe
         }
     }
 
+    // bp.13: exact items by KIID (wires, labels, junctions, markers, ...)
+    for( const kiapi::common::types::KIID& id : aCtx.Request.ids() )
+    {
+        KIID kiid( id.value() );
+        bool found = false;
+
+        for( const SCH_SHEET_PATH& path : sheets )
+        {
+            for( SCH_ITEM* item : path.LastScreen()->Items() )
+            {
+                if( item->m_Uuid == kiid )
+                {
+                    hits.emplace_back( path, item );
+                    found = true;
+                }
+            }
+        }
+
+        if( !found )
+            response.add_ids_not_found()->set_value( id.value() );
+    }
+
     TOOL_MANAGER* mgr = frame()->GetToolManager();
 
-    // Show the sheet of the first hit.
-    if( !hits.empty() && hits.front().first.Path() != frame()->GetCurrentSheet().Path() )
+    // Show the sheet asked for, else the sheet of the first hit.
+    std::optional<SCH_SHEET_PATH> targetSheet;
+
+    if( !aCtx.Request.sheet_path().empty() )
+        targetSheet = sheets.GetSheetPathByKIIDPath( KIID_PATH( wxString::FromUTF8( aCtx.Request.sheet_path() ) ) );
+
+    if( !targetSheet && !hits.empty() )
+        targetSheet = hits.front().first;
+
+    if( targetSheet && targetSheet->Path() != frame()->GetCurrentSheet().Path() )
     {
-        SCH_SHEET_PATH target = hits.front().first;
+        SCH_SHEET_PATH target = *targetSheet;
         mgr->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &target );
     }
 
@@ -3033,13 +3314,438 @@ API_HANDLER_SCH::handleSelectItems( const HANDLER_CONTEXT<kiapi::backplane::embe
         frame()->HandleRemoteNetHighlight( highlightNet );
     }
 
-    if( aCtx.Request.zoom() && !items.empty() )
+    KIGFX::VIEW* view = frame()->GetCanvas()->GetView();
+
+    if( aCtx.Request.has_zoom_box_nm() && aCtx.Request.zoom_box_nm().has_size()
+        && aCtx.Request.zoom_box_nm().size().x_nm() > 0 && aCtx.Request.zoom_box_nm().size().y_nm() > 0 )
+    {
+        // Schematic internal units are 100 nm
+        const kiapi::common::types::Box2& box = aCtx.Request.zoom_box_nm();
+        view->SetViewport( BOX2D( VECTOR2D( box.position().x_nm() / 100.0, box.position().y_nm() / 100.0 ),
+                                  VECTOR2D( box.size().x_nm() / 100.0, box.size().y_nm() / 100.0 ) ) );
+    }
+    else if( aCtx.Request.zoom() && !items.empty() )
     {
         bbox.Inflate( std::max( bbox.GetWidth(), bbox.GetHeight() ) / 5 + schIUScale.MilsToIU( 100 ) );
-        frame()->GetCanvas()->GetView()->SetViewport( BOX2D( bbox.GetOrigin(), bbox.GetSize() ) );
+        view->SetViewport( BOX2D( bbox.GetOrigin(), bbox.GetSize() ) );
+    }
+    else if( aCtx.Request.has_at_nm() )
+    {
+        view->SetCenter( VECTOR2D( aCtx.Request.at_nm().x_nm() / 100.0, aCtx.Request.at_nm().y_nm() / 100.0 ) );
     }
 
     frame()->GetCanvas()->Refresh();
+    return response;
+}
+
+
+namespace
+{
+/// kiapi.backplane.embed.Marker for one ERC marker on aPath's sheet.
+void fillEmbedSchMarker( kiapi::backplane::embed::Marker* aOut, SCH_MARKER* aMarker,
+                         const SCH_SHEET_PATH& aPath, const SCH_SHEET_LIST& aSheets )
+{
+    std::shared_ptr<RC_ITEM> rcItem = aMarker->GetRCItem();
+
+    aOut->set_type( rcItem->GetSettingsKey().ToStdString( wxConvUTF8 ) );
+
+    SEVERITY severity = aMarker->GetSeverity();
+    aOut->set_excluded( aMarker->IsExcluded() );
+    aOut->set_severity( aMarker->IsExcluded() || severity == RPT_SEVERITY_EXCLUSION ? "exclusion"
+                        : severity == RPT_SEVERITY_ERROR                          ? "error"
+                                                                                  : "warning" );
+    aOut->set_message( rcItem->GetErrorMessage( false ).ToStdString( wxConvUTF8 ) );
+
+    // Nanometres, as everywhere in the embed API (schematic units are 100 nm)
+    aOut->mutable_at_nm()->set_x_nm( static_cast<int64_t>( aMarker->GetPosition().x ) * 100 );
+    aOut->mutable_at_nm()->set_y_nm( static_cast<int64_t>( aMarker->GetPosition().y ) * 100 );
+
+    for( const KIID& id : rcItem->GetIDs() )
+    {
+        if( id != niluuid )
+            aOut->add_items()->set_value( id.AsStdString() );
+    }
+
+    aOut->set_sheet_path( aPath.Path().AsString().ToStdString( wxConvUTF8 ) );
+    aOut->mutable_id()->set_value( aMarker->m_Uuid.AsStdString() );
+    aOut->set_group( "violation" );
+    aOut->set_comment( aMarker->GetComment().ToStdString( wxConvUTF8 ) );
+
+    // The items as kicad-cli's JSON report describes them (its own code, millimetres as its
+    // default), each with its own sheet: a violation's two items can be on different sheets
+    UNITS_PROVIDER       units( schIUScale, EDA_UNITS::MM );
+    SCH_RC_ITEM_RESOLVER resolver( aSheets );
+    RC_JSON::VIOLATION   violation;
+    rcItem->GetJsonViolation( violation, &units, severity, resolver );
+
+    ERC_ITEM* ercItem = dynamic_cast<ERC_ITEM*>( rcItem.get() );
+    KIID      mainId = rcItem->GetMainItemID();
+
+    for( const RC_JSON::AFFECTED_ITEM& item : violation.items )
+    {
+        kiapi::backplane::embed::MarkerItem* out = aOut->add_items_detail();
+        KIID                                 id( item.uuid );
+        out->mutable_id()->set_value( item.uuid.ToStdString( wxConvUTF8 ) );
+        out->set_description( item.description.ToStdString( wxConvUTF8 ) );
+
+        if( EDA_ITEM* resolved = resolver.ResolveItemById( id ) )
+        {
+            out->mutable_at_nm()->set_x_nm( static_cast<int64_t>( resolved->GetPosition().x ) * 100 );
+            out->mutable_at_nm()->set_y_nm( static_cast<int64_t>( resolved->GetPosition().y ) * 100 );
+        }
+
+        const SCH_SHEET_PATH* sheet = &aPath;
+
+        if( ercItem && id == mainId && ercItem->MainItemHasSheetPath() )
+            sheet = &ercItem->GetMainItemSheetPath();
+        else if( ercItem && id != mainId && ercItem->AuxItemHasSheetPath() )
+            sheet = &ercItem->GetAuxItemSheetPath();
+
+        out->set_sheet_path( sheet->Path().AsString().ToStdString( wxConvUTF8 ) );
+    }
+}
+} // namespace
+
+
+HOST_MARKERS_ITEM* API_HANDLER_SCH::hostMarkers( bool aCreate ) const
+{
+    SCH_EDIT_FRAME*    editor = frame();
+    HOST_MARKERS_TOOL* tool = editor ? editor->GetToolManager()->GetTool<HOST_MARKERS_TOOL>() : nullptr;
+
+    if( !tool )
+        return nullptr;
+
+    if( !aCreate )
+        return tool->Existing();
+
+    HOST_MARKERS_ITEM& item = tool->Markers();
+
+    // Only the sheet shown: markers on other sheets wait until it is
+    item.SetSheetProvider( [editor]() { return editor->GetCurrentSheet().Path(); } );
+    return &item;
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::SetHostMarkersResponse>
+API_HANDLER_SCH::handleSetHostMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::SetHostMarkers>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    if( aCtx.Request.kind() != embed::FK_SCH )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "SetHostMarkers" ) )
+        return tl::unexpected( *headless );
+
+    HOST_MARKERS_ITEM* hostItem = hostMarkers( true );
+
+    if( !hostItem )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+        e.set_error_message( "the schematic editor has no host-markers tool" );
+        return tl::unexpected( e );
+    }
+
+    SCH_SHEET_LIST           sheets = frame()->Schematic().Hierarchy();
+    std::vector<HOST_MARKER> markers;
+
+    for( const embed::HostMarker& in : aCtx.Request.markers() )
+    {
+        HOST_MARKER marker;
+        marker.set = aCtx.Request.set();
+        marker.id = in.id();
+        marker.title = in.title();
+        marker.detail = in.detail();
+        marker.severity = static_cast<int>( in.severity() );
+        marker.sheetPath = in.sheet_path();
+
+        if( !in.sheet_path().empty() )
+            marker.sheet = KIID_PATH( wxString::FromUTF8( in.sheet_path() ) );
+
+        BOX2I itemsBox;
+        bool  any = false;
+
+        for( const kiapi::common::types::KIID& id : in.items() )
+        {
+            KIID kiid( id.value() );
+            marker.items.push_back( kiid );
+
+            for( const SCH_SHEET_PATH& path : sheets )
+            {
+                for( SCH_ITEM* item : path.LastScreen()->Items() )
+                {
+                    if( item->m_Uuid != kiid )
+                        continue;
+
+                    if( any )
+                        itemsBox.Merge( item->GetBoundingBox() );
+                    else
+                        itemsBox = item->GetBoundingBox();
+
+                    // The item's sheet, when the host did not say
+                    if( marker.sheet.empty() )
+                    {
+                        marker.sheet = path.Path();
+                        marker.sheetPath = path.Path().AsString().ToStdString( wxConvUTF8 );
+                    }
+
+                    any = true;
+                }
+            }
+        }
+
+        if( in.has_at_nm() )
+            marker.pos = VECTOR2I( KiROUND( in.at_nm().x_nm() / 100.0 ), KiROUND( in.at_nm().y_nm() / 100.0 ) );
+        else if( any )
+            marker.pos = itemsBox.Centre();
+        else
+            continue;   // nowhere to draw it
+
+        markers.push_back( std::move( marker ) );
+    }
+
+    embed::SetHostMarkersResponse response;
+    response.set_count( hostItem->SetMarkers( aCtx.Request.set(), std::move( markers ) ) );
+
+    frame()->GetToolManager()->GetTool<HOST_MARKERS_TOOL>()->Changed();
+    frame()->GetCanvas()->Refresh();
+    return response;
+}
+
+
+void API_HANDLER_SCH::onCanvasClick()
+{
+    SCH_EDIT_FRAME* editor = frame();
+
+    if( !editor || !editor->GetCanvas() )
+        return;
+
+    KIGFX::VIEW* view = editor->GetCanvas()->GetView();
+    VECTOR2I     at( editor->GetCanvas()->GetViewControls()->GetMousePosition( true ) );
+    int          radius = KiROUND( view->ToWorld( 10.0 ) );
+
+    if( HOST_MARKERS_ITEM* hostItem = hostMarkers( false ) )
+    {
+        if( const HOST_MARKER* hit = hostItem->HitMarker( at, radius ) )
+        {
+            BACKPLANE_EMBED::Get().MarkerClicked( editor, hit->set, hit->id, std::string() );
+            return;
+        }
+    }
+
+    const SCH_SHEET_PATH& path = editor->GetCurrentSheet();
+
+    for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_MARKER_T ) )
+    {
+        SCH_MARKER* marker = static_cast<SCH_MARKER*>( item );
+
+        if( marker->GetRCItem() && view->IsVisible( marker ) && marker->HitTest( at, radius ) )
+        {
+            kiapi::backplane::embed::Marker out;
+            fillEmbedSchMarker( &out, marker, path, editor->Schematic().Hierarchy() );
+            BACKPLANE_EMBED::Get().MarkerClicked( editor, std::string(), std::string(), out.SerializeAsString() );
+            return;
+        }
+    }
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::ClickMarkerResponse>
+API_HANDLER_SCH::handleClickMarker( const HANDLER_CONTEXT<kiapi::backplane::embed::ClickMarker>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    // Routed by frame kind: the board editor's handler serves FK_PCB.
+    if( aCtx.Request.kind() != embed::FK_SCH )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "ClickMarker" ) )
+        return tl::unexpected( *headless );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    SCH_EDIT_FRAME* editor = frame();
+
+    auto notFound = []( const std::string& aWhat ) -> HANDLER_RESULT<embed::ClickMarkerResponse>
+                    {
+                        ApiResponseStatus e;
+                        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                        e.set_error_message( fmt::format( "ClickMarker: no marker {} in the schematic editor", aWhat ) );
+                        return tl::unexpected( e );
+                    };
+
+    embed::ClickMarkerResponse response;
+
+    if( aCtx.Request.has_host() && !aCtx.Request.host().id().empty() )
+    {
+        const std::string& set = aCtx.Request.host().set();
+        const std::string& id = aCtx.Request.host().id();
+
+        if( HOST_MARKERS_ITEM* hostItem = hostMarkers( false ) )
+        {
+            for( const HOST_MARKER* host : hostItem->All() )
+            {
+                if( host->set == set && host->id == id )
+                {
+                    if( aCtx.Request.zoom() )
+                        editor->FocusOnLocation( host->pos );
+
+                    response.set_event_seq( BACKPLANE_EMBED::Get().MarkerClicked( editor, set, id, std::string() ) );
+                    return response;
+                }
+            }
+        }
+
+        return notFound( set + "/" + id );
+    }
+
+    KIID                 id( aCtx.Request.marker().value() );
+    const SCH_SHEET_LIST sheets = editor->Schematic().Hierarchy();
+    SCH_MARKER*          marker = nullptr;
+    SCH_SHEET_PATH       markerPath;
+
+    // The sheet shown first: a screen shared by sheet instances holds the marker on each
+    std::vector<SCH_SHEET_PATH> order( 1, editor->GetCurrentSheet() );
+    order.insert( order.end(), sheets.begin(), sheets.end() );
+
+    for( const SCH_SHEET_PATH& path : order )
+    {
+        if( !path.LastScreen() )
+            continue;
+
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_MARKER_T ) )
+        {
+            if( item->m_Uuid == id && static_cast<SCH_MARKER*>( item )->GetRCItem() )
+            {
+                marker = static_cast<SCH_MARKER*>( item );
+                markerPath = path;
+                break;
+            }
+        }
+
+        if( marker )
+            break;
+    }
+
+    if( !marker )
+        return notFound( aCtx.Request.marker().value() );
+
+    TOOL_MANAGER* mgr = editor->GetToolManager();
+
+    // Only the sheet shown can be clicked
+    if( markerPath.Path() != editor->GetCurrentSheet().Path() )
+    {
+        SCH_SHEET_PATH target = markerPath;
+        mgr->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &target );
+    }
+
+    // As the selection tool's click: the marker alone becomes the selection, which updates the
+    // message panel and, through SCH_INSPECTION_TOOL's cross-probe, the ERC dialog's row
+    if( SCH_SELECTION_TOOL* selTool = mgr->GetTool<SCH_SELECTION_TOOL>() )
+    {
+        selTool->ClearSelection( true );
+        selTool->AddItemToSel( marker );
+    }
+
+    if( aCtx.Request.zoom() )
+        editor->FocusOnLocation( marker->GetPosition() );
+
+    editor->GetCanvas()->Refresh();
+
+    kiapi::backplane::embed::Marker out;
+    fillEmbedSchMarker( &out, marker, markerPath, sheets );
+    response.set_event_seq( BACKPLANE_EMBED::Get().MarkerClicked( editor, std::string(), std::string(),
+                                                                  out.SerializeAsString() ) );
+    return response;
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::GetMarkersResponse>
+API_HANDLER_SCH::handleGetMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::GetMarkers>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    if( aCtx.Request.kind() != embed::FK_SCH )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "GetMarkers" ) )
+        return tl::unexpected( *headless );
+
+    embed::GetMarkersResponse response;
+    std::set<KIID>            seen;   // a screen shared by sheet instances: once, on the first
+
+    const SCH_SHEET_LIST      sheets = frame()->Schematic().Hierarchy();
+
+    for( const SCH_SHEET_PATH& path : sheets )
+    {
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_MARKER_T ) )
+        {
+            SCH_MARKER* marker = static_cast<SCH_MARKER*>( item );
+
+            if( !marker->GetRCItem() || !seen.insert( marker->m_Uuid ).second )
+                continue;
+
+            fillEmbedSchMarker( response.add_markers(), marker, path, sheets );
+        }
+    }
+
+    // Exclusions stored for a sheet that is not in this schematic: the same rows as kicad-cli's
+    // report (on the root sheet, no items, the stored path), so either run keys them alike
+    for( const SCHEMATIC::UNRESOLVED_ERC_EXCLUSION& stale : frame()->Schematic().UnresolvedERCExclusions() )
+    {
+        std::shared_ptr<ERC_ITEM> item = ERC_ITEM::Create( stale.errorCode );
+
+        if( !item )
+            continue;
+
+        embed::Marker* out = response.add_markers();
+        out->set_type( item->GetSettingsKey().ToStdString( wxConvUTF8 ) );
+        out->set_severity( "exclusion" );
+        out->set_excluded( true );
+        out->set_message( item->GetErrorMessage( false ).ToStdString( wxConvUTF8 ) );
+        out->mutable_at_nm()->set_x_nm( static_cast<int64_t>( stale.position.x ) * 100 );
+        out->mutable_at_nm()->set_y_nm( static_cast<int64_t>( stale.position.y ) * 100 );
+        out->set_sheet_path( sheets.empty() ? std::string( "/" )
+                                            : sheets[0].Path().AsString().ToStdString( wxConvUTF8 ) );
+        out->set_group( "violation" );
+        out->set_comment( stale.comment.ToStdString( wxConvUTF8 ) );
+        out->set_unresolved_sheet_path( stale.sheetPath.ToStdString( wxConvUTF8 ) );
+    }
+
+    if( HOST_MARKERS_ITEM* hostItem = aCtx.Request.include_host() ? hostMarkers( false ) : nullptr )
+    {
+        for( const HOST_MARKER* host : hostItem->All() )
+        {
+            embed::Marker* out = response.add_markers();
+            out->set_type( "host" );
+            out->set_severity( host->severity == 2 ? "error" : host->severity == 1 ? "warning" : "info" );
+            out->set_message( host->title );
+            out->mutable_at_nm()->set_x_nm( static_cast<int64_t>( host->pos.x ) * 100 );
+            out->mutable_at_nm()->set_y_nm( static_cast<int64_t>( host->pos.y ) * 100 );
+
+            for( const KIID& id : host->items )
+                out->add_items()->set_value( id.AsStdString() );
+
+            out->set_sheet_path( host->sheetPath );
+            out->mutable_host()->set_set( host->set );
+            out->mutable_host()->set_id( host->id );
+        }
+    }
+
     return response;
 }
 
@@ -3652,4 +4358,65 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
         response.mutable_item()->PackFrom( packed );
 
     return response;
+}
+
+
+EDA_ITEM* API_HANDLER_SCH::resolveLiveItem( const KIID& aId )
+{
+    if( !schematic() )
+        return nullptr;
+
+    return schematic()->Hierarchy().ResolveItem( aId, nullptr, true );
+}
+
+
+COEDIT::HOLDS API_HANDLER_SCH::currentHolds()
+{
+    COEDIT::HOLDS   holds;
+    SCH_EDIT_FRAME* editFrame = frame();
+
+    if( !editFrame )
+        return holds;   // headless: nobody to hold anything
+
+    bool holdSelection = false;
+
+    if( std::optional<COEDIT::MODAL> modal = COEDIT::OpenModal() )
+    {
+        if( modal->structural )
+        {
+            holds.exclusive = true;
+            holds.reason = modal->title;
+            return holds;
+        }
+
+        holds.reason = modal->title;
+        holds.deferDeletes = true;
+        holdSelection = true;
+    }
+
+    if( editFrame->InteractiveOperationInProgress() )
+    {
+        holds.deferDeletes = true;
+        holdSelection = true;
+    }
+
+    if( holdSelection )
+    {
+        for( const KIID& id : editFrame->SelectedItemIds() )
+            holds.items.insert( id );
+    }
+
+    for( COMMIT* commit : COEDIT::LiveCommits() )
+    {
+        if( !commit->GetActor().empty() || commit->Empty() )
+            continue;
+
+        for( const auto& [item, type] : commit->StagedItems() )
+        {
+            if( item )
+                holds.items.insert( item->m_Uuid );
+        }
+    }
+
+    return holds;
 }

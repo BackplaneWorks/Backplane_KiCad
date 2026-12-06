@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <wx/filename.h>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -42,6 +43,7 @@
 #include <project/project_file.h>
 #include <settings/settings_manager.h>
 #include <wx/string.h>
+#include <wx/utils.h>
 
 using namespace kiapi::common::commands;
 using namespace kiapi::common::types;
@@ -126,7 +128,77 @@ API_HANDLER_COMMON::handleGetCapabilities( const HANDLER_CONTEXT<kiapi::backplan
 
             // Only the GUI started with --embedded registers the embed commands.
             if( command == "kiapi.backplane.embed.GetFrames" )
+            {
                 reply.add_capabilities( "embed" );
+                reply.add_capabilities( "embed-frame-drawn" );   // ET_FRAME_DRAWN (bp.13)
+                // ET_EDITOR_REQUESTED, FrameInfo.lib_id (bp.13)
+                reply.add_capabilities( "embed-editor-requested" );
+                // Host window requests applied in receipt order across both sockets,
+                // SetHostGeometry served during an API task, GetFrames.host (#1199)
+                reply.add_capabilities( "embed-host-order" );
+                // Event.detail of ET_SHOW_REQUESTED / ET_EDITOR_REQUESTED names the API client
+                // that caused it ("" = the person or KiCad itself); DRC parity is quiet (bp.13)
+                reply.add_capabilities( "embed-request-actor" );
+                // ET_NOTICE: a message box KiCad would put over an embedded frame (the graphics
+                // fallbacks, "Could not use OpenGL..."; a file watcher that could not start)
+                // reaches the host instead, and the OpenGL failure sticks for the process (bp.13)
+                reply.add_capabilities( "embed-notice" );
+                // The OpenGL fallback (no usable GPU: software rendering) never opens a modal box
+                // over an embedded frame; it is an ET_NOTICE of kind "graphics" (bp.13)
+                reply.add_capabilities( "embed-gl-fallback" );
+                // Side panels follow the frame's width (EmbedAutoPanels): hidden least-needed first
+                // below 60% canvas, shown again only if KiCad hid them; a pane the person toggles is
+                // theirs for the session (bp.13)
+                reply.add_capabilities( "embed-autopanels" );
+                // ET_QUIT_REQUESTED posted once from KICAD_MANAGER_FRAME::doCloseWindow before
+                // Destroy() (detail = "host" for host Close, "" for KiCad/user quit; bp.13.5)
+                reply.add_capabilities( "embed-quit-requested" );
+#ifdef __WXOSX__
+                // Frames are borderless top-levels placed over the host's pane: --parent-window
+                // is the host's CGWindowID, the host sends SetHostGeometry, and reserved chords
+                // and the comment key arrive as ET_RESERVED_KEY (bp.13)
+                reply.add_capabilities( "embed-macos" );
+                // A focused show or click makes the frame key once KiCad is active (retried until
+                // AppKit takes it): ET_FOCUS_IN then means the frame has the keyboard (#1198)
+                reply.add_capabilities( "embed-key-on-activate" );
+                reply.add_capabilities( "embed-host-geometry" );
+                reply.add_capabilities( "embed-reserved-key-event" );
+                // SetReservedKeys takes "RawCtrl+" for the Control key itself (Ctrl is Cmd here)
+                reply.add_capabilities( "embed-raw-ctrl" );
+#endif
+                // FrameInfo.canvas_input_ago_ms / tool_busy / tool_name and
+                // RunChecks.min_canvas_idle_ms (bp.13 batch 8)
+                reply.add_capabilities( "canvas-idle" );
+                // ClickMarker: a marker click by id, through the click's own code (bp.13 batch 8)
+                reply.add_capabilities( "click-marker" );
+                // Only the libraries the project's files name load at start, the rest on first
+                // need; a library asked for by name (PlaceSymbolFromLibrary,
+                // PlaceFootprintFromLibrary, CreateItems of a library symbol) loads alone at once,
+                // and LoadAllLibraries starts the rest (bp.13.1).  Absent with
+                // BACKPLANE_KICAD_FULL_LIBRARY_PRELOAD set
+                if( !wxGetEnv( wxS( "BACKPLANE_KICAD_FULL_LIBRARY_PRELOAD" ), nullptr ) )
+                    reply.add_capabilities( "embed-lazy-libraries" );
+#ifdef __WXGTK__
+                // A host-reserved chord pressed while a KiCad popup holds the keyboard closes
+                // the popup and reaches the host (X11; bp.13)
+                reply.add_capabilities( "embed-popup-keys" );
+#endif
+            }
+            else if( command == "kiapi.backplane.embed.OpenGerbers" )
+            {
+                // FK_GERBVIEW in KiCad's process, FrameInfo.files (bp.13)
+                reply.add_capabilities( "embed-gerbview" );
+            }
+            else if( command == "kiapi.backplane.embed.RunChecks" )
+            {
+                // RunChecks, GetMarkers, SelectItems by id/place, ET_CHECKS_DONE (bp.13)
+                reply.add_capabilities( "embed-checks" );
+            }
+            else if( command == "kiapi.backplane.embed.SetHostMarkers" )
+            {
+                // SetHostMarkers, ET_MARKER_CLICKED (bp.13)
+                reply.add_capabilities( "embed-host-markers" );
+            }
         }
     }
 
@@ -170,7 +242,17 @@ tl::expected<bool, ApiResponseStatus> API_HANDLER_COMMON::validateProject( const
         return tl::unexpected( e );
     }
 
-    if( aProject.path().compare( prj.GetProjectPath().ToUTF8() ) != 0 )
+    // Compare directories, not strings: the project path ends with a separator, while the
+    // specifier GetOpenDocuments hands out (and clients copy) does not.
+    auto sameDir = []( const wxString& aA, const wxString& aB )
+    {
+        wxFileName a = wxFileName::DirName( aA ), b = wxFileName::DirName( aB );
+        a.Normalize( wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE );
+        b.Normalize( wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE );
+        return a.SameAs( b );
+    };
+
+    if( !sameDir( wxString::FromUTF8( aProject.path() ), prj.GetProjectPath() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );

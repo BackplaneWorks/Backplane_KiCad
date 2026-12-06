@@ -18,11 +18,13 @@
 #include <kiplatform/embed.h>
 
 #include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
 
+#include <wx/defs.h>
 #include <wx/window.h>
 
 #include <gtk/gtk.h>
@@ -32,6 +34,8 @@
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <xcb/xcb.h>
+#include <dlfcn.h>
 #endif
 
 namespace
@@ -42,6 +46,12 @@ KIPLATFORM::EMBED::HOOKS s_hooks;
 Window s_holder = 0;   ///< the holder window (ours)
 Window s_parent = 0;   ///< the host's container the holder is in, or 0 when parked
 bool   s_installed = false;
+bool   s_lost = false;            ///< the holder (and every frame in it) was destroyed under us
+bool   s_lostCheckQueued = false;
+
+XErrorHandler s_gdkErrorHandler = nullptr;   ///< GDK's handler: exits on an error nobody traps
+XID           s_resourceBase = 0;             ///< this connection's resource ids (the server's
+XID           s_resourceMask = 0;             ///< setup: base | n for n in mask)
 
 
 Display* xDisplay()
@@ -104,13 +114,92 @@ bool rootGeometry( Display* aDisplay, Window aWindow, int& aX, int& aY, int& aW,
 }
 
 
+/// KiCad's own windows are gone: the host destroyed its container (or an ancestor) with the
+/// holder still inside, and the server destroyed the holder and every frame's window with it.
+/// No reparent can bring them back; the process, its documents and the API stay.
+void windowsLost()
+{
+    if( s_lost )
+        return;
+
+    s_lost = true;
+    s_parent = 0;
+
+    if( s_hooks.windowsLost )
+        s_hooks.windowsLost();
+}
+
+
+/// After an X error on one of our own windows: is the holder still there?
+gboolean checkHolder( gpointer )
+{
+    s_lostCheckQueued = false;
+
+    if( s_holder && !s_lost )
+    {
+        // Not trapped(): embedXError takes the BadWindow on our own holder before GDK's trap
+        // would see it.  XGetWindowAttributes' status says it all.
+        Display*          display = xDisplay();
+        XWindowAttributes attrs;
+        bool              alive = display && XGetWindowAttributes( display, s_holder, &attrs ) != 0;
+
+        fprintf( stderr, "kicad embed: holder 0x%lx %s\n", s_holder, alive ? "still there" : "gone" );
+
+        if( !alive )
+            windowsLost();
+    }
+
+    return G_SOURCE_REMOVE;
+}
+
+
+/// GDK's X error handler exits (code 1) on any error nobody trapped.  An embedded KiCad's own
+/// windows can be destroyed by the host (its container destroyed with the holder inside), and
+/// GTK or GLX then trips over them on its next request; that error arrives before the
+/// DestroyNotify is dispatched.  So window and drawable errors on our own resources are taken
+/// here, and whether the holder survived is checked at once.  Every other error goes to GDK.
+int embedXError( Display* aDisplay, XErrorEvent* aError )
+{
+    bool own = ( aError->resourceid & ~s_resourceMask ) == s_resourceBase;
+
+    // GLX reports a destroyed drawable with its own (extension) error codes, from 128 up
+    bool gone = aError->error_code == BadWindow || aError->error_code == BadDrawable
+                || aError->error_code == BadMatch || aError->error_code >= 128;
+
+    if( s_holder && own && gone )
+    {
+        if( !s_lost && !s_lostCheckQueued )
+            fprintf( stderr, "kicad embed: X error %d (request %d) on our window 0x%lx: checking the holder\n",
+                     aError->error_code, aError->request_code, aError->resourceid );
+
+        if( !s_lost && !s_lostCheckQueued )
+        {
+            // Ahead of any redraw: until it has run, WindowsGone() holds every canvas back
+            s_lostCheckQueued = true;
+            g_idle_add_full( G_PRIORITY_HIGH, checkHolder, nullptr, nullptr );
+        }
+
+        return 0;
+    }
+
+    return s_gdkErrorHandler ? s_gdkErrorHandler( aDisplay, aError ) : 0;
+}
+
+
 /// The holder follows the host container's size, and notices when the host goes away.
 GdkFilterReturn holderFilter( GdkXEvent* aXEvent, GdkEvent*, gpointer )
 {
     XEvent* ev = static_cast<XEvent*>( aXEvent );
 
-    if( !s_holder )
+    if( !s_holder || s_lost )
         return GDK_FILTER_CONTINUE;
+
+    if( ev->type == DestroyNotify && ev->xdestroywindow.window == s_holder )
+    {
+        fprintf( stderr, "kicad embed: holder 0x%lx destroyed\n", s_holder );
+        windowsLost();
+        return GDK_FILTER_CONTINUE;
+    }
 
     if( ev->type == ConfigureNotify && s_parent && ev->xconfigure.window == s_parent
         && ev->xconfigure.event == s_parent )
@@ -275,6 +364,171 @@ bool KIPLATFORM::EMBED::Supported()
 }
 
 
+bool KIPLATFORM::EMBED::FrameIsKey( wxWindow* aFrame )
+{
+    return HasFocus( aFrame );
+}
+
+
+bool KIPLATFORM::EMBED::WindowsGone()
+{
+#ifdef GDK_WINDOWING_X11
+    return s_lost || s_lostCheckQueued;
+#else
+    return false;
+#endif
+}
+
+
+bool KIPLATFORM::EMBED::CheckWindowsGone()
+{
+#ifdef GDK_WINDOWING_X11
+    if( s_holder && !s_lost )
+        checkHolder( nullptr );
+
+    return s_lost;
+#else
+    return false;
+#endif
+}
+
+
+#ifdef GDK_WINDOWING_X11
+namespace
+{
+/// The key as wx reports it in a key event: its unshifted key (the keymap's level 0, so
+/// Ctrl+Shift+Tab is Tab with Shift) as a wx key code, and the modifiers.  False for a key no
+/// chord can name.
+bool wxKeyFor( const GdkEventKey& aKey, int& aCode, int& aModifiers )
+{
+    aModifiers = 0;
+
+    if( aKey.state & GDK_CONTROL_MASK )
+        aModifiers |= wxMOD_CONTROL;
+
+    if( aKey.state & GDK_SHIFT_MASK )
+        aModifiers |= wxMOD_SHIFT;
+
+    if( aKey.state & GDK_MOD1_MASK )
+        aModifiers |= wxMOD_ALT;
+
+    if( aKey.state & ( GDK_SUPER_MASK | GDK_META_MASK ) )
+        aModifiers |= wxMOD_META;
+
+    guint keyval = aKey.keyval;
+    GdkKeymap* keymap = gdk_keymap_get_for_display( gdk_window_get_display( aKey.window ) );
+
+    if( keymap )
+    {
+        gdk_keymap_translate_keyboard_state( keymap, aKey.hardware_keycode, (GdkModifierType) 0,
+                                             aKey.group, &keyval, nullptr, nullptr, nullptr );
+    }
+
+    switch( keyval )
+    {
+    case GDK_KEY_Tab:
+    case GDK_KEY_ISO_Left_Tab: aCode = WXK_TAB;    return true;
+    case GDK_KEY_Escape:       aCode = WXK_ESCAPE; return true;
+    case GDK_KEY_Return:       aCode = WXK_RETURN; return true;
+    default: break;
+    }
+
+    if( keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F12 )
+    {
+        aCode = WXK_F1 + static_cast<int>( keyval - GDK_KEY_F1 );
+        return true;
+    }
+
+    gunichar character = gdk_keyval_to_unicode( keyval );
+
+    if( character > 0x20 && character < 0x80 )
+    {
+        aCode = std::toupper( static_cast<int>( character ) );
+        return true;
+    }
+
+    return false;
+}
+
+
+/// Close the popup that holds the keyboard: a menu (with its parents, so no submenu is left
+/// open) is cancelled; any other popup gets an Escape.
+void closePopup( GdkEvent* aKeyEvent )
+{
+    GtkWidget* grab = gtk_grab_get_current();
+
+    if( grab && GTK_IS_MENU_SHELL( grab ) )
+    {
+        GtkWidget* outer = grab;
+
+        while( GtkWidget* parent = gtk_menu_shell_get_parent_shell( GTK_MENU_SHELL( outer ) ) )
+            outer = parent;
+
+        gtk_menu_shell_cancel( GTK_MENU_SHELL( outer ) );
+        return;
+    }
+
+    GdkEvent* escape = gdk_event_copy( aKeyEvent );
+    escape->key.keyval = GDK_KEY_Escape;
+    escape->key.state = 0;
+
+    GdkKeymapKey* keys = nullptr;
+    gint          count = 0;
+    GdkKeymap*    keymap = gdk_keymap_get_for_display( gdk_window_get_display( escape->key.window ) );
+
+    if( keymap && gdk_keymap_get_entries_for_keyval( keymap, GDK_KEY_Escape, &keys, &count ) && count > 0 )
+        escape->key.hardware_keycode = keys[0].keycode;
+
+    g_free( keys );
+    gtk_main_do_event( escape );
+    gdk_event_free( escape );
+}
+
+
+/// True while one of our popups holds the keyboard: GTK's current grab is a menu or sits in a
+/// popup window (a combo box's list), or the key is addressed to a popup window itself.  A
+/// menu's grab reports keys on the focused frame's window, so the grab is the test that counts.
+bool popupHasKeyboard( const GdkEventKey& aKey )
+{
+    if( GtkWidget* grab = gtk_grab_get_current() )
+    {
+        if( GTK_IS_MENU_SHELL( grab ) )
+            return true;
+
+        GtkWidget* top = gtk_widget_get_toplevel( grab );
+
+        if( GTK_IS_WINDOW( top ) && gtk_window_get_window_type( GTK_WINDOW( top ) ) == GTK_WINDOW_POPUP )
+            return true;
+    }
+
+    return aKey.window
+           && gdk_window_get_window_type( gdk_window_get_toplevel( aKey.window ) ) == GDK_WINDOW_TEMP;
+}
+
+
+/// A key snooper: GTK calls it for every key press before the grab widget (a popup menu) gets
+/// it.  A key bound for one of our popups is offered to the popupKey hook first, since the
+/// popup's grab keeps it from any frame and filter.  (Not gdk_event_handler_set: wxGTK's yield
+/// resets that handler to gtk_main_do_event every time it runs.)
+gint keySnooper( GtkWidget*, GdkEventKey* aKey, gpointer )
+{
+    if( aKey->type != GDK_KEY_PRESS || !s_hooks.popupKey || !popupHasKeyboard( *aKey ) )
+        return FALSE;
+
+    int code = 0;
+    int modifiers = 0;
+
+    if( !wxKeyFor( *aKey, code, modifiers ) )
+        return FALSE;
+
+    GdkEvent* event = reinterpret_cast<GdkEvent*>( aKey );
+
+    return s_hooks.popupKey( code, modifiers, [event]() { closePopup( event ); } ) ? TRUE : FALSE;
+}
+} // namespace
+#endif
+
+
 void KIPLATFORM::EMBED::Install( const HOOKS& aHooks )
 {
     s_hooks = aHooks;
@@ -284,7 +538,29 @@ void KIPLATFORM::EMBED::Install( const HOOKS& aHooks )
         return;
 
     s_installed = true;
+
+    if( Display* display = xDisplay() )
+    {
+        // This connection's resource-id range, from the server's setup.  Looked up at run time
+        // (libX11-xcb and libxcb are loaded by GDK and Mesa) so the build needs no new library.
+        using GET_CONN = xcb_connection_t* ( * )( Display* );
+        using GET_SETUP = const xcb_setup_t* ( * )( xcb_connection_t* );
+        auto getConn = reinterpret_cast<GET_CONN>( dlsym( RTLD_DEFAULT, "XGetXCBConnection" ) );
+        auto getSetup = reinterpret_cast<GET_SETUP>( dlsym( RTLD_DEFAULT, "xcb_get_setup" ) );
+        const xcb_setup_t* setup = getConn && getSetup ? getSetup( getConn( display ) ) : nullptr;
+
+        if( setup )
+        {
+            s_resourceBase = setup->resource_id_base;
+            s_resourceMask = setup->resource_id_mask;
+            s_gdkErrorHandler = XSetErrorHandler( embedXError );
+        }
+    }
+
     gdk_window_add_filter( nullptr, holderFilter, nullptr );
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_key_snooper_install( keySnooper, nullptr );
+    G_GNUC_END_IGNORE_DEPRECATIONS
 
     guint mapSignal = g_signal_lookup( "map", GTK_TYPE_WIDGET );
     guint unmapSignal = g_signal_lookup( "unmap", GTK_TYPE_WIDGET );
@@ -295,12 +571,20 @@ void KIPLATFORM::EMBED::Install( const HOOKS& aHooks )
 }
 
 
+void KIPLATFORM::EMBED::TraceLine( const std::string& )
+{
+}
+
+
 uint64_t KIPLATFORM::EMBED::CreateHolder( uint64_t aParent )
 {
 #ifdef GDK_WINDOWING_X11
     Display* display = xDisplay();
 
     if( !display )
+        return 0;
+
+    if( s_lost )
         return 0;
 
     if( s_holder )
@@ -361,7 +645,7 @@ bool KIPLATFORM::EMBED::AttachHolder( uint64_t aHolder, uint64_t aParent )
 #ifdef GDK_WINDOWING_X11
     Display* display = xDisplay();
 
-    if( !display || !aHolder )
+    if( !display || !aHolder || s_lost )
         return false;
 
     Window holder = (Window) aHolder;
@@ -582,6 +866,26 @@ void KIPLATFORM::EMBED::UnmapNative( wxWindow* aFrame )
 }
 
 
+void KIPLATFORM::EMBED::ShowInactive( wxWindow* aFrame )
+{
+    // A prewarmed frame lives in the holder (an X11 child), which the window manager never
+    // activates: Show() as before
+    if( aFrame )
+        aFrame->Show( true );
+}
+
+
+uint64_t KIPLATFORM::EMBED::FocusedWindow()
+{
+    return 0;
+}
+
+
+void KIPLATFORM::EMBED::ReturnFocusFrom( wxWindow*, uint64_t )
+{
+}
+
+
 bool KIPLATFORM::EMBED::HasFocus( wxWindow* aFrame )
 {
 #ifdef GDK_WINDOWING_X11
@@ -676,6 +980,37 @@ void KIPLATFORM::EMBED::SetFrameGeometry( wxWindow* aFrame, int aX, int aY, int 
         return;
 
     aFrame->SetSize( aX, aY, std::max( 1, aWidth ), std::max( 1, aHeight ) );
+
+    // wx skips a move to where it believes the frame already is, and its idea of a frame inside
+    // the holder can be stale; GTK keeps its own requested position and re-applies it when it
+    // configures the window.  Only when the X window is not where it was asked to be (a
+    // prewarmed frame left at its off-screen -30000) set GTK's position and move the X window
+    // too: an unconditional gtk_window_move shifted frames that were already in place.
+#ifdef GDK_WINDOWING_X11
+    Display* display = xDisplay();
+    Window   window = (Window) WindowId( aFrame );
+
+    if( !display || !window )
+        return;
+
+    XSync( display, False );
+
+    Window       root = 0;
+    int          x = 0, y = 0;
+    unsigned int w = 0, h = 0, border = 0, depth = 0;
+
+    if( !XGetGeometry( display, window, &root, &x, &y, &w, &h, &border, &depth ) )
+        return;
+
+    if( x == aX && y == aY )
+        return;
+
+    if( GtkWidget* widget = static_cast<GtkWidget*>( aFrame->GetHandle() ); widget && GTK_IS_WINDOW( widget ) )
+        gtk_window_move( GTK_WINDOW( widget ), aX, aY );
+
+    XMoveResizeWindow( display, window, aX, aY, std::max( 1, aWidth ), std::max( 1, aHeight ) );
+    XFlush( display );
+#endif
 }
 
 
@@ -775,6 +1110,13 @@ bool KIPLATFORM::EMBED::SetPreferDark( int aMode )
 }
 
 
+bool KIPLATFORM::EMBED::PostToMainModal( std::function<void()> /*aFunc*/ )
+{
+    // wx's CallAfter is the only post here
+    return false;
+}
+
+
 bool KIPLATFORM::EMBED::NativeModalTitle( wxString& aTitle )
 {
     GList* toplevels = gtk_window_list_toplevels();
@@ -817,4 +1159,60 @@ void KIPLATFORM::EMBED::MakeTransientFor( wxWindow* aDialog, uint64_t aToplevel 
     if( GTK_IS_WINDOW( widget ) )
         centreOn( GTK_WINDOW( widget ), (Window) aToplevel );
 #endif
+}
+
+
+void KIPLATFORM::EMBED::TraceClick( wxWindow*, bool )
+{
+}
+
+
+void KIPLATFORM::EMBED::YieldActivationToHost( int, int )
+{
+}
+
+
+void KIPLATFORM::EMBED::TakeFocusForClick( wxWindow* aFrame, wxWindow* )
+{
+    TakeFocus( aFrame );
+}
+
+
+bool KIPLATFORM::EMBED::ReleaseStrayCapture( wxWindow* )
+{
+    return false;
+}
+
+
+void KIPLATFORM::EMBED::NoteMainThread()
+{
+}
+
+
+std::string KIPLATFORM::EMBED::MainThreadStack()
+{
+    return {};
+}
+
+
+std::string KIPLATFORM::EMBED::InputState()
+{
+    return {};
+}
+
+
+std::string KIPLATFORM::EMBED::WriteMiniDump( const std::string& )
+{
+    return {};
+}
+
+
+void KIPLATFORM::EMBED::ParkForPrewarm( wxWindow* aFrame, int aWidth, int aHeight )
+{
+    SetFrameGeometry( aFrame, -30000, -30000, aWidth, aHeight );
+}
+
+
+void KIPLATFORM::EMBED::SetHostRect( int, int, int, int, bool, bool )
+{
 }

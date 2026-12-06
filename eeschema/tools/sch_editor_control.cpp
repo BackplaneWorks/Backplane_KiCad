@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <backplane_coedit.h>
 #include <backplane_embed.h>
 #include <backplane_comment.h>
 #include <backplane_comment_sch.h>
@@ -395,6 +396,16 @@ int SCH_EDITOR_CONTROL::Open( const TOOL_EVENT& aEvent )
 
 int SCH_EDITOR_CONTROL::Save( const TOOL_EVENT& aEvent )
 {
+    // Embedded, a save with nothing changed writes nothing: rewriting the files would carry load-time
+    // repairs (instance paths re-keyed to the project's sheet UUID, implied junctions) and a format
+    // upgrade the person never asked for.  Save As still writes.
+    if( BACKPLANE_EMBED::Get().Enabled() && !m_frame->IsContentModified()
+        && !m_frame->Schematic().GetFileName().IsEmpty() )
+    {
+        m_frame->SetStatusText( _( "No changes to save" ) );
+        return 0;
+    }
+
     m_frame->SaveProject();
     return 0;
 }
@@ -582,6 +593,11 @@ int SCH_EDITOR_CONTROL::CrossProbeToPcb( const TOOL_EVENT& aEvent )
 
 int SCH_EDITOR_CONTROL::CommentToBackplane( const TOOL_EVENT& aEvent )
 {
+    // Embedded, the comment key is the host's: it opens its own window and takes the selection
+    // with CommentSelection{capture_only}.  A focused text field never gets here (it types ';').
+    if( BACKPLANE_EMBED::Get().SendCommentKey( m_frame ) )
+        return 0;
+
     if( !BACKPLANE_EMBED::Get().CommentsAvailable() )
         return 0;
 
@@ -1848,22 +1864,14 @@ int SCH_EDITOR_CONTROL::Undo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
 
-    if( m_frame->GetUndoCommandCount() <= 0 )
+    if( !m_frame->HasUndoFor( COEDIT::CurrentActor() ) )
         return 0;
 
     // Inform tools that undo command was issued
     m_toolMgr->ProcessEvent( { TC_MESSAGE, TA_UNDO_REDO_PRE, AS_GLOBAL } );
 
-    // Get the old list
-    PICKED_ITEMS_LIST* undo_list = m_frame->PopCommandFromUndoList();
-
-    wxCHECK( undo_list, 0 );
-
-    m_frame->PutDataInPreviousState( undo_list );
-
-    // Now push the old command to the RedoList
-    undo_list->ReversePickersListOrder();
-    m_frame->PushCommandToRedoList( undo_list );
+    if( !m_frame->UndoRedoForActor( true ) )
+        return 0;
 
     m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
 
@@ -1878,23 +1886,14 @@ int SCH_EDITOR_CONTROL::Redo( const TOOL_EVENT& aEvent )
 {
     wxCHECK( m_frame, 0 );
 
-    if( m_frame->GetRedoCommandCount() == 0 )
+    if( !m_frame->HasRedoFor( COEDIT::CurrentActor() ) )
         return 0;
 
     // Inform tools that undo command was issued
     m_toolMgr->ProcessEvent( { TC_MESSAGE, TA_UNDO_REDO_PRE, AS_GLOBAL } );
 
-    /* Get the old list */
-    PICKED_ITEMS_LIST* list = m_frame->PopCommandFromRedoList();
-
-    wxCHECK( list, 0 );
-
-    /* Redo the command: */
-    m_frame->PutDataInPreviousState( list );
-
-    /* Put the old list in UndoList */
-    list->ReversePickersListOrder();
-    m_frame->PushCommandToUndoList( list );
+    if( !m_frame->UndoRedoForActor( false ) )
+        return 0;
 
     m_toolMgr->GetTool<SCH_SELECTION_TOOL>()->RebuildSelection();
 

@@ -16,6 +16,9 @@
  */
 
 #include <backplane_embed.h>
+#include <backplane_coedit.h>
+#include <json_common.h>
+#include <settings/json_settings.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -24,12 +27,16 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <fmt/format.h>
+#include <wx/thread.h>
 
 #include <wx/app.h>
 #include <wx/dialog.h>
 #include <wx/evtloop.h>
 #include <wx/frame.h>
 #include <wx/log.h>
+#include <wx/minifram.h>
 #include <wx/toplevel.h>
 #include <wx/filename.h>
 #include <wx/time.h>
@@ -47,6 +54,10 @@
 
 #include <dialog_shim.h>
 #include <kiplatform/embed.h>
+
+#if defined( __WXOSX__ ) || defined( __WXMSW__ )
+#include <widgets/ui_common.h>
+#endif
 
 #include <api/common/envelope.pb.h>
 #include <api/backplane/embed.pb.h>
@@ -123,7 +134,9 @@ long xModifiersFor( int aWxModifiers )
 }
 
 
-const int CHORD_MODIFIERS = wxMOD_CONTROL | wxMOD_SHIFT | wxMOD_ALT | wxMOD_META;
+// wxMOD_RAW_CONTROL is the Control key itself: on macOS a separate bit (wxMOD_CONTROL is Cmd
+// there), elsewhere the same as wxMOD_CONTROL
+const int CHORD_MODIFIERS = wxMOD_CONTROL | wxMOD_RAW_CONTROL | wxMOD_SHIFT | wxMOD_ALT | wxMOD_META;
 } // namespace
 
 
@@ -185,21 +198,36 @@ bool BACKPLANE_EMBED::Enable( uint64_t aParent, uint64_t aToplevel )
     hooks.dialog =
             [this]( uint64_t aWindow, bool aMapped, const wxString& aTitle )
             {
-                if( aMapped )
-                {
-                    m_openDialogs[aWindow] = aTitle;
-                    PushEvent( EMBED_EVENT_TYPE::DIALOG_OPENED, {}, aTitle.ToStdString( wxConvUTF8 ) );
-                }
-                else if( m_openDialogs.erase( aWindow ) )
-                {
-                    PushEvent( EMBED_EVENT_TYPE::DIALOG_CLOSED, {}, aTitle.ToStdString( wxConvUTF8 ) );
-                }
+                noteDialog( aWindow, aMapped, aTitle );
             };
     hooks.detached =
             [this]()
             {
                 m_parent = 0;
                 PushEvent( EMBED_EVENT_TYPE::DETACHED, {} );
+            };
+    hooks.windowsLost =
+            [this]()
+            {
+                m_parent = 0;
+
+                // Pending changes go to the autosave now, so the restarted KiCad offers them back
+                std::vector<FRAME_ENTRY> frames = m_frames;
+
+                for( const FRAME_ENTRY& e : frames )
+                {
+                    if( e.ops.flushAutosave )
+                        e.ops.flushAutosave();
+                }
+
+                // GTK and wx keep objects whose native windows the server has destroyed: any of
+                // them can crash the next time it is touched, so the process ends here, before
+                // the main loop reaches them.  Exit code 3 tells the host: windows lost, the
+                // changes are in the autosave; restart KiCad and it offers them back.
+                fprintf( stderr, "kicad embed: windows lost (the host destroyed KiCad's windows); "
+                                 "autosave written, exiting with code 3\n" );
+                fflush( nullptr );
+                std::_Exit( 3 );
             };
     hooks.reparented =
             [this]( uint64_t aParent )
@@ -209,6 +237,104 @@ bool BACKPLANE_EMBED::Enable( uint64_t aParent, uint64_t aToplevel )
                 PushEvent( EMBED_EVENT_TYPE::ATTACHED, {}, std::to_string( aParent ) );
             };
 
+    hooks.focusBlocked =
+            [this]( uint64_t aWindow, std::string& aWhy ) -> bool
+            {
+                if( !m_enabled )
+                    return false;
+
+                for( const FRAME_ENTRY& e : m_frames )
+                {
+                    if( e.window != aWindow )
+                        continue;
+
+                    if( m_prewarming.count( e.frame ) )
+                    {
+                        aWhy = "prewarming";
+                        return true;
+                    }
+
+                    if( !KIPLATFORM::EMBED::IsMapped( e.frame ) )
+                    {
+                        aWhy = "not on screen";
+                        return true;
+                    }
+
+                    return false;
+                }
+
+                return false;
+            };
+    hooks.buildingForPrewarm =
+            [this]( uint64_t aWindow ) -> bool
+            {
+                if( !m_enabled )
+                    return false;
+
+                for( const FRAME_ENTRY& e : m_frames )
+                {
+                    if( e.window == aWindow )
+                        return false;   // registered: focusBlocked decides
+                }
+
+                for( wxWindow* top : wxTopLevelWindows )
+                {
+                    if( KIPLATFORM::EMBED::WindowId( top ) != aWindow )
+                        continue;
+
+                    // Any unregistered, hidden frame (prewarm, Ctrl+E library editor, 3D viewer,
+                    // simulator still in its constructor before registerFrame embeds it) must
+                    // never steal focus or activation into a hidden window.  During a prewarm,
+                    // keep blocking even if ShowWindow flipped IsShown() before registerFrame.
+                    return wxDynamicCast( top, wxFrame ) && !wxDynamicCast( top, wxDialog )
+                           && !wxDynamicCast( top, wxMiniFrame ) && top != m_manager
+                           && ( !m_prewarmOpening.empty() || !top->IsShown() );
+                }
+
+                return false;
+            };
+    hooks.popupKey =
+            [this]( int aKeyCode, int aModifiers, const std::function<void()>& aClosePopup ) -> bool
+            {
+                // A popup of an embedded frame (a menu, a combo box's list) holds the keyboard, so
+                // FilterEvent never sees the key: a host-reserved chord would be lost to the menu.
+                // Close the popup and hand the chord to the host.  Not over a modal dialog: a
+                // dialog keeps every key.
+                // The popup itself runs a nested event loop (wxGTK's PopupMenu), so only real
+                // dialogs count here
+                if( !m_enabled || ModalBlocker( false ) )
+                    return false;
+
+                // The frame the popup belongs to: the focused one, else (a menu may take the
+                // frame's activation while it is up) any embedded frame on show
+                const FRAME_ENTRY* focused = nullptr;
+
+                for( const FRAME_ENTRY& e : m_frames )
+                {
+                    if( e.shown && ( !focused || ( e.focused && !focused->focused ) ) )
+                        focused = &e;
+                }
+
+                if( !focused )
+                    return false;
+
+                int modifiers = aModifiers & CHORD_MODIFIERS;
+
+                for( size_t ii = 0; ii < m_reserved.size(); ++ii )
+                {
+                    if( m_reserved[ii].keyCode != aKeyCode || m_reserved[ii].modifiers != modifiers )
+                        continue;
+
+                    aClosePopup();
+                    postReservedKey( focused->window, ii, aKeyCode, modifiers );
+                    TraceNote( "popup closed for reserved " + m_reserved[ii].text );
+                    return true;
+                }
+
+                return false;
+            };
+
+    KIPLATFORM::EMBED::NoteMainThread();
     KIPLATFORM::EMBED::Install( hooks );
 
     m_holder = KIPLATFORM::EMBED::CreateHolder( aParent );
@@ -224,9 +350,49 @@ bool BACKPLANE_EMBED::Enable( uint64_t aParent, uint64_t aToplevel )
         return false;
 
     m_enabled = true;
+
+    // An embedded frame's geometry is the host pane's: never the person's KiCad's (#1185).
+    JSON_SETTINGS::SetKeepWindowGeometry( true );
+
     m_parent = aParent;
     m_toplevel = aToplevel;
     m_pollTimer.Start( 250 );
+    StartupMark( fmt::format( "embedded; holder created {}", aParent ? "in the host's window" : "parked" ) );
+
+    // Co-editing (docs/backplane/coedit.md): the host hears every change and every notice.
+    COEDIT::SetChangeListener(
+            [this]( const COEDIT::CHANGE& aChange )
+            {
+                nlohmann::json j = { { "seq", aChange.seq },
+                                     { "doc", aChange.doc },
+                                     { "actor", aChange.actor },
+                                     { "description", aChange.description },
+                                     { "created", aChange.created },
+                                     { "modified", aChange.modified },
+                                     { "deleted", aChange.deleted },
+                                     { "rebased", aChange.rebased },
+                                     { "undo", aChange.undo } };
+                PushEvent( EMBED_EVENT_TYPE::DOCUMENT_EDITED, EMBED_FRAME_INFO(), j.dump() );
+            } );
+
+    COEDIT::SetNoticeListener(
+            [this]( const COEDIT::NOTICE& aNotice )
+            {
+                nlohmann::json j = { { "kind", aNotice.kind },
+                                     { "actor", aNotice.actor },
+                                     { "doc", aNotice.doc },
+                                     { "details", nlohmann::json::parse( aNotice.json, nullptr,
+                                                                         false ) } };
+                PushEvent( EMBED_EVENT_TYPE::AGENT_NOTICE, EMBED_FRAME_INFO(), j.dump() );
+            } );
+
+    COEDIT::SetControlListener(
+            [this]( const std::string& aActor, const std::string& aAction, const std::string& aText )
+            {
+                nlohmann::json j = { { "actor", aActor }, { "action", aAction }, { "text", aText } };
+                PushEvent( EMBED_EVENT_TYPE::AGENT_CONTROL, EMBED_FRAME_INFO(), j.dump() );
+            } );
+
     return true;
 }
 
@@ -250,6 +416,24 @@ bool BACKPLANE_EMBED::Attach( uint64_t aParent, uint64_t aToplevel, double aScal
 }
 
 
+bool BACKPLANE_EMBED::FrameHasKeyboard( wxFrame* aFrame ) const
+{
+    return m_enabled && aFrame && KIPLATFORM::EMBED::FrameIsKey( aFrame );
+}
+
+
+bool BACKPLANE_EMBED::WindowsGone() const
+{
+    return m_enabled && KIPLATFORM::EMBED::WindowsGone();
+}
+
+
+bool BACKPLANE_EMBED::CheckWindowsGone() const
+{
+    return m_enabled && KIPLATFORM::EMBED::CheckWindowsGone();
+}
+
+
 EMBED_FRAME_KIND BACKPLANE_EMBED::KindOf( FRAME_T aType )
 {
     switch( aType )
@@ -259,6 +443,8 @@ EMBED_FRAME_KIND BACKPLANE_EMBED::KindOf( FRAME_T aType )
     case FRAME_SCH_SYMBOL_EDITOR: return EMBED_FRAME_KIND::SYMBOL_EDITOR;
     case FRAME_FOOTPRINT_EDITOR: return EMBED_FRAME_KIND::FOOTPRINT_EDITOR;
     case FRAME_PCB_DISPLAY3D:    return EMBED_FRAME_KIND::PCB_3D;
+    case FRAME_GERBER:           return EMBED_FRAME_KIND::GERBVIEW;
+    case FRAME_SIMULATOR:        return EMBED_FRAME_KIND::SIMULATOR;
     default:                     return EMBED_FRAME_KIND::OTHER;
     }
 }
@@ -322,6 +508,56 @@ bool BACKPLANE_EMBED::isUnmanaged( uint64_t aWindow ) const
 }
 
 
+BACKPLANE_EMBED::MODAL_TITLE_SCOPE::MODAL_TITLE_SCOPE( const wxString& aTitle )
+{
+    BACKPLANE_EMBED&            embed = BACKPLANE_EMBED::Get();
+    std::lock_guard<std::mutex> lock( embed.m_modalTitleMutex );
+    m_previous = embed.m_modalTitleFallback;
+    embed.m_modalTitleFallback = aTitle;
+}
+
+
+BACKPLANE_EMBED::MODAL_TITLE_SCOPE::~MODAL_TITLE_SCOPE()
+{
+    BACKPLANE_EMBED&            embed = BACKPLANE_EMBED::Get();
+    std::lock_guard<std::mutex> lock( embed.m_modalTitleMutex );
+    embed.m_modalTitleFallback = m_previous;
+}
+
+
+wxString BACKPLANE_EMBED::modalTitleFallback() const
+{
+    std::lock_guard<std::mutex> lock( m_modalTitleMutex );
+    return m_modalTitleFallback.Clone();
+}
+
+
+void BACKPLANE_EMBED::noteDialog( uint64_t aWindow, bool aMapped, const wxString& aTitle )
+{
+    if( aMapped )
+    {
+        if( m_openDialogs.count( aWindow ) )
+            return;
+
+        // An untitled native modal (macOS NSAlert) takes the title its caller gave it
+        wxString title = aTitle.IsEmpty() ? modalTitleFallback() : aTitle;
+        m_openDialogs[aWindow] = title;
+        PushEvent( EMBED_EVENT_TYPE::DIALOG_OPENED, {}, title.ToStdString( wxConvUTF8 ) );
+    }
+    else
+    {
+        auto it = m_openDialogs.find( aWindow );
+
+        if( it == m_openDialogs.end() )
+            return;
+
+        wxString title = aTitle.IsEmpty() ? it->second : aTitle;
+        m_openDialogs.erase( it );
+        PushEvent( EMBED_EVENT_TYPE::DIALOG_CLOSED, {}, title.ToStdString( wxConvUTF8 ) );
+    }
+}
+
+
 EMBED_FRAME_INFO BACKPLANE_EMBED::info( const FRAME_ENTRY& aEntry ) const
 {
     EMBED_FRAME_INFO result;
@@ -331,7 +567,9 @@ EMBED_FRAME_INFO BACKPLANE_EMBED::info( const FRAME_ENTRY& aEntry ) const
     result.minHeight = aEntry.minHeight;
     result.frameName = aEntry.frame->GetName();
     result.title = aEntry.frame->GetTitle();
-    result.shown = aEntry.frame->IsShown() && KIPLATFORM::EMBED::IsMapped( aEntry.frame );
+    // A frame being prewarmed off-screen is shown to the toolkit, not to anyone
+    result.shown = aEntry.frame->IsShown() && KIPLATFORM::EMBED::IsMapped( aEntry.frame )
+                   && !m_prewarming.count( aEntry.frame );
     result.focused = result.shown && KIPLATFORM::EMBED::HasFocus( aEntry.frame );
     result.realized = aEntry.frame->IsShown() && !m_prewarming.count( aEntry.frame );
 
@@ -341,7 +579,135 @@ EMBED_FRAME_INFO BACKPLANE_EMBED::info( const FRAME_ENTRY& aEntry ) const
     if( aEntry.ops.modified )
         result.modified = aEntry.ops.modified();
 
+    if( aEntry.ops.libId )
+        result.libId = aEntry.ops.libId();
+
+    if( aEntry.ops.files )
+        result.files = aEntry.ops.files();
+
+    if( aEntry.canvasInput.time_since_epoch().count() != 0 )
+    {
+        result.canvasInputAgoMs = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - aEntry.canvasInput ).count() );
+    }
+
+    if( aEntry.ops.toolBusy )
+        result.toolBusy = aEntry.ops.toolBusy( result.toolName );
+
     return result;
+}
+
+
+void BACKPLANE_EMBED::noteCanvasInput( wxEvent& aEvent, wxEventType aType )
+{
+    bool button = aType == wxEVT_LEFT_DOWN || aType == wxEVT_LEFT_UP || aType == wxEVT_RIGHT_DOWN
+                  || aType == wxEVT_RIGHT_UP || aType == wxEVT_MIDDLE_DOWN || aType == wxEVT_MIDDLE_UP
+                  || aType == wxEVT_AUX1_DOWN || aType == wxEVT_AUX1_UP || aType == wxEVT_AUX2_DOWN
+                  || aType == wxEVT_AUX2_UP || aType == wxEVT_LEFT_DCLICK || aType == wxEVT_MIDDLE_DCLICK
+                  || aType == wxEVT_RIGHT_DCLICK;
+    bool wheel = aType == wxEVT_MOUSEWHEEL;
+    bool drag = aType == wxEVT_MOTION && static_cast<wxMouseEvent&>( aEvent ).ButtonIsDown( wxMOUSE_BTN_ANY );
+    bool key = aType == wxEVT_KEY_DOWN || aType == wxEVT_CHAR_HOOK;
+
+    // Hovering is not input: it must not hold the host's checks back forever
+    if( !button && !wheel && !drag && !key )
+        return;
+
+    wxWindow* window = wxDynamicCast( aEvent.GetEventObject(), wxWindow );
+
+    if( !window )
+        return;
+
+    wxFrame* frame = wxDynamicCast( wxGetTopLevelParent( window ), wxFrame );
+
+    if( !frame )
+        return;
+
+    FRAME_ENTRY* e = entry( frame );
+    wxWindow*    canvas = e && e->ops.canvas ? e->ops.canvas() : nullptr;
+
+    if( !canvas )
+        return;
+
+    for( wxWindow* w = window; w && w != frame; w = w->GetParent() )
+    {
+        if( w == canvas )
+        {
+            e->canvasInput = std::chrono::steady_clock::now();
+            return;
+        }
+    }
+}
+
+
+std::optional<std::string> BACKPLANE_EMBED::CanvasInUse( wxFrame* aFrame, uint64_t aMinIdleMs,
+                                                         wxFrame* aAlsoTool ) const
+{
+    if( !m_enabled || aMinIdleMs == 0 )
+        return std::nullopt;
+
+    auto describe = []( const FRAME_ENTRY& aEntry ) -> std::string
+                    {
+                        switch( aEntry.kind )
+                        {
+                        case EMBED_FRAME_KIND::PCB: return "the PCB editor";
+                        case EMBED_FRAME_KIND::SCH: return "the schematic editor";
+                        default: return aEntry.frame->GetName().ToStdString( wxConvUTF8 );
+                        }
+                    };
+
+    const FRAME_ENTRY* checked = aFrame ? entry( aFrame ) : nullptr;
+
+    if( checked )
+    {
+        EMBED_FRAME_INFO state = info( *checked );
+
+        if( state.canvasInputAgoMs < aMinIdleMs || state.toolBusy )
+        {
+            std::string why = "canvas in use: " + describe( *checked );
+
+            if( state.canvasInputAgoMs < aMinIdleMs )
+                why += ", input " + std::to_string( state.canvasInputAgoMs ) + " ms ago";
+
+            if( state.toolBusy )
+                why += ", tool " + ( state.toolName.empty() ? std::string( "?" ) : state.toolName ) + " busy";
+
+            return why;
+        }
+    }
+
+    // One UI thread serves every editor: a check started while the person drags, wheels or types
+    // on another embedded canvas (the schematic panned while the board's DRC and its parity run)
+    // stalls that gesture just the same.
+    for( const FRAME_ENTRY& e : m_frames )
+    {
+        if( &e == checked || !e.frame || e.canvasInput.time_since_epoch().count() == 0 )
+            continue;
+
+        uint64_t ago = static_cast<uint64_t>( std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - e.canvasInput ).count() );
+
+        if( ago < aMinIdleMs )
+            return "canvas in use: " + describe( e ) + ", input " + std::to_string( ago ) + " ms ago";
+    }
+
+    if( const FRAME_ENTRY* e = aAlsoTool ? entry( aAlsoTool ) : nullptr )
+    {
+        std::string name;
+
+        if( e->ops.toolBusy && e->ops.toolBusy( name ) )
+            return "canvas in use: " + describe( *e ) + ", tool " + ( name.empty() ? "?" : name ) + " busy";
+    }
+
+    return std::nullopt;
+}
+
+
+wxWindow* BACKPLANE_EMBED::Canvas( wxFrame* aFrame ) const
+{
+    const FRAME_ENTRY* e = aFrame ? entry( aFrame ) : nullptr;
+    return e && e->ops.canvas ? e->ops.canvas() : nullptr;
 }
 
 
@@ -483,18 +849,57 @@ std::optional<bool> BACKPLANE_EMBED::OnFrameShow( wxFrame* aFrame, FRAME_T aType
     }
 
 
-    if( aShow && !aFrame->IsShown() && m_showAllowed == 0 && ( m_reloading > 0 || m_quietShowRequests > 0 ) )
+    // On screen means shown and mapped: a prewarmed frame stays shown to the toolkit but is
+    // unmapped natively, so KiCad's Show() on it is still a request for the host
+    bool onScreen = aFrame->IsShown() && KIPLATFORM::EMBED::IsMapped( aFrame );
+
+    if( aShow && !onScreen && m_prewarming.count( aFrame ) )
+        return std::nullopt;   // the prewarm's own off-screen show
+
+    if( aShow && !onScreen && m_showAllowed == 0 && ( m_reloading > 0 || m_quietShowRequests > 0 ) )
         return false;   // a reload or a prewarm re-shows its frame; the host's choice stands
 
-    if( aShow && !aFrame->IsShown() && m_showAllowed == 0 )
+    if( aShow && !onScreen && m_showAllowed == 0 )
     {
         // KiCad asked for a hidden frame (Edit Symbol, the 3D viewer, the second Show() of the
         // library editors...).  The host decides whether and where it appears.
-        PushEvent( EMBED_EVENT_TYPE::SHOW_REQUESTED, info( *e ) );
+        PushEvent( EMBED_EVENT_TYPE::SHOW_REQUESTED, info( *e ), COEDIT::CurrentActor() );
+        editorRequested( *e );
         return false;
     }
 
     return std::nullopt;
+}
+
+
+void BACKPLANE_EMBED::editorRequested( const FRAME_ENTRY& aEntry )
+{
+    if( aEntry.kind != EMBED_FRAME_KIND::FOOTPRINT_EDITOR && aEntry.kind != EMBED_FRAME_KIND::SYMBOL_EDITOR )
+        return;
+
+    // One per request (KiCad may show and raise for the same one); the item is loaded once the
+    // call that raised or showed the frame returns
+    FRAME_ENTRY* pending = entry( aEntry.frame );
+
+    if( !pending || pending->editorRequestPending )
+        return;
+
+    pending->editorRequestPending = true;
+    wxWeakRef<wxFrame> weak( aEntry.frame );
+    std::string        actor = COEDIT::CurrentActor();   // posted later, outside the request
+
+    wxTheApp->CallAfter(
+            [this, weak, actor]()
+            {
+                if( wxFrame* frame = weak.get() )
+                {
+                    if( FRAME_ENTRY* e = entry( frame ) )
+                    {
+                        e->editorRequestPending = false;
+                        PushEvent( EMBED_EVENT_TYPE::EDITOR_REQUESTED, info( *e ), actor );
+                    }
+                }
+            } );
 }
 
 
@@ -520,8 +925,23 @@ bool BACKPLANE_EMBED::OnFrameRaise( wxFrame* aFrame, FRAME_T aType, bool aIsModa
         e = entry( aFrame );
     }
 
-    if( !aFrame->IsShown() && m_showAllowed == 0 && m_quietShowRequests == 0 && m_reloading == 0 )
-        PushEvent( EMBED_EVENT_TYPE::SHOW_REQUESTED, info( *e ) );
+    // As in OnFrameShow: a prewarmed frame is shown to the toolkit but not on screen
+    bool onScreen = aFrame->IsShown() && KIPLATFORM::EMBED::IsMapped( aFrame );
+
+    if( m_prewarming.count( aFrame ) )
+    {
+        // its own off-screen paint: nobody asked
+    }
+    else if( !onScreen && m_showAllowed == 0 && m_quietShowRequests == 0 && m_reloading == 0 )
+    {
+        PushEvent( EMBED_EVENT_TYPE::SHOW_REQUESTED, info( *e ), COEDIT::CurrentActor() );
+        editorRequested( *e );
+    }
+    else if( onScreen && m_showAllowed == 0 && m_quietShowRequests == 0 && m_reloading == 0 )
+    {
+        // Brought up again (Open Footprint on another footprint): the host shows its tab
+        editorRequested( *e );
+    }
 
     return true;
 }
@@ -547,6 +967,9 @@ void BACKPLANE_EMBED::OnFrameDestroyed( wxFrame* aFrame )
     closed.title = it->title;
     closed.document = it->document;
     closed.frameName = aFrame->GetName();
+
+    if( it->awaitDrawn )
+        m_awaitingDrawn--;
 
     m_frames.erase( it );
     m_conflicts.erase( aFrame );
@@ -581,6 +1004,12 @@ bool BACKPLANE_EMBED::ShowEmbedded( wxFrame* aFrame, bool aShow )
     TRACE_SCOPE trace( std::string( aShow ? "embed:show@" : "embed:hide@" )
                        + aFrame->GetName().ToStdString( wxConvUTF8 ) );
 
+    if( static bool firstShow = true; aShow && firstShow )
+    {
+        firstShow = false;
+        StartupMark( "first frame shown: " + aFrame->GetName().ToStdString( wxConvUTF8 ) );
+    }
+
     if( aShow )
         EndPrewarm( aFrame );
 
@@ -589,6 +1018,30 @@ bool BACKPLANE_EMBED::ShowEmbedded( wxFrame* aFrame, bool aShow )
     // The host may have unmapped it itself (a local tab switch); wx still thinks it shown
     if( aShow )
         KIPLATFORM::EMBED::EnsureMapped( aFrame );
+
+    // ET_FRAME_DRAWN follows its canvas's first redraw on screen (CanvasDrawn)
+    if( FRAME_ENTRY* e = entry( aFrame ) )
+    {
+        if( aShow != e->awaitDrawn )
+            m_awaitingDrawn += aShow ? 1 : -1;
+
+        e->awaitDrawn = aShow;
+        e->shownAt = std::chrono::steady_clock::now();
+    }
+
+    // A frame first laid out at another size (its default, or the parked holder's) and resized
+    // natively while hidden can keep that layout: on Windows the canvas stayed a narrow column
+    // with a toolbar mid-pane.  Lay it out again whenever it is shown at a new size; an
+    // unchanged size (every later tab switch) costs nothing.
+    if( FRAME_ENTRY* e = entry( aFrame ); aShow && e && aFrame->GetSize() != e->shownSize )
+    {
+        e->shownSize = aFrame->GetSize();
+        aFrame->SendSizeEvent();
+    }
+
+    // Side panels for this width, before the first paint at it
+    if( FRAME_ENTRY* e = entry( aFrame ); aShow && e && e->ops.autoPanels )
+        e->ops.autoPanels();
 
     return true;
 }
@@ -680,6 +1133,8 @@ bool BACKPLANE_EMBED::ParseChord( const std::string& aChord, int& aModifiers, in
 
         if( mod == "ctrl" || mod == "control" || mod == "cmd" )
             aModifiers |= wxMOD_CONTROL;
+        else if( mod == "rawctrl" )
+            aModifiers |= wxMOD_RAW_CONTROL;   // macOS: the Control key, not Cmd (embed-raw-ctrl)
         else if( mod == "shift" )
             aModifiers |= wxMOD_SHIFT;
         else if( mod == "alt" || mod == "option" )
@@ -747,6 +1202,24 @@ bool BACKPLANE_EMBED::SetReservedKeys( const std::vector<std::string>& aChords, 
 }
 
 
+bool BACKPLANE_EMBED::SendCommentKey( const wxFrame* aFrame )
+{
+    if( !aFrame || !m_parent || !IsEmbedded( aFrame ) )
+        return false;
+
+    const FRAME_ENTRY* e = entry( aFrame );
+
+#ifdef __WXOSX__
+    // No container window to post to: an event (embed-reserved-key-event)
+    PushReservedKey( e ? e->window : 0, static_cast<int>( COMMENT_KEY_INDEX ), ';', 0, std::string() );
+#else
+    long data[5] = { static_cast<long>( e ? e->window : 0 ), keysymFor( ';' ), 0, COMMENT_KEY_INDEX, 1 };
+    KIPLATFORM::EMBED::SendHostMessage( m_parent, KEY_ATOM, KEY_WM_APP_OFFSET, data );
+#endif
+    return true;
+}
+
+
 std::vector<std::string> BACKPLANE_EMBED::ReservedKeys() const
 {
     std::vector<std::string> result;
@@ -758,8 +1231,29 @@ std::vector<std::string> BACKPLANE_EMBED::ReservedKeys() const
 }
 
 
+void BACKPLANE_EMBED::postReservedKey( uint64_t aWindow, size_t aIndex, int aKeyCode, int aModifiers )
+{
+#ifdef __WXOSX__
+    // KiCad, the active app, consents and brings the host forward for the person's chord (#1399)
+    KIPLATFORM::EMBED::YieldActivationToHost( aKeyCode, aModifiers );
+    PushReservedKey( aWindow, static_cast<int>( aIndex ), aKeyCode, aModifiers,
+                     aIndex < m_reserved.size() ? m_reserved[aIndex].text : std::string() );
+    return;
+#endif
+
+    long data[5] = { static_cast<long>( aWindow ), keysymFor( aKeyCode ), xModifiersFor( aModifiers ),
+                     static_cast<long>( aIndex ), 1 };
+    KIPLATFORM::EMBED::SendHostMessage( m_parent, KEY_ATOM, KEY_WM_APP_OFFSET, data );
+}
+
+
 void BACKPLANE_EMBED::sendFocusMessage( wxFrame* aFrame )
 {
+#ifdef __WXOSX__
+    // No container window to post _BACKPLANE_FOCUS to: ET_FOCUS_IN covers it
+    return;
+#endif
+
     const FRAME_ENTRY* e = entry( aFrame );
 
     if( !e )
@@ -833,6 +1327,27 @@ int BACKPLANE_EMBED::FilterEvent( wxEvent& aEvent )
     if( !m_enabled )
         return -1;
 
+    noteCanvasInput( aEvent, type );
+
+#ifdef __WXMSW__
+    // A wx dialog shown or hidden (DIALOG_SHIM, KIDIALOG): the same ET_DIALOG_OPENED/CLOSED the
+    // toolkit hook gives on Linux, so the host can name what holds KiCad up.  Native modals (the
+    // TaskDialog message boxes, file dialogs) come from the port's CBT hook.  Keyed by HWND, so a
+    // dialog both paths see is said once.
+    if( type == wxEVT_SHOW || type == wxEVT_DESTROY )
+    {
+        if( wxDialog* dialog = wxDynamicCast( aEvent.GetEventObject(), wxDialog ) )
+        {
+            bool shown = type == wxEVT_SHOW && static_cast<wxShowEvent&>( aEvent ).IsShown();
+
+            if( uint64_t id = KIPLATFORM::EMBED::WindowId( dialog ) )
+                noteDialog( id, shown, dialog->GetTitle() );
+        }
+
+        return -1;
+    }
+#endif
+
     bool buttonDown = type == wxEVT_LEFT_DOWN || type == wxEVT_RIGHT_DOWN
                       || type == wxEVT_MIDDLE_DOWN || type == wxEVT_AUX1_DOWN
                       || type == wxEVT_AUX2_DOWN;
@@ -857,11 +1372,57 @@ int BACKPLANE_EMBED::FilterEvent( wxEvent& aEvent )
     {
         // No window manager hands an embedded frame the keyboard on a click, so take it.  The
         // click itself still goes to KiCad.
-        if( !KIPLATFORM::EMBED::HasFocus( frame ) )
+        bool hasFocus = KIPLATFORM::EMBED::HasFocus( frame );
+        KIPLATFORM::EMBED::TraceClick( frame, hasFocus );   // #1198 diagnosis: trace only
+
+        if( !hasFocus )
         {
-            KIPLATFORM::EMBED::TakeFocus( frame );
+            KIPLATFORM::EMBED::TakeFocusForClick( frame, window );
             sendFocusMessage( frame );
         }
+
+        // And to the canvas clicked, inside the frame: KiCad's hotkeys are served by the canvas's
+        // tool dispatcher.  With the keyboard left on the frame only menu accelerators act, and an
+        // accelerator whose item was last updated insensitive (Redo after the undo that enabled
+        // it) does nothing.
+        const FRAME_ENTRY* fe = entry( frame );
+        wxWindow*          canvas = fe && fe->ops.canvas ? fe->ops.canvas() : nullptr;
+
+        for( wxWindow* w = window; canvas && w && w != frame; w = w->GetParent() )
+        {
+            if( w == canvas )
+            {
+#ifdef __WXMSW__
+                // The keyboard lives on the GAL's own window, a wxGLCanvas child of the draw
+                // panel (OPENGL_GAL).  Focus already there, or anywhere inside the panel, stays:
+                // moving it to the panel took it off the GL canvas, and wxMSW passed it on to a
+                // button, so no hotkey fired after the first click (Carbon, batch 12).  Otherwise
+                // it goes to the window clicked, the GL canvas.
+                wxWindow* focus = wxWindow::FindFocus();
+
+                if( focus != canvas && !( focus && canvas->IsDescendant( focus ) ) )
+                {
+                    wxWindow* target = window->AcceptsFocus() ? window : canvas;
+                    target->SetFocus();
+                }
+#else
+                if( wxWindow::FindFocus() != canvas )
+                    canvas->SetFocus();
+#endif
+
+                break;
+            }
+        }
+
+        // Once KiCad has handled the click, nothing may leave the frame holding the mouse
+        // (Windows: the next right click then never reaches the canvas)
+        wxWeakRef<wxFrame> weak( frame );
+        wxTheApp->CallAfter(
+                [weak]()
+                {
+                    if( wxFrame* f = weak.get() )
+                        KIPLATFORM::EMBED::ReleaseStrayCapture( f );
+                } );
 
         return -1;
     }
@@ -889,19 +1450,65 @@ int BACKPLANE_EMBED::FilterEvent( wxEvent& aEvent )
         if( type == wxEVT_CHAR_HOOK )
         {
             const FRAME_ENTRY* e = entry( frame );
-            long data[5] = { static_cast<long>( e ? e->window : 0 ), keysymFor( code ),
-                             xModifiersFor( modifiers ), static_cast<long>( ii ), 1 };
-            KIPLATFORM::EMBED::SendHostMessage( m_parent, KEY_ATOM, KEY_WM_APP_OFFSET, data );
+            postReservedKey( e ? e->window : 0, ii, code, modifiers );
         }
 
         return wxEventFilter::Event_Processed;
     }
 
+#ifdef __WXOSX__
+    // Cmd+O would open another document inside the embedded editor (its hotkey, now that Cmd
+    // chords reach the canvas): the host owns which document is open, so the key does nothing,
+    // as Cmd+Q does (EDA_BASE_FRAME::OnCharHook).
+    if( type == wxEVT_CHAR_HOOK && code == 'O' && modifiers == wxMOD_CONTROL )
+        return wxEventFilter::Event_Processed;
+
+    // Cmd+W closes the embedded editor (the decided behaviour; the pane follows to View) through
+    // the frame's own File > Close, before any hotkey: on a Mac, AppKit gives the menu's key
+    // equivalents first claim, so stock KiCad never let a canvas hotkey (the router's Ctrl+W
+    // corner mode) take it.  The save prompt and ET_FRAME_CLOSED follow; a text field keeps it.
+    if( type == wxEVT_CHAR_HOOK && code == 'W' && modifiers == wxMOD_CONTROL
+        && !KIUI::IsInputControlFocused( window ) && frame->ProcessCommand( wxID_CLOSE ) )
+    {
+        return wxEventFilter::Event_Processed;
+    }
+
+    // On a Mac, Backspace (the key marked delete) deletes the selection: stock KiCad gets that
+    // from Edit > Delete, whose Del accelerator AppKit puts on that key, ahead of any hotkey.  An
+    // embedded frame has no menu bar of its own (the port hands the key to wx before AppKit's
+    // menus see it), so it runs Delete here, as that menu item would.  While an interactive tool
+    // is running (drawing a shape, routing) the key goes on to the tool's hotkeys as before, so
+    // Backspace still takes back a point or a segment; a text field gets it as text.
+    if( type == wxEVT_CHAR_HOOK && code == WXK_BACK && modifiers == 0
+        && !KIUI::IsInputControlFocused( window ) )
+    {
+        const FRAME_ENTRY* e = entry( frame );
+
+        if( e && e->ops.busy && !e->ops.busy() && e->ops.runAction
+            && e->ops.runAction( "common.Interactive.delete" ) )
+        {
+            return wxEventFilter::Event_Processed;
+        }
+    }
+#endif
+
+#ifdef __WXMSW__
+    // Ctrl+W closes the embedded editor, as on Linux and macOS.  Stock KiCad on Windows gives
+    // File > Close no accelerator (ACTION_MENU::AddClose; Ctrl+F4 is the platform's), so the key
+    // did nothing.  It runs the frame's own File > Close item, as the menu would: the save
+    // prompt and ET_FRAME_CLOSED follow.  A text field keeps the key.
+    if( type == wxEVT_CHAR_HOOK && code == 'W' && modifiers == wxMOD_CONTROL
+        && !KIUI::IsInputControlFocused( window ) && frame->ProcessCommand( wxID_CLOSE ) )
+    {
+        return wxEventFilter::Event_Processed;
+    }
+#endif
+
     return -1;
 }
 
 
-std::optional<wxString> BACKPLANE_EMBED::ModalBlocker()
+std::optional<wxString> BACKPLANE_EMBED::ModalBlocker( bool aNestedLoops )
 {
     if( !wxTheApp )
         return std::nullopt;
@@ -926,7 +1533,15 @@ std::optional<wxString> BACKPLANE_EMBED::ModalBlocker()
     wxString nativeTitle;
 
     if( KIPLATFORM::EMBED::NativeModalTitle( nativeTitle ) )
+    {
+        if( nativeTitle.IsEmpty() )
+            nativeTitle = Get().modalTitleFallback();
+
         return nativeTitle;
+    }
+
+    if( !aNestedLoops )
+        return std::nullopt;
 
     // A modal frame (a chooser) runs its own event loop.
     wxEventLoopBase* active = wxEventLoopBase::GetActive();
@@ -969,12 +1584,19 @@ void BACKPLANE_EMBED::onPoll( wxTimerEvent& )
 
         bool     shown = e.frame->IsShown() && KIPLATFORM::EMBED::IsMapped( e.frame );
 
+        // A capture the frame itself kept after a click (Windows) is let go within a poll
+        if( shown )
+            KIPLATFORM::EMBED::ReleaseStrayCapture( e.frame );
+
         if( shown != e.shown )
         {
             e.shown = shown;
             PushEvent( shown ? EMBED_EVENT_TYPE::FRAME_SHOWN : EMBED_EVENT_TYPE::FRAME_HIDDEN,
                        info( e ) );
         }
+
+        if( shown && e.ops.autoPanels )
+            e.ops.autoPanels();
 
         if( title != e.title )
         {
@@ -1018,9 +1640,54 @@ void BACKPLANE_EMBED::PushEvent( EMBED_EVENT_TYPE aType, const EMBED_FRAME_INFO&
 }
 
 
+void BACKPLANE_EMBED::PushReservedKey( uint64_t aWindow, int aIndex, int aKeyCode, int aModifiers,
+                                       const std::string& aChord )
+{
+    {
+        std::lock_guard<std::mutex> lock( m_eventMutex );
+
+        EMBED_EVENT event;
+        event.seq = m_nextSeq++;
+        event.type = EMBED_EVENT_TYPE::RESERVED_KEY;
+        event.keyIndex = aIndex;
+        event.keyCode = aKeyCode;
+        event.keyModifiers = aModifiers;
+        event.keyWindow = aWindow;
+        event.keyChord = aChord;
+
+        for( const FRAME_ENTRY& e : m_frames )
+        {
+            if( e.window == aWindow )
+                event.frame = info( e );
+        }
+
+        m_events.push_back( event );
+
+        while( m_events.size() > MAX_EVENTS )
+            m_events.pop_front();
+    }
+
+    m_eventCv.notify_all();
+}
+
+
+void BACKPLANE_EMBED::NotifyQuit()
+{
+    if( m_quitNotified )
+        return;
+
+    m_quitNotified = true;
+    PushEvent( EMBED_EVENT_TYPE::QUIT_REQUESTED, {}, m_hostClosing ? "host" : "" );
+}
+
+
 uint64_t BACKPLANE_EMBED::NextEvents( uint64_t aSince, int aWaitMs, size_t aMax,
                                       std::vector<EMBED_EVENT>& aEvents, bool& aLost )
 {
+    m_lastPollMs.store( std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch() )
+                                .count() );
+
     std::unique_lock<std::mutex> lock( m_eventMutex );
 
     auto ready = [&]()
@@ -1085,6 +1752,7 @@ bool BACKPLANE_EMBED::StartEventServer( const std::string& aUrl, const std::stri
     }
 
     nng_socket_set_ms( socket, NNG_OPT_RECVTIMEO, 500 );
+    nng_socket_set_ms( socket, NNG_OPT_SENDTIMEO, 500 );  // a reader gone quiet cannot hold the event thread (and its join at exit)
 
     if( nng_listener_start( listener, 0 ) != 0 )
     {
@@ -1105,7 +1773,13 @@ void BACKPLANE_EMBED::StopEventServer()
     if( !m_eventThread.joinable() )
         return;
 
-    m_eventShutdown.store( true );
+    // the flag under the waiters' own lock (NextEvents tests it under m_eventMutex), then the wake-up: stored outside the lock, a waiter
+    // between its test and its wait missed the notify and slept out its wait_for (up to 60 s) before the join could end
+    {
+        std::lock_guard<std::mutex> lock( m_eventMutex );
+        m_eventShutdown.store( true );
+    }
+
     m_eventCv.notify_all();
     m_eventThread.join();
     nng_close( s_eventSocket );
@@ -1136,18 +1810,48 @@ void BACKPLANE_EMBED::eventServerThread()
         ApiResponse response;
         response.mutable_header()->set_kicad_token( s_eventToken );
 
-        kiapi::backplane::embed::NextEvents poll;
+        kiapi::backplane::embed::NextEvents      poll;
+        kiapi::backplane::embed::CancelProgress  cancel;
+        kiapi::backplane::embed::SetHostGeometry geometry;
 
         if( !parsed )
         {
             response.mutable_status()->set_status( ApiStatusCode::AS_BAD_REQUEST );
             response.mutable_status()->set_error_message( "request could not be parsed" );
         }
+        else if( request.message().UnpackTo( &cancel ) )
+        {
+            // Also here: a job started by an API request (a ShowFrame that loads a board) keeps
+            // the main socket waiting for that request's reply, so a cancel can only come here.
+            if( RequestCancel( cancel.id() ) )
+            {
+                kiapi::backplane::embed::CancelProgressResponse reply;
+                reply.set_cancelling( true );
+                response.mutable_status()->set_status( ApiStatusCode::AS_OK );
+                response.mutable_message()->PackFrom( reply );
+            }
+            else
+            {
+                response.mutable_status()->set_status( ApiStatusCode::AS_BAD_REQUEST );
+                response.mutable_status()->set_error_message(
+                        "no running cancellable job with that id" );
+            }
+        }
+        else if( request.message().UnpackTo( &geometry ) )
+        {
+            // Not on this thread: windows are the UI thread's.  Replied at once; the move runs at
+            // the UI thread's next event (a busy UI thread still delays it)
+            SetHostGeometryLater( geometry.x(), geometry.y(), geometry.width(), geometry.height(),
+                                  geometry.visible(), geometry.raise() );
+            response.mutable_status()->set_status( ApiStatusCode::AS_OK );
+            response.mutable_message()->PackFrom( kiapi::backplane::embed::SetHostGeometryResponse() );
+        }
         else if( !request.message().UnpackTo( &poll ) )
         {
             response.mutable_status()->set_status( ApiStatusCode::AS_UNHANDLED );
             response.mutable_status()->set_error_message(
-                    "this socket serves only kiapi.backplane.embed.NextEvents" );
+                    "this socket serves only kiapi.backplane.embed.NextEvents, CancelProgress and "
+                    "SetHostGeometry" );
         }
         else
         {
@@ -1186,6 +1890,9 @@ const wxString BACKPLANE_EMBED::COLOR_THEME_DARK = wxS( "_builtin_backplane_dark
 
 wxString BACKPLANE_EMBED::ColorThemeOverride() const
 {
+    if( !m_colorThemeOverride.IsEmpty() )
+        return m_colorThemeOverride;
+
     switch( m_theme )
     {
     case EMBED_THEME::LIGHT_MODE: return wxS( "_builtin_default" );
@@ -1195,9 +1902,10 @@ wxString BACKPLANE_EMBED::ColorThemeOverride() const
 }
 
 
-void BACKPLANE_EMBED::SetTheme( EMBED_THEME aTheme, bool aRefresh )
+void BACKPLANE_EMBED::SetTheme( EMBED_THEME aTheme, bool aRefresh, const wxString& aColorTheme )
 {
     m_theme = aTheme;
+    m_colorThemeOverride = aColorTheme;
     m_gtkDark = KIPLATFORM::EMBED::SetPreferDark( static_cast<int>( aTheme ) );
 
     if( !aRefresh )
@@ -1220,6 +1928,25 @@ void BACKPLANE_EMBED::SetTheme( EMBED_THEME aTheme, bool aRefresh )
 
     if( m_managerOps.settingsChanged )
         m_managerOps.settingsChanged();
+
+    // Repaint what is on screen now, after the frames have taken the new colours (some of that
+    // is deferred to the event loop).  GTK restyles and repaints mapped windows itself; on Windows
+    // a frame the host keeps shown by its own map got no paint until its next show.
+    if( wxTheApp )
+    {
+        wxTheApp->CallAfter(
+                [this]()
+                {
+                    for( wxFrame* frame : Frames() )
+                    {
+                        if( frame->IsShown() && KIPLATFORM::EMBED::IsMapped( frame ) )
+                        {
+                            frame->Refresh();
+                            frame->Update();
+                        }
+                    }
+                } );
+    }
 
     PushEvent( EMBED_EVENT_TYPE::THEME_CHANGED, {},
                aTheme == EMBED_THEME::DARK_MODE ? "dark" : aTheme == EMBED_THEME::LIGHT_MODE ? "light" : "kicad" );
@@ -1284,7 +2011,8 @@ std::string fileSignature( const wxString& aPath )
     if( ec )
         return std::string();
 
-    return std::to_string( time.time_since_epoch().count() ) + ":" + std::to_string( size );
+    // libc++'s file_clock counts in __int128, which std::to_string has no overload for
+    return std::to_string( static_cast<long long>( time.time_since_epoch().count() ) ) + ":" + std::to_string( size );
 }
 
 
@@ -1419,6 +2147,17 @@ void BACKPLANE_EMBED::pollFiles()
 
     // Copy: a reload can open or close frames.
     std::vector<wxFrame*> frames = Frames();
+
+    // Project settings and custom rules written by another process merge into the open editor
+    // (not under a dialog, which may be editing them; its own save merges).
+    if( !ModalBlocker() )
+    {
+        for( wxFrame* frame : frames )
+        {
+            if( const FRAME_ENTRY* e = entry( frame ); e && e->ops.syncSideFiles )
+                e->ops.syncSideFiles();
+        }
+    }
 
     for( wxFrame* frame : frames )
     {
@@ -1662,6 +2401,47 @@ std::string jsonEscape( const std::string& aText )
 } // namespace
 
 
+namespace
+{
+/// The process's start, as near as a static initializer of kicommon gets
+const std::chrono::steady_clock::time_point s_processStart = std::chrono::steady_clock::now();
+}
+
+
+void BACKPLANE_EMBED::StartupMark( const std::string& aWhat )
+{
+    double ms = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now()
+                                                           - s_processStart ).count();
+    std::string line = fmt::format( "startup +{:.0f} ms: {}", ms, aWhat );
+
+    {
+        std::lock_guard<std::mutex> lock( m_markMutex );
+        m_lastMark = line;
+    }
+
+    if( m_enabled || !m_apiSocket.empty() )
+    {
+        fprintf( stderr, "kicad embed %s\n", line.c_str() );
+        fflush( stderr );
+    }
+
+    KIPLATFORM::EMBED::TraceLine( line );
+
+    if( m_traceFile )
+    {
+        fprintf( m_traceFile, "{\"kind\":\"mark\",\"t\":%.3f,\"what\":\"%s\"}\n", nowUs() / 1000.0,
+                 jsonEscape( aWhat ).c_str() );
+    }
+}
+
+
+std::string BACKPLANE_EMBED::LastStartupMark() const
+{
+    std::lock_guard<std::mutex> lock( m_markMutex );
+    return m_lastMark;
+}
+
+
 bool BACKPLANE_EMBED::TraceStart( const wxString& aPath, double aThresholdMs )
 {
     m_traceFile = fopen( aPath.ToStdString( wxConvUTF8 ).c_str(), "a" );
@@ -1762,6 +2542,248 @@ BACKPLANE_EMBED::TRACE_SCOPE::~TRACE_SCOPE()
 
 // ---- Prewarm --------------------------------------------------------------------------------
 
+void BACKPLANE_EMBED::SetPrewarmOpening( EMBED_FRAME_KIND aKind, bool aOpening )
+{
+    if( aOpening )
+        m_prewarmOpening.insert( aKind );
+    else
+        m_prewarmOpening.erase( aKind );
+}
+
+
+bool BACKPLANE_EMBED::PrewarmOpening( FRAME_T aType ) const
+{
+    return m_enabled && m_prewarmOpening.count( KindOf( aType ) ) > 0;
+}
+
+
+void BACKPLANE_EMBED::SetHostGeometryLater( int aX, int aY, int aWidth, int aHeight, bool aVisible,
+                                            bool aRaise )
+{
+    // Its slot now, on the events socket's thread: the moment of receipt fixes its order
+    EMBED_HOST_ORDER::OP op;
+    op.kind = EMBED_HOST_ORDER::KIND::GEOMETRY;
+    op.geometry = { aX, aY, aWidth, aHeight, aVisible, aRaise };
+    m_hostQueue.Submit( op );
+
+    if( !wxTheApp )
+        return;
+
+    // macOS: also a drain for a native modal AppKit runs ("Recover Unsaved Changes" at a
+    // project's open, a message, file or folder dialog later), so the container's rect still
+    // reaches KiCad and centreOnHost places the modal on the pane.  CallAfter waits there:
+    // wxMessageDialog, wxFileDialog and wxDirDialog::ShowModal hold a wxCFEventLoopPauseIdleEvents,
+    // and wx's common-mode observer skips ProcessPendingEvents while paused (wx 3.2.8, 3.3.4);
+    // before OnRun there is no wx loop at all.  It runs only in a modal session, one waits at a
+    // time, and DrainHost applies geometry and visibility only (SetHostRect); outside a modal
+    // CallAfter below drains as before.
+    if( !m_hostModalDrainPosted.exchange( true )
+        && !KIPLATFORM::EMBED::PostToMainModal(
+                [this]()
+                {
+                    m_hostModalDrainPosted = false;
+                    DrainHost();
+                } ) )
+    {
+        m_hostModalDrainPosted = false;
+    }
+
+    // One pending drain at a time; a running task's pumps drain too (ServeDuringTask), since they
+    // do not run wx's queues
+    if( m_hostDrainPosted.exchange( true ) )
+        return;
+
+    wxTheApp->CallAfter(
+            [this]()
+            {
+                m_hostDrainPosted = false;
+                DrainHost();
+            } );
+}
+
+
+uint64_t BACKPLANE_EMBED::ReserveHostSlot( const std::string& aType )
+{
+    static const std::string package = "kiapi.backplane.embed.";
+
+    if( aType.compare( 0, package.size(), package ) != 0 )
+        return 0;
+
+    std::string name = aType.substr( package.size() );
+
+    if( name != "SetHostGeometry" && name != "ShowFrame" && name != "HideFrame" && name != "OpenGerbers" )
+        return 0;
+
+    return m_hostQueue.Reserve();
+}
+
+
+BACKPLANE_EMBED::HOST_REQUEST::HOST_REQUEST( uint64_t aSlot )
+{
+    BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+    m_previous = embed.m_hostSlot;
+    m_previousBegun = embed.m_hostSlotBegun;
+    m_previousDeferred = embed.m_hostSlotDeferred;
+    m_previousKind = embed.m_hostSlotKind;
+    embed.m_hostSlot = aSlot;
+    embed.m_hostSlotBegun = false;
+    embed.m_hostSlotDeferred = false;
+}
+
+
+BACKPLANE_EMBED::HOST_REQUEST::~HOST_REQUEST()
+{
+    BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+
+    if( uint64_t slot = embed.m_hostSlot )
+    {
+        if( embed.m_hostSlotBegun )
+        {
+            // Applied at HostBarrier: the slot now only lets later ones through.  Deferred (an
+            // earlier request was still open then): the slot carries the effect, applied in turn.
+            EMBED_HOST_ORDER::OP done;
+            done.kind = embed.m_hostSlotDeferred ? embed.m_hostSlotKind : EMBED_HOST_ORDER::KIND::BARRIER;
+            embed.m_hostQueue.Fill( slot, done );
+        }
+        else
+        {
+            embed.m_hostQueue.Cancel( slot );   // refused, failed, or a geometry already filled
+        }
+    }
+
+    embed.m_hostHeld.erase( embed.m_hostSlot );
+    embed.m_hostSlot = m_previous;
+    embed.m_hostSlotBegun = m_previousBegun;
+    embed.m_hostSlotDeferred = m_previousDeferred;
+    embed.m_hostSlotKind = m_previousKind;
+    embed.DrainHost();
+}
+
+
+void BACKPLANE_EMBED::HostGeometryNow( int aX, int aY, int aWidth, int aHeight, bool aVisible,
+                                       bool aRaise )
+{
+    EMBED_HOST_ORDER::OP op;
+    op.kind = EMBED_HOST_ORDER::KIND::GEOMETRY;
+    op.geometry = { aX, aY, aWidth, aHeight, aVisible, aRaise };
+
+    if( m_hostSlot )
+    {
+        m_hostQueue.Fill( m_hostSlot, op );
+        m_hostSlot = 0;   // filled: the scope's end has nothing left to drop
+    }
+    else
+    {
+        m_hostQueue.Submit( op );
+    }
+
+    DrainHost();
+}
+
+
+void BACKPLANE_EMBED::HostBarrier( bool aExplicitShow )
+{
+    if( !m_hostSlot || m_hostSlotBegun )
+        return;
+
+    // Everything received before this request, then its own effect; its slot stays open, so
+    // nothing received after it is applied until the request returns
+    m_hostSlotBegun = true;
+    m_hostSlotKind = aExplicitShow ? EMBED_HOST_ORDER::KIND::SHOW : EMBED_HOST_ORDER::KIND::BARRIER;
+
+    std::vector<EMBED_HOST_ORDER::OP> earlier = m_hostQueue.TakeReady( m_hostSlot );
+
+    for( const EMBED_HOST_ORDER::OP& op : earlier )
+        applyHostOp( op );
+
+    // An earlier request still unhandled (one dispatch never leaves this so, but nothing here
+    // relies on that): this one's effect waits for its turn.  Its slot is filled with it when the
+    // request returns and applied in order then.
+    if( m_hostQueue.HasReadyOrOpen( m_hostSlot ) )
+    {
+        m_hostSlotDeferred = true;
+        return;
+    }
+
+    EMBED_HOST_ORDER::OP self;
+    self.kind = m_hostSlotKind;
+    self.seq = m_hostSlot;
+    applyHostOp( self );
+    m_hostHeld[m_hostSlot] = std::chrono::steady_clock::now();
+}
+
+
+void BACKPLANE_EMBED::DrainHost()
+{
+    if( m_hostDraining || !wxThread::IsMain() )
+        return;
+
+    m_hostDraining = true;
+
+    // A show or hide that has applied its effect but whose request is still running (a dialog,
+    // a long load) holds later requests back for at most HOST_HOLD_MS: their effects come after
+    // its own either way
+    auto now = std::chrono::steady_clock::now();
+
+    for( auto it = m_hostHeld.begin(); it != m_hostHeld.end(); )
+    {
+        if( now - it->second >= std::chrono::milliseconds( HOST_HOLD_MS ) )
+        {
+            // Only slots whose own effect was applied are ever here (HostBarrier, not deferred):
+            // an empty or deferred slot keeps holding the queue however long it is open
+            if( m_traceFile )
+            {
+                TraceNote( fmt::format( "host:release #{} after {} ms (its effect applied, its request still running)",
+                                        it->first,
+                                        std::chrono::duration_cast<std::chrono::milliseconds>( now - it->second ).count() ) );
+            }
+
+            m_hostQueue.MarkPassable( it->first );
+            it = m_hostHeld.erase( it );
+        }
+        else
+        {
+            ++it;
+        }
+    }
+
+    for( std::vector<EMBED_HOST_ORDER::OP> ready = m_hostQueue.TakeReady(); !ready.empty();
+         ready = m_hostQueue.TakeReady() )
+    {
+        for( const EMBED_HOST_ORDER::OP& op : ready )
+            applyHostOp( op );
+    }
+
+    m_hostDraining = false;
+}
+
+
+void BACKPLANE_EMBED::applyHostOp( const EMBED_HOST_ORDER::OP& aOp )
+{
+    EMBED_HOST_ORDER::STATE before = m_hostState;
+    m_hostState = EMBED_HOST_ORDER::Reduce( m_hostState, aOp );
+
+    bool apply = aOp.kind == EMBED_HOST_ORDER::KIND::GEOMETRY
+                 || m_hostState.geometry.visible != before.geometry.visible;
+
+    if( !apply )
+        return;
+
+    const EMBED_HOST_ORDER::GEOMETRY& g = m_hostState.geometry;
+    bool raise = aOp.kind == EMBED_HOST_ORDER::KIND::GEOMETRY && aOp.geometry.raise;
+
+    if( m_traceFile )
+    {
+        TraceNote( fmt::format( "host:{} #{} {},{} {}x{}{}{}",
+                                aOp.kind == EMBED_HOST_ORDER::KIND::GEOMETRY ? "geometry" : "show",
+                                aOp.seq, g.x, g.y, g.width, g.height, g.visible ? "" : " hidden",
+                                raise ? " raise" : "" ) );
+    }
+
+    KIPLATFORM::EMBED::SetHostRect( g.x, g.y, g.width, g.height, g.visible, raise );
+}
+
+
 void BACKPLANE_EMBED::Prewarm( wxFrame* aFrame, int aWidth, int aHeight )
 {
     if( !IsEmbedded( aFrame ) || aFrame->IsShown() || m_prewarming.count( aFrame ) )
@@ -1771,14 +2793,22 @@ void BACKPLANE_EMBED::Prewarm( wxFrame* aFrame, int aWidth, int aHeight )
     // which builds its layout, its canvas's GL context and its first view; then hide it again.
     m_prewarming.insert( aFrame );
     TRACE_SCOPE trace( "embed:prewarm@" + aFrame->GetName().ToStdString( wxConvUTF8 ) );
-    KIPLATFORM::EMBED::SetFrameGeometry( aFrame, -30000, -30000, std::max( aWidth, 400 ), std::max( aHeight, 300 ) );
-    WithShowAllowed( [&]() { aFrame->Show( true ); } );
+    // Parked before the show: on macOS ParkForPrewarm makes the window transparent and ignoring
+    // the mouse, and the show then orders it in behind everything; shown first, it would flash
+    KIPLATFORM::EMBED::ParkForPrewarm( aFrame, std::max( aWidth, 400 ), std::max( aHeight, 300 ) );
+
+    // Never activated: on Windows an activated prewarm kept the activation while hidden, and the
+    // next click on an editor tab gave the person's keys to it.  A focus it takes anyway (a
+    // SetFocus while it is built or first painted) goes back where it was before it is hidden.
+    uint64_t focusBefore = KIPLATFORM::EMBED::FocusedWindow();
+    WithShowAllowed( [&]() { KIPLATFORM::EMBED::ShowInactive( aFrame ); } );
+    KIPLATFORM::EMBED::ReturnFocusFrom( aFrame, focusBefore );
 
     wxWeakRef<wxFrame> weak( aFrame );
 
     // Hidden again after it has had time to paint (the paint comes from the next frames)
     aFrame->CallAfter(
-            [this, weak, aWidth, aHeight]()
+            [this, weak, aWidth, aHeight, focusBefore]()
             {
                 wxFrame* frame = weak.get();
 
@@ -1787,7 +2817,7 @@ void BACKPLANE_EMBED::Prewarm( wxFrame* aFrame, int aWidth, int aHeight )
 
                 wxTimer* later = new wxTimer();
                 later->Bind( wxEVT_TIMER,
-                             [this, weak, later, aWidth, aHeight]( wxTimerEvent& )
+                             [this, weak, later, aWidth, aHeight, focusBefore]( wxTimerEvent& )
                              {
                                  later->Stop();
 
@@ -1796,6 +2826,7 @@ void BACKPLANE_EMBED::Prewarm( wxFrame* aFrame, int aWidth, int aHeight )
                                      // Unmapped natively rather than hidden: it stays shown
                                      // to the toolkit, so the host may map it directly
                                      // (FrameInfo.realized), with no first-map cost
+                                     KIPLATFORM::EMBED::ReturnFocusFrom( f, focusBefore );
                                      KIPLATFORM::EMBED::UnmapNative( f );
                                      KIPLATFORM::EMBED::SetFrameGeometry( f, 0, 0, std::max( aWidth, 400 ),
                                                                           std::max( aHeight, 300 ) );
@@ -1817,6 +2848,51 @@ void BACKPLANE_EMBED::EndPrewarm( wxFrame* aFrame )
         wxSize size = aFrame->GetSize();
         KIPLATFORM::EMBED::SetFrameGeometry( aFrame, 0, 0, size.x, size.y );
     }
+}
+
+
+void BACKPLANE_EMBED::CanvasDrawn( wxWindow* aCanvas )
+{
+    if( m_awaitingDrawn <= 0 || !aCanvas )
+        return;
+
+    wxFrame*     frame = dynamic_cast<wxFrame*>( wxGetTopLevelParent( aCanvas ) );
+    FRAME_ENTRY* e = frame ? entry( frame ) : nullptr;
+
+    if( !e || !e->awaitDrawn || m_prewarming.count( frame ) || !KIPLATFORM::EMBED::IsMapped( frame ) )
+        return;
+
+    e->awaitDrawn = false;
+    m_awaitingDrawn--;
+
+    double ms = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - e->shownAt )
+                        .count();
+    wxSize size = aCanvas->GetClientSize();
+    TraceNote( "embed:drawn@" + frame->GetName().ToStdString( wxConvUTF8 ) );
+    PushEvent( EMBED_EVENT_TYPE::FRAME_DRAWN, info( *e ),
+               fmt::format( "{{\"ms\":{:.1f},\"canvas\":[{},{}]}}", ms, size.x, size.y ) );
+}
+
+
+void BACKPLANE_EMBED::Notice( wxWindow* aWindow, const std::string& aKind, const wxString& aTitle,
+                              const wxString& aDetail, bool aError )
+{
+    std::string title = aTitle.ToStdString( wxConvUTF8 );
+    std::string detail = aDetail.ToStdString( wxConvUTF8 );
+
+    fprintf( stderr, "kicad embed: notice %s: %s%s%s\n", aKind.c_str(), title.c_str(),
+             detail.empty() ? "" : ": ", detail.c_str() );
+    TraceNote( "notice:" + aKind + ":" + title );
+
+    // Every frame that hits the same failure would say it again: the host hears it once
+    if( !m_noticesSent.insert( aKind + "\n" + title ).second )
+        return;
+
+    wxFrame* frame = aWindow ? wxDynamicCast( wxGetTopLevelParent( aWindow ), wxFrame ) : nullptr;
+
+    nlohmann::json j = { { "kind", aKind }, { "title", title }, { "detail", detail }, { "error", aError } };
+
+    PushEvent( EMBED_EVENT_TYPE::NOTICE, frame ? Info( frame ) : EMBED_FRAME_INFO(), j.dump() );
 }
 
 

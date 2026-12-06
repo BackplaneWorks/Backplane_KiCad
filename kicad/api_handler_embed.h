@@ -30,14 +30,22 @@ class KIWAY;
 class API_HANDLER_EMBED : public API_HANDLER
 {
 public:
+    int DispatchRank() const override { return RANK_EMBED; }
+
     explicit API_HANDLER_EMBED( KIWAY& aKiway );
 
 private:
     HANDLER_RESULT<kiapi::backplane::embed::AttachToParentResponse> handleAttachToParent(
             const HANDLER_CONTEXT<kiapi::backplane::embed::AttachToParent>& aCtx );
 
+    HANDLER_RESULT<kiapi::backplane::embed::OpenGerbersResponse> handleOpenGerbers(
+            const HANDLER_CONTEXT<kiapi::backplane::embed::OpenGerbers>& aCtx );
+
     HANDLER_RESULT<kiapi::backplane::embed::ShowFrameResponse> handleShowFrame(
             const HANDLER_CONTEXT<kiapi::backplane::embed::ShowFrame>& aCtx );
+
+    HANDLER_RESULT<kiapi::backplane::embed::SetHostGeometryResponse> handleSetHostGeometry(
+            const HANDLER_CONTEXT<kiapi::backplane::embed::SetHostGeometry>& aCtx );
 
     HANDLER_RESULT<kiapi::backplane::embed::HideFrameResponse> handleHideFrame(
             const HANDLER_CONTEXT<kiapi::backplane::embed::HideFrame>& aCtx );
@@ -65,6 +73,9 @@ private:
 
     HANDLER_RESULT<kiapi::backplane::embed::ResolveConflictResponse> handleResolveConflict(
             const HANDLER_CONTEXT<kiapi::backplane::embed::ResolveConflict>& aCtx );
+
+    HANDLER_RESULT<kiapi::backplane::embed::CancelProgressResponse> handleCancelProgress(
+            const HANDLER_CONTEXT<kiapi::backplane::embed::CancelProgress>& aCtx );
 
     KIWAY& m_kiway;
 };

@@ -42,6 +42,14 @@ void FillEmbedFrame( kiapi::backplane::embed::FrameInfo* aOut, const EMBED_FRAME
     aOut->set_shown( aIn.shown );
     aOut->set_focused( aIn.focused );
     aOut->set_frame_name( aIn.frameName.ToStdString( wxConvUTF8 ) );
+    aOut->set_lib_id( aIn.libId.ToStdString( wxConvUTF8 ) );
+
+    for( const wxString& file : aIn.files )
+        aOut->add_files( file.ToStdString( wxConvUTF8 ) );
+
+    aOut->set_canvas_input_ago_ms( aIn.canvasInputAgoMs );
+    aOut->set_tool_busy( aIn.toolBusy );
+    aOut->set_tool_name( aIn.toolName );
 }
 
 
@@ -113,6 +121,54 @@ void FillEmbedEvent( kiapi::backplane::embed::Event* aOut, const EMBED_EVENT& aI
 
     if( aIn.comment )
         FillEmbedComment( aOut->mutable_comment(), *aIn.comment );
+
+    if( aIn.progress )
+        FillEmbedProgress( aOut->mutable_progress(), *aIn.progress );
+
+    if( aIn.checks )
+    {
+        kiapi::backplane::embed::Checks* checks = aOut->mutable_checks();
+        checks->set_kind( static_cast<kiapi::backplane::embed::FrameKind>( aIn.checks->kind ) );
+        checks->set_errors( aIn.checks->errors );
+        checks->set_warnings( aIn.checks->warnings );
+        checks->set_exclusions( aIn.checks->exclusions );
+        checks->set_unconnected( aIn.checks->unconnected );
+        checks->set_cancelled( aIn.checks->cancelled );
+        checks->set_progress_id( aIn.checks->progressId );
+        checks->set_document_modified( aIn.checks->documentModified );
+        checks->set_error( aIn.checks->error );
+    }
+
+    if( !aIn.markerId.empty() )
+    {
+        aOut->mutable_marker()->set_set( aIn.markerSet );
+        aOut->mutable_marker()->set_id( aIn.markerId );
+    }
+
+    if( !aIn.drcMarker.empty() )
+        aOut->mutable_drc_marker()->ParseFromString( aIn.drcMarker );
+
+    if( aIn.type == EMBED_EVENT_TYPE::RESERVED_KEY )
+    {
+        kiapi::backplane::embed::ReservedKey* key = aOut->mutable_reserved_key();
+        key->set_index( aIn.keyIndex );
+        key->set_key_code( aIn.keyCode );
+        key->set_modifiers( aIn.keyModifiers );
+        key->set_window( aIn.keyWindow );
+        key->set_chord( aIn.keyChord );
+    }
+}
+
+
+void FillEmbedProgress( kiapi::backplane::embed::Progress* aOut, const EMBED_PROGRESS& aIn )
+{
+    aOut->set_id( aIn.id );
+    aOut->set_title( aIn.title.ToStdString( wxConvUTF8 ) );
+    aOut->set_detail( aIn.detail.ToStdString( wxConvUTF8 ) );
+    aOut->set_fraction( aIn.fraction );
+    aOut->set_done( aIn.done );
+    aOut->set_cancellable( aIn.cancellable );
+    aOut->set_cancelled( aIn.cancelled );
 }
 
 

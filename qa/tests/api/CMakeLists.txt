@@ -24,6 +24,8 @@ set( QA_API_SRCS
     test_api_tasks.cpp
     test_api_jobs.cpp
     test_api_run_action.cpp
+    test_api_handler_order.cpp
+    test_api_symbol_create.cpp
     test_api_wizards.cpp
     )
 
@@ -37,6 +39,8 @@ add_executable( qa_api
 add_dependencies( qa_api
     pcbnew
     kicad-cli
+    # The e2e and job cases open schematics in the headless api-server, which loads _eeschema.kiface
+    eeschema_kiface
     )
 
 target_link_libraries( qa_api

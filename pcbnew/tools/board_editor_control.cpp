@@ -509,6 +509,15 @@ int BOARD_EDITOR_CONTROL::Save( const TOOL_EVENT& aEvent )
         }
     }
 
+    // Embedded, a save with nothing changed writes nothing: rewriting the file would carry load-time
+    // repairs and a format upgrade the person never asked for.  Save As / Save Copy still write.
+    if( BACKPLANE_EMBED::Get().Enabled() && !m_frame->IsContentModified()
+        && !m_frame->GetBoard()->GetFileName().IsEmpty() )
+    {
+        m_frame->SetStatusText( _( "No changes to save" ) );
+        return 0;
+    }
+
     m_frame->SaveBoard();
     return 0;
 }
@@ -1011,7 +1020,15 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
                     if( !frame->IsShownOnScreen() ) // the frame exists, (created by the dialog field editor)
                                                     // but no project loaded.
                     {
-                        frame->OpenProjectFiles( std::vector<wxString>( 1, schematic.GetFullPath() ) );
+                        // Embedded, a hidden editor that already holds the schematic (loaded for
+                        // a parity check, or kept hidden by the host) is shown as it is: a reload
+                        // would drop its unsaved edits
+                        if( !BACKPLANE_EMBED::Get().Enabled()
+                            || !wxFileName( frame->GetCurrentFileName() ).SameAs( schematic ) )
+                        {
+                            frame->OpenProjectFiles( std::vector<wxString>( 1, schematic.GetFullPath() ) );
+                        }
+
                         frame->Show( true );
                     }
 
@@ -2245,6 +2262,11 @@ void BOARD_EDITOR_CONTROL::doCrossProbePcbToSch( const TOOL_EVENT& aEvent, bool 
 
 int BOARD_EDITOR_CONTROL::CommentToBackplane( const TOOL_EVENT& aEvent )
 {
+    // Embedded, the comment key is the host's: it opens its own window and takes the selection
+    // with CommentSelection{capture_only}.  A focused text field never gets here (it types ';').
+    if( BACKPLANE_EMBED::Get().SendCommentKey( m_frame ) )
+        return 0;
+
     if( !BACKPLANE_EMBED::Get().CommentsAvailable() )
         return 0;
 

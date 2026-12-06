@@ -165,6 +165,7 @@ set( QA_PCBNEW_SRCS
     test_save_load.cpp
     test_stacked_pin_netlist.cpp
     test_teardrop_shorts.cpp
+    test_migrate_3d_models_commit.cpp
     test_teardrop_uuid.cpp
     test_tracks_cleaner.cpp
     test_triangulation.cpp
@@ -208,6 +209,7 @@ set( QA_PCBNEW_SRCS
     drc/test_footprint_courtyard_index.cpp
     drc/test_drc_regressions.cpp
     drc/test_drc_issue23469.cpp
+    drc/test_drc_zone_triangulation.cpp
     drc/test_drc_issue24525.cpp
     drc/test_drc_arc_arc_edge_clearance.cpp
     drc/test_drc_solder_mask_expansion.cpp

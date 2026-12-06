@@ -18,6 +18,11 @@
  */
 
 #include <api/api_handler_pcb.h>
+#include <confirm.h>
+#include <api/backplane/embed.pb.h>
+#include <backplane_embed.h>
+#include <connectivity/connectivity_data.h>
+#include <optional>
 #include <api/api_task_scheduler.h>
 #include <api/api_task_gui_reporter.h>
 
@@ -42,6 +47,8 @@
 #include <tool/tool_manager.h>
 #include <tools/drc_tool.h>
 #include <tools/zone_filler_tool.h>
+#include <tools/pcb_selection_tool.h>
+#include <tool/actions.h>
 #include <widgets/report_severity.h>
 #include <widgets/wx_progress_reporters.h>
 #include <wildcards_and_files_ext.h>
@@ -174,25 +181,79 @@ private:
 };
 
 
+/// An embedding host's RunChecks (kiapi.backplane.embed): its progress id, refill, and an
+/// ET_CHECKS_DONE when the run ends however it ends.
+struct EMBED_CHECKS_RUN
+{
+    bool     on = false;
+    uint64_t progressId = 0;
+    bool     refillZones = false;
+};
+
+
 class API_HANDLER_PCB::DRC_TASK : public API_TASK
 {
 public:
     DRC_TASK( API_HANDLER_PCB* aHandler, bool aReportAllTrackErrors, bool aTestFootprints,
-              bool aRequireZonesFilled ) :
+              bool aRequireZonesFilled, const EMBED_CHECKS_RUN& aEmbed = {} ) :
             m_handler( aHandler ),
             m_board( aHandler->board() ),
             m_reportAllTrackErrors( aReportAllTrackErrors ),
             m_testFootprints( aTestFootprints ),
-            m_requireZonesFilled( aRequireZonesFilled )
+            m_requireZonesFilled( aRequireZonesFilled ),
+            m_embed( aEmbed )
     {
     }
 
     void Run() override
     {
+        struct CHECKS_DONE_ON_EXIT
+        {
+            DRC_TASK* task;
+            ~CHECKS_DONE_ON_EXIT()
+            {
+                if( task->m_embed.on )
+                    task->reportChecks();
+            }
+        } checksDone{ this };
+
+        runDrc();
+    }
+
+    void runDrc()
+    {
         if( m_requireZonesFilled && !checkZonesFilled() )
             return;
 
         std::shared_ptr<DRC_ENGINE> drcEngine = m_board->GetDesignSettings().m_DRCEngine;
+
+        // The reporter exists from the start to the end of the run: every step names itself and lets
+        // it serve the API requests that wait (see API_TASK_GUI_PROGRESS_REPORTER), the rules,
+        // the parity netlist and the markers' commit included, not only the engine's providers
+        std::unique_ptr<API_TASK_GUI_PROGRESS_REPORTER> reporter;
+
+        if( PCB_EDIT_FRAME* reporterFrame = m_handler->frame() )
+        {
+            // RunChecks answered with this job's id before it began
+            std::optional<BACKPLANE_EMBED::PROGRESS_ID_SCOPE> adopt;
+
+            if( m_embed.on && m_embed.progressId )
+                adopt.emplace( m_embed.progressId );
+
+            reporter = std::make_unique<API_TASK_GUI_PROGRESS_REPORTER>( reporterFrame, _( "Running DRC" ), 1,
+                                                                        PR_CAN_ABORT );
+        }
+
+        auto step = [&reporter]( const wxString& aNext )
+        {
+            if( reporter )
+            {
+                reporter->Report( aNext );
+                reporter->KeepRefreshing();
+            }
+        };
+
+        step( _( "Compiling design rules..." ) );
 
         try
         {
@@ -205,8 +266,12 @@ public:
             return;
         }
 
+        step( _( "Fetching the schematic netlist..." ) );
+
         if( m_testFootprints && !fetchNetlist() )
             return;
+
+        step( _( "Preparing the checks..." ) );
 
         EDA_UNITS units = EDA_UNITS::MM;
         PCB_EDIT_FRAME* frame = m_handler->frame();
@@ -255,15 +320,44 @@ public:
                 } );
 
         m_board->RecordDRCExclusions();
-        m_board->DeleteMARKERs( true, true );
 
-        std::unique_ptr<API_TASK_GUI_PROGRESS_REPORTER> reporter;
-
+        // DeleteMARKERs frees the markers outside any commit, so nothing deselects them: one the
+        // person had selected (Ctrl+A takes markers too) stayed in the selection, freed, and the
+        // next UI-condition pass read it (SELECTION_CONDITIONS::hasTypesFunc, Carbon's crash).
+        // The DRC dialog clears the whole selection first; here only the markers leave it, so
+        // the person's own selection stays.
         if( frame )
         {
-            reporter = std::make_unique<API_TASK_GUI_PROGRESS_REPORTER>( frame, _( "Running DRC" ), 1,
-                                                                        PR_CAN_ABORT );
+            if( PCB_SELECTION_TOOL* selTool = frame->GetToolManager()->GetTool<PCB_SELECTION_TOOL>() )
+            {
+                std::vector<EDA_ITEM*> markers;
+
+                for( EDA_ITEM* item : selTool->GetSelection() )
+                {
+                    if( item->Type() == PCB_MARKER_T )
+                        markers.push_back( item );
+                }
+
+                for( EDA_ITEM* marker : markers )
+                    selTool->RemoveItemFromSel( marker, true /* quiet */ );
+
+                if( !markers.empty() )
+                    frame->GetToolManager()->ProcessEvent( EVENTS::UnselectedEvent );
+            }
+        }
+
+        m_board->DeleteMARKERs( true, true );
+
+        if( reporter )
             drcEngine->SetProgressReporter( reporter.get() );
+
+        if( frame && m_embed.on && m_embed.refillZones )
+        {
+            if( ZONE_FILLER_TOOL* filler = mgr->GetTool<ZONE_FILLER_TOOL>() )
+            {
+                reporter->AdvancePhase( _( "Refilling all zones..." ) );
+                filler->FillAllZones( frame, reporter.get() );
+            }
         }
 
         std::unique_ptr<DS_PROXY_VIEW_ITEM> headlessDrawingSheet;
@@ -323,7 +417,6 @@ public:
             drcEngine->SetDrawingSheet( nullptr );
 
         headlessDrawingSheet.reset();
-        reporter.reset();
 
         if( m_testFootprints )
             drcEngine->SetSchematicNetlist( nullptr );
@@ -363,9 +456,12 @@ public:
             return;
         }
 
+        step( _( "Adding markers..." ) );
         m_commit->Push( _( "DRC" ), SKIP_UNDO | SKIP_SET_DIRTY );
+        step( _( "Resolving exclusions..." ) );
         m_board->ResolveDRCExclusions( false );
 
+        step( _( "Collecting the results..." ) );
         buildResult();
 
         m_commit.reset();
@@ -373,6 +469,8 @@ public:
 
         if( frame )
         {
+            step( _( "Updating the editor..." ) );
+
             if( DIALOG_DRC* dialog = drcTool->GetDRCDialog() )
                 dialog->UpdateData();
 
@@ -395,6 +493,37 @@ public:
     }
 
 private:
+    void reportChecks()
+    {
+        EMBED_CHECKS checks;
+        checks.kind = EMBED_FRAME_KIND::PCB;
+        checks.progressId = m_embed.progressId;
+        checks.cancelled = m_state == TS_CANCELLED;
+
+        if( m_state == TS_FAILED )
+            checks.error = m_errorMessage;
+
+        for( PCB_MARKER* marker : m_board->Markers() )
+        {
+            if( marker->IsExcluded() || marker->GetSeverity() == RPT_SEVERITY_EXCLUSION )
+                checks.exclusions++;
+            else if( marker->GetSeverity() == RPT_SEVERITY_ERROR )
+                checks.errors++;
+            else if( marker->GetSeverity() == RPT_SEVERITY_WARNING )
+                checks.warnings++;
+        }
+
+        if( std::shared_ptr<CONNECTIVITY_DATA> connectivity = m_board->GetConnectivity() )
+            checks.unconnected = static_cast<int>( connectivity->GetUnconnectedCount( true ) );
+
+        PCB_EDIT_FRAME* frame = m_handler->frame();
+
+        if( frame )
+            checks.documentModified = frame->IsContentModified();
+
+        BACKPLANE_EMBED::Get().ChecksDone( frame, checks );
+    }
+
     bool checkZonesFilled()
     {
         for( const ZONE* zone : m_board->Zones() )
@@ -420,11 +549,17 @@ private:
 
         if( PCB_EDIT_FRAME* frame = m_handler->frame() )
         {
+            NO_MODALS_SCOPE quiet;   // its error boxes become this task's error, never a modal
+
             if( !frame->FetchNetlistFromSchematic( *m_netlist,
                                                    _( "Schematic parity tests require a fully annotated schematic." ) ) )
             {
                 m_state = TS_FAILED;
                 m_errorMessage = "could not fetch schematic netlist for parity tests";
+
+                if( !quiet.Messages().IsEmpty() )
+                    m_errorMessage += ": " + wxJoin( quiet.Messages(), ' ', '\0' ).ToStdString( wxConvUTF8 );
+
                 return false;
             }
 
@@ -535,6 +670,7 @@ private:
     bool             m_reportAllTrackErrors;
     bool             m_testFootprints;
     bool             m_requireZonesFilled;
+    EMBED_CHECKS_RUN m_embed;
 
     TaskState         m_state = TS_UNKNOWN;
     std::string       m_errorMessage;
@@ -576,6 +712,71 @@ API_HANDLER_PCB::handleStartRefillZonesTask( const HANDLER_CONTEXT<StartRefillZo
 
     StartTaskResponse response;
     response.mutable_token()->set_value( *token );
+    return response;
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::RunChecksResponse>
+API_HANDLER_PCB::handleRunChecks( const HANDLER_CONTEXT<kiapi::backplane::embed::RunChecks>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    // Routed by frame kind: the schematic editor's handler serves FK_SCH (ERC).
+    if( aCtx.Request.kind() != embed::FK_PCB )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "RunChecks" ) )
+        return tl::unexpected( *headless );
+
+    auto busy = []( const std::string& aWhy ) -> HANDLER_RESULT<embed::RunChecksResponse>
+                {
+                    ApiResponseStatus e;
+                    e.set_status( ApiStatusCode::AS_BUSY );
+                    e.set_error_message( aWhy );
+                    return tl::unexpected( e );
+                };
+
+    if( std::optional<wxString> dialog = BACKPLANE_EMBED::ModalBlocker() )
+        return busy( fmt::format( "KiCad is showing the dialog '{}'", dialog->ToStdString( wxConvUTF8 ) ) );
+
+    if( uint64_t minIdle = aCtx.Request.min_canvas_idle_ms() )
+    {
+        // canvas-idle: a check never takes the UI thread in the middle of the person's gesture,
+        // on this canvas or any other embedded one (the schematic panned, CanvasInUse).  With
+        // parity it loads into the schematic editor: a busy tool there blocks it too.
+        wxFrame* sch = aCtx.Request.parity()
+                               ? dynamic_cast<wxFrame*>( frame()->Kiway().Player( FRAME_SCH, false ) )
+                               : nullptr;
+
+        if( std::optional<std::string> inUse = BACKPLANE_EMBED::Get().CanvasInUse( frame(), minIdle, sch ) )
+            return busy( *inUse );
+    }
+
+    if( !frame()->ToolStackIsEmpty() )
+        return busy( "a tool is active in the PCB editor" );
+
+    if( std::optional<ApiResponseStatus> other = checkForBusy() )
+        return tl::unexpected( *other );
+
+    if( DRC_TOOL* drcTool = toolManager()->GetTool<DRC_TOOL>(); drcTool && drcTool->IsDRCRunning() )
+        return busy( "DRC is already running" );
+
+    EMBED_CHECKS_RUN run;
+    run.on = true;
+    run.progressId = BACKPLANE_EMBED::Get().ProgressReserveId();
+    run.refillZones = aCtx.Request.refill_zones();
+
+    auto task = std::make_shared<API_HANDLER_PCB::DRC_TASK>( this, false, aCtx.Request.parity(), false, run );
+
+    if( !API_TASK_SCHEDULER::Instance().StartTask( task, wxS( "DRC" ) ) )
+        return busy( "another task is already running" );
+
+    embed::RunChecksResponse response;
+    response.set_progress_id( run.progressId );
     return response;
 }
 

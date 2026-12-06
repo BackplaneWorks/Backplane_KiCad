@@ -269,14 +269,60 @@ void SETTINGS_MANAGER::FlushAndRelease( JSON_SETTINGS* aSettings, bool aSave )
 }
 
 
+COLOR_SETTINGS* SETTINGS_MANAGER::FindColorSettings( const wxString& aName, bool aReloadFromDisk )
+{
+    if( aName.IsEmpty() )
+        return nullptr;
+
+    const bool isSimpleName = !aName.Contains( '/' ) && !aName.Contains( '\\' )
+                              && !aName.Contains( wxS( ".." ) );
+
+    if( isSimpleName )
+    {
+        if( m_color_settings.count( aName ) )
+        {
+            COLOR_SETTINGS* cur = m_color_settings.at( aName );
+
+            if( aReloadFromDisk && !aName.StartsWith( wxS( "_builtin_" ) ) && !cur->IsReadOnly() )
+                Load( cur );
+
+            return cur;
+        }
+
+        if( COLOR_SETTINGS* loaded = loadColorSettingsByName( aName ) )
+            return loaded;
+    }
+    else if( m_color_settings.count( aName ) )
+    {
+        return m_color_settings.at( aName );
+    }
+
+    // Match system / 3rd-party themes registered under their full path by filename stem.
+    for( const std::pair<const wxString, COLOR_SETTINGS*>& entry : m_color_settings )
+    {
+        if( wxFileName( entry.first ).GetName() == aName )
+            return entry.second;
+    }
+
+    // Match by display name (case-insensitive).
+    for( const std::pair<const wxString, COLOR_SETTINGS*>& entry : m_color_settings )
+    {
+        if( entry.second->GetName().Lower() == aName.Lower() )
+            return entry.second;
+    }
+
+    return nullptr;
+}
+
+
 COLOR_SETTINGS* SETTINGS_MANAGER::GetColorSettings( const wxString& aName )
 {
     // An embedding host's light/dark theme applies to every canvas, whatever theme each editor
     // is set to.  Nothing is written: the person's own choice is back when the host clears it.
-    if( wxString theme = BACKPLANE_EMBED::Get().ColorThemeOverride();
-        !theme.IsEmpty() && m_color_settings.count( theme ) )
+    if( wxString theme = BACKPLANE_EMBED::Get().ColorThemeOverride(); !theme.IsEmpty() )
     {
-        return m_color_settings.at( theme );
+        if( COLOR_SETTINGS* resolved = FindColorSettings( theme ) )
+            return resolved;
     }
 
     // Find settings the fast way
@@ -1037,8 +1083,10 @@ bool SETTINGS_MANAGER::LoadProject( const wxString& aFullPath, bool aSetActive )
     if( m_projects.count( fullPath ) )
         return true;
 
-    // A passive load only inspects the lock rather than taking it
-    LOCKFILE lockFile = aSetActive ? LOCKFILE( fullPath ) : LOCKFILE::Inspect( fullPath );
+    // A passive load only inspects the lock rather than taking it; so does every load with
+    // project locks off (the headless API server: capability headless-no-lock)
+    const bool takeLock = aSetActive && m_takeProjectLocks;
+    LOCKFILE   lockFile = takeLock ? LOCKFILE( fullPath ) : LOCKFILE::Inspect( fullPath );
 
     if( !lockFile.Valid() )
         wxLogTrace( traceSettings, wxT( "Project %s is locked; opening read-only" ), fullPath );
@@ -1100,10 +1148,30 @@ bool SETTINGS_MANAGER::LoadProject( const wxString& aFullPath, bool aSetActive )
 
     bool success = loadProjectFile( *project );
 
-    project->SetReadOnly( !lockFile.Valid() || project->GetProjectFile().IsReadOnly() );
+    if( m_takeProjectLocks )
+    {
+        project->SetReadOnly( !lockFile.Valid() || project->GetProjectFile().IsReadOnly() );
 
-    if( lockFile.Valid() && aSetActive )
-        project->SetProjectLock( new LOCKFILE( std::move( lockFile ) ) );
+        if( lockFile.Valid() && takeLock )
+            project->SetProjectLock( new LOCKFILE( std::move( lockFile ) ) );
+    }
+    else
+    {
+        // No lock taken, and someone else's does not make this load read-only: it is reported
+        project->SetReadOnly( project->GetProjectFile().IsReadOnly() );
+
+        wxString lockPath = LOCKFILE::LockPathFor( fullPath );
+
+        if( !lockFile.Valid() || wxFileExists( lockPath ) )
+        {
+            PROJECT::FOREIGN_LOCK foreign;
+            foreign.lockFile = lockPath;
+            foreign.user = lockFile.GetUsername();
+            foreign.host = lockFile.GetHostname();
+            foreign.held = !lockFile.Valid();
+            project->SetForeignLock( foreign );
+        }
+    }
 
     m_projects[fullPath] = project.get();
 

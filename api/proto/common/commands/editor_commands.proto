@@ -117,6 +117,14 @@ message RevertDocument
 message RunAction
 {
   string action = 1;  // Action name, like "eeschema.InteractiveSelection.ClearSelection"
+
+  // Backplane fork (capability runaction-frame): the editor to run it in.  FT_UNKNOWN (an older
+  // client): an eeschema.* action goes to the schematic editor, any other (pcbnew.*, common.*
+  // such as undo/redo) to the PCB editor while one is open, else to the schematic editor.  A
+  // named frame that cannot run it is refused at once with AS_BAD_REQUEST and a message starting
+  // "RunAction: <FrameType> ": "is not open", "does not accept actions" (only FT_PCB_EDITOR and
+  // FT_SCHEMATIC_EDITOR do) or "has no action <name>".
+  kiapi.common.types.FrameType frame = 100;
 }
 
 enum RunActionStatus
@@ -209,6 +217,11 @@ enum ItemStatusCode
   ISC_NONEXISTENT  = 4; // The item to be updated did not exist in the given document
   ISC_IMMUTABLE    = 5; // The item to be updated is not allowed to be modified by the API
   ISC_INVALID_DATA = 7; // The item to be created does not have valid data for the given document
+
+  // Backplane fork (docs/backplane/coedit.md): the person is editing this item right now.  The
+  // update is queued and applied when their edit ends, rebased onto it field by field (fields
+  // both changed keep the person's value); a notice reports the outcome.
+  ISC_DEFERRED     = 100;
 }
 
 // Per-item status feedback for creation and update calls
@@ -315,6 +328,11 @@ enum ItemDeletionStatus
   IDS_OK           = 1;
   IDS_NONEXISTENT  = 2; // The item did not exist in the given document
   IDS_IMMUTABLE    = 3; // The item is not allowed to be modified by the API
+
+  // Backplane fork (docs/backplane/coedit.md): the person is editing this item (or an
+  // interactive tool is running); the deletion is applied when that ends, if the item still
+  // exists.  A notice reports the outcome.
+  IDS_DEFERRED     = 100;
 }
 
 message ItemDeletionResult

@@ -22,6 +22,7 @@
 #define KICAD_API_SERVER_H
 
 #include <atomic>
+#include <thread>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,7 @@
 
 #include <kicommon.h>
 #include <api/common/types/base_types.pb.h>
+#include <google/protobuf/any.pb.h>
 
 class API_HANDLER;
 class KINNG_REQUEST_SERVER;
@@ -57,6 +59,38 @@ wxDECLARE_EVENT( API_REQUEST_EVENT, KICAD_API_REQUEST_EVENT );
 class KICOMMON_API KICAD_API_SERVER : public wxEvtHandler
 {
 public:
+    /// True when requests are queued for the main thread and not handled yet (a running task serves
+    /// them with ProcessPendingEvents; wxEvtHandler has no public accessor for its queue).
+    bool HasQueuedRequests()
+    {
+#if wxUSE_THREADS
+        wxCriticalSectionLocker lock( m_pendingEventsLock );
+#endif
+        return m_pendingEvents && !m_pendingEvents->IsEmpty();
+    }
+
+    /**
+     * Answer the requests queued for the main thread now, from inside a long step of a running API
+     * task: reads are answered and changes refused while a task runs (handleApiRequestString).
+     * Does nothing off the main thread or when no task runs (then nothing would refuse a change
+     * made in the middle of the caller's step).  Call it only between whole steps, where what a
+     * read sees is consistent.  Cheap to call often: it acts at most every 20 ms.
+     */
+    static void ServeDuringTask();
+
+    /// The full request type names answered while an API task runs (an explicit allow-list of
+    /// reads); every other request is answered AS_BUSY naming the task.
+    static bool IsReadServedDuringTask( const std::string& aType );
+
+    /// Window-state requests also served during an API task (SetHostGeometry: the host's window
+    /// geometry, no document).
+    static bool IsWindowStateServedDuringTask( const std::string& aType );
+
+    /// IsReadServedDuringTask, deciding by the request body for the one type whose body makes it
+    /// a read or not: GetPlan is a read without `derived` (the plan as stored); with it, it builds
+    /// the audit from connectivity, which a running DRC is in the middle of.
+    static bool IsReadServedDuringTask( const std::string& aType, const google::protobuf::Any& aMessage );
+
     KICAD_API_SERVER( bool aAutoStart = true );
 
     ~KICAD_API_SERVER();
@@ -84,12 +118,12 @@ public:
      */
     void RegisterHandler( API_HANDLER* aHandler );
 
+    /// The registered handlers in the order a request is offered to them (api-handler-order)
+    const std::vector<API_HANDLER*>& Handlers() const { return m_handlers; }
+
     void DeregisterHandler( API_HANDLER* aHandler );
 
-    void SetReadyToReply( bool aReady = true )
-    {
-        m_readyToReply.store( aReady, std::memory_order_release );
-    }
+    void SetReadyToReply( bool aReady = true );
 
     /**
      * Listen at aSocketPath instead of the standard path.  A strict path (from the command line)
@@ -178,11 +212,25 @@ private:
 
     std::unique_ptr<KINNG_REQUEST_SERVER> m_server;
 
-    std::set<API_HANDLER*> m_handlers;
+    /// In dispatch order: by API_HANDLER::DispatchRank, then by registration (api-handler-order)
+    std::vector<API_HANDLER*> m_handlers;
 
     std::string m_token;
 
     std::atomic<bool> m_readyToReply;
+
+    /// Cold-start diagnosis (--embedded): startup marks and a watchdog that reports a request
+    /// left waiting for the UI thread (BACKPLANE_EMBED::StartupMark)
+    void startWatchdog();
+    void stopWatchdog();
+
+    std::atomic<int64_t>    m_pendingSinceMs{ 0 };   ///< oldest request not yet dispatched, 0 if none
+    std::atomic<int>        m_pending{ 0 };
+    std::atomic<int>        m_notReadyAnswers{ 0 };  ///< requests answered AS_NOT_READY
+    std::atomic<bool>       m_firstReceived{ false };
+    std::atomic<bool>       m_firstDispatched{ false };
+    std::atomic<bool>       m_watchdogStop{ false };
+    std::unique_ptr<std::thread> m_watchdog;
 
     std::atomic<std::uint64_t> m_handledRequestCount{ 0 };
 

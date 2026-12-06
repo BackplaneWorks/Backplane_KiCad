@@ -20,6 +20,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <api/api_task_scheduler.h>
 #include <backplane_embed.h>
 #include <wx/dcclient.h>
 
@@ -464,6 +465,10 @@ void EDA_DRAW_PANEL_GAL::teardownModernRenderInfra()
 
 bool EDA_DRAW_PANEL_GAL::recoverFromGalError( const std::exception& aError )
 {
+    // The failure is the destroyed window, not the backend: a new context there crashes Mesa
+    if( BACKPLANE_EMBED::Get().CheckWindowsGone() )
+        return false;
+
     // Reinitializing would hit the same VRAM ceiling, so out-of-memory goes straight to the fallback
     const bool gpuOutOfMemory = dynamic_cast<const KIGFX::GPU_OOM_ERROR*>( &aError ) != nullptr;
 
@@ -480,9 +485,13 @@ bool EDA_DRAW_PANEL_GAL::recoverFromGalError( const std::exception& aError )
         if( handleContextLoss() )
             return true;
 
+        const bool firstFrameFailure = BACKPLANE_EMBED::Get().Enabled()
+                                         && ( failedBackend == GAL_TYPE_OPENGL )
+                                         && ( m_lastRepaintEnd == std::chrono::steady_clock::time_point{} );
+
         // Sleep/wake and GPU resets can invalidate the entire GL/device context.
-        // Try a full reinit of the current backend before falling back.
-        if( !gpuOutOfMemory && !m_recoveryAttempted )
+        // Try a full reinit of the current backend before falling back (skip retry on first-frame init failure).
+        if( !gpuOutOfMemory && !firstFrameFailure && !m_recoveryAttempted )
         {
             m_recoveryAttempted = true;
             m_backend = GAL_TYPE_NONE;
@@ -512,11 +521,18 @@ bool EDA_DRAW_PANEL_GAL::recoverFromGalError( const std::exception& aError )
                 // Some drivers refuse new framebuffers to a process for the rest of its life after a reset
                 m_rebuiltAfterReset = false;
                 EDA_DRAW_FRAME::SetCanvasFailed( GAL_TYPE_OPENGL );
+                BACKPLANE_EMBED::Get().SetOpenGLFailed();
                 showMessageLater( _( "The graphics driver was reset and OpenGL could not be restored" ),
                                   _( "Restart KiCad to use accelerated graphics again." ), false );
             }
             else
             {
+                if( firstFrameFailure )
+                {
+                    EDA_DRAW_FRAME::SetCanvasFailed( GAL_TYPE_OPENGL );
+                    BACKPLANE_EMBED::Get().SetOpenGLFailed();
+                }
+
                 showMessageLater( _( "Could not use OpenGL, falling back to software rendering" ),
                                   wxString( aError.what() ), false );
             }
@@ -585,6 +601,7 @@ bool EDA_DRAW_PANEL_GAL::handleContextLoss()
 
         wxLogTrace( traceGalContext, wxS( "Canvas %p falling back to software rendering" ), this );
         EDA_DRAW_FRAME::SetCanvasFailed( GAL_TYPE_OPENGL );
+        BACKPLANE_EMBED::Get().SetOpenGLFailed();
         SwitchBackend( GAL_FALLBACK );
 
         if( loss == KIGFX::GAL_CONTEXT_LOSS::REPEATED && !s_notified )
@@ -607,6 +624,15 @@ void EDA_DRAW_PANEL_GAL::showMessageLater( const wxString& aTitle, const wxStrin
     CallAfter(
             [parent, aTitle, aDetail, aError]()
             {
+                // Embedded, a box here is a modal over a frame the host may not have shown yet
+                // (no GPU: "Could not use OpenGL, falling back to software rendering") and holds
+                // the editor up until clicked.  The canvas already switched: the host is told
+                if( BACKPLANE_EMBED::Get().Enabled() )
+                {
+                    BACKPLANE_EMBED::Get().Notice( parent, "graphics", aTitle, aDetail, aError );
+                    return;
+                }
+
                 if( aError )
                     DisplayErrorMessage( parent, aTitle, aDetail );
                 else
@@ -648,12 +674,30 @@ void EDA_DRAW_PANEL_GAL::submitCachedScene()
 
 bool EDA_DRAW_PANEL_GAL::DoRePaint( bool aAllowSkip )
 {
+    // Embedded, with KiCad's windows destroyed by the host: GL on them crashes the driver
+    if( BACKPLANE_EMBED::Get().WindowsGone() )
+        return false;
+
     if( BACKPLANE_EMBED::Get().Tracing() )
         BACKPLANE_EMBED::Get().TraceNote( std::string( "redraw_by:" ) + ( g_redrawCause ? g_redrawCause : "direct" ) );
 
     // Embedding-host frame traces: every redraw that took real time
     BACKPLANE_EMBED::TRACE_SCOPE trace( "gal_redraw@" + GetParent()->GetName().ToStdString( wxConvUTF8 ),
                                         0.5 );
+
+    // A redraw that completed (every completing path stamps m_lastRepaintEnd) tells the
+    // embedding host its frame is drawn (ET_FRAME_DRAWN, once per show)
+    struct DRAWN_NOTE
+    {
+        EDA_DRAW_PANEL_GAL*                   panel;
+        std::chrono::steady_clock::time_point before;
+
+        ~DRAWN_NOTE()
+        {
+            if( panel->m_lastRepaintEnd != before )
+                BACKPLANE_EMBED::Get().CanvasDrawn( panel );
+        }
+    } drawnNote{ this, m_lastRepaintEnd };
 
     if( !m_refreshMutex.try_lock() )
     {
@@ -1308,6 +1352,18 @@ void EDA_DRAW_PANEL_GAL::Refresh( bool aEraseBackground, const wxRect* aRect )
         minPeriodMs = 1000 / refreshHz;
     }
 
+    // While an API task (a check run) holds the main thread, a full repaint (a committed fill on a
+    // large board) is time no request is answered: paint once the task is done
+    if( API_TASK_SCHEDULER::Instance().AnyTaskRunning() )
+    {
+        m_refreshDeferred = true;
+
+        if( !m_refreshTimer.IsRunning() )
+            m_refreshTimer.StartOnce( 100 );
+
+        return;
+    }
+
     if( delta >= minPeriodMs )
     {
         if( !DoRePaint() && IsShownOnScreen() )
@@ -1341,11 +1397,13 @@ void EDA_DRAW_PANEL_GAL::ForceRefresh()
             Connect( wxEVT_IDLE, wxIdleEventHandler( EDA_DRAW_PANEL_GAL::onIdle ), nullptr, this );
 
             m_drawingEnabled = true;
+            m_embedInitPolls = 0;
         }
         else
         {
             // Try again soon
-            m_refreshTimer.StartOnce( 100 );
+            const int delayMs = ( BACKPLANE_EMBED::Get().Enabled() && m_embedInitPolls++ < 30 ) ? 8 : 100;
+            m_refreshTimer.StartOnce( delayMs );
             return;
         }
     }
@@ -1396,8 +1454,9 @@ void EDA_DRAW_PANEL_GAL::StartDrawing()
 {
     wxLogTrace( traceRhi, wxS( "DrawPanel: StartDrawing windowId=%u" ), m_windowId );
 
+    m_embedInitPolls = 0;
     // Start querying GAL if it is ready
-    m_refreshTimer.StartOnce( 100 );
+    m_refreshTimer.StartOnce( BACKPLANE_EMBED::Get().Enabled() ? 8 : 100 );
 }
 
 
@@ -1405,6 +1464,7 @@ void EDA_DRAW_PANEL_GAL::StopDrawing()
 {
     m_refreshTimer.Stop();
     m_drawingEnabled = false;
+    m_embedInitPolls = 0;
 
     Disconnect( wxEVT_PAINT, wxPaintEventHandler( EDA_DRAW_PANEL_GAL::onPaint ), nullptr, this );
     Disconnect( wxEVT_IDLE, wxIdleEventHandler( EDA_DRAW_PANEL_GAL::onIdle ), nullptr, this );
@@ -1470,7 +1530,23 @@ bool EDA_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
         {
         case GAL_TYPE_OPENGL:
         {
-            wxString errormsg = KIGFX::OPENGL_GAL::CheckFeatures( m_options );
+            // Embedded, OpenGL that failed once is not tried again by the next frame (and its
+            // notice not said again): this process stays on the fallback canvas
+            if( GAL_FALLBACK_AVAILABLE && BACKPLANE_EMBED::Get().Enabled()
+                && ( EDA_DRAW_FRAME::CanvasFailed( GAL_TYPE_OPENGL ) || BACKPLANE_EMBED::Get().OpenGLFailed() ) )
+            {
+                wxLogTrace( traceGalContext, wxS( "Canvas %p: OpenGL failed before, using the fallback" ), this );
+                aGalType = GAL_FALLBACK;
+                new_gal = new KIGFX::CAIRO_GAL( m_options, this, this, this );
+                break;
+            }
+
+            // Embedded startup skips the throwaway CheckFeatures probe (which creates a hidden
+            // frame, runs wxYield() mid-ctor, and compiles/links shaders only to discard them);
+            // constructor and first-frame init failures fall back directly to GAL_FALLBACK.
+            wxString errormsg = BACKPLANE_EMBED::Get().Enabled()
+                                    ? wxString()
+                                    : KIGFX::OPENGL_GAL::CheckFeatures( m_options );
 
             if( errormsg.empty() )
             {
@@ -1481,6 +1557,13 @@ bool EDA_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
                 if( GAL_FALLBACK != aGalType )
                 {
                     aGalType = GAL_FALLBACK;
+
+                    if( BACKPLANE_EMBED::Get().Enabled() )
+                    {
+                        EDA_DRAW_FRAME::SetCanvasFailed( GAL_TYPE_OPENGL );
+                        BACKPLANE_EMBED::Get().SetOpenGLFailed();
+                    }
+
                     showMessageLater( _( "Could not use OpenGL, falling back to software rendering" ), errormsg,
                                       false );
                     new_gal = new KIGFX::CAIRO_GAL( m_options, this, this, this );
@@ -1592,6 +1675,7 @@ bool EDA_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
                 new_gal = new KIGFX::CAIRO_GAL( m_options, this, this, this );
                 aGalType = GAL_FALLBACK;
                 EDA_DRAW_FRAME::SetCanvasFailed( GAL_TYPE_OPENGL );
+                BACKPLANE_EMBED::Get().SetOpenGLFailed();
                 showMessageLater( _( "Could not use OpenGL, falling back to software rendering" ),
                                   wxString( err.what() ), false );
             }
@@ -1828,6 +1912,13 @@ void EDA_DRAW_PANEL_GAL::onRefreshTimer( wxTimerEvent& aEvent )
 
     REDRAW_CAUSE cause( "timer" );
 
+    // Progress updates inside an API task also run timers: keep a deferred paint for after it
+    if( m_refreshDeferred && API_TASK_SCHEDULER::Instance().AnyTaskRunning() )
+    {
+        m_refreshTimer.StartOnce( 100 );
+        return;
+    }
+
     const bool deferred = m_refreshDeferred;
 
     m_refreshDeferred = false;
@@ -1857,6 +1948,8 @@ void EDA_DRAW_PANEL_GAL::onShowEvent( wxShowEvent& aEvent )
         OnShow();
     }
 
+    if( BACKPLANE_EMBED::Get().Enabled() && aEvent.IsShown() && !m_drawingEnabled && m_gal )
+        m_refreshTimer.StartOnce( 1 );
 }
 
 

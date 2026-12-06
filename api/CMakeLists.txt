@@ -23,7 +23,10 @@ set( KIAPI_PROTO_SRCS
     backplane/capabilities.proto
     backplane/lifecycle.proto
     backplane/embed.proto
+    backplane/coedit.proto
+    backplane/plan.proto
     backplane/assembly.proto
+    backplane/sim.proto
     common/tasks.proto
 
     common/types/base_types.proto

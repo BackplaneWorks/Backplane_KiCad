@@ -21,8 +21,25 @@
  */
 
 #include <thread>
+#include <wx/app.h>
+#include <wx/evtloop.h>
+#include <wx/frame.h>
+#include <wx/utils.h>
+#include <backplane_embed.h>
+#include <kiplatform/embed.h>
+#include <widgets/ui_common.h>
 #include <widgets/wx_event_utils.h>
 #include <widgets/wx_progress_reporters.h>
+
+
+/// What wxGenericProgressDialog::Update() does after each update and the hidden dialog no longer
+/// does: let pending UI events (sizes, layout, paints) run, but no user input.  A load relies on
+/// it: a frame being laid out during it gets its real size before the load's zoom-to-fit.
+static void yieldLikeTheDialog()
+{
+    if( wxEventLoopBase* loop = wxEventLoopBase::GetActive() )
+        loop->YieldFor( wxEVT_CATEGORY_UI );
+}
 
 
 static wxString getPlaceholderText()
@@ -36,20 +53,35 @@ static wxString getPlaceholderText()
 WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& aTitle, int aNumPhases, int aCanAbort,
                                             bool aReserveSpaceForMessage ) :
         PROGRESS_REPORTER_BASE( aNumPhases ),
-        WX_PROGRESS_REPORTER_BASE( aTitle, aReserveSpaceForMessage ? getPlaceholderText() : wxString( wxEmptyString ),
-                                   1, aParent,
-                                   // wxPD_APP_MODAL |   // Don't use; messes up OSX when called from
-                                   // quasi-modal dialog
-                                   wxPD_AUTO_HIDE | // *MUST* use; otherwise wxWidgets will spin
-                                                    // up another event loop on completion which
-                                                    // causes all sorts of grief
-                                           aCanAbort | wxPD_ELAPSED_TIME ),
+        WX_PROGRESS_REPORTER_BASE(),
         m_appProgressIndicator( aParent ),
         m_reservedSize( aReserveSpaceForMessage ),
         m_updateThrottle( std::chrono::milliseconds( 100 ) ),
         m_lastUpdateResult( true ),
         m_indeterminate( false )
 {
+    // Embedded, the job is the host's to draw: the dialog is created (Create() shows it, which
+    // Show() vetoes) and never maps.  Before Create(), so that veto already holds.
+    if( BACKPLANE_EMBED::Get().Enabled() && !wxGetEnv( wxS( "BACKPLANE_KICAD_PROGRESS_DIALOGS" ), nullptr ) )
+    {
+        m_embedJob = BACKPLANE_EMBED::Get().ProgressBegin( aParent, aTitle, aCanAbort != 0 );
+        m_focusBefore = wxWindow::FindFocus();
+    }
+
+    // Embedded, no parent for the never-shown dialog: wxGenericProgressDialog disables its
+    // parent's top-level for the job, and disabling the embedded frame dropped the keyboard and,
+    // on Windows, made Windows activate other KiCad top-levels and then hand the foreground to the
+    // desktop instead of the host (Carbon, 0f96e1162f).  With no parent nothing is disabled.
+    WX_PROGRESS_REPORTER_BASE::Create( aTitle,
+                                       aReserveSpaceForMessage ? getPlaceholderText() : wxString( wxEmptyString ),
+                                       1, m_embedJob ? nullptr : aParent,
+                                       // wxPD_APP_MODAL |   // Don't use; messes up OSX when called from
+                                       // quasi-modal dialog
+                                       wxPD_AUTO_HIDE | // *MUST* use; otherwise wxWidgets will spin
+                                                        // up another event loop on completion which
+                                                        // causes all sorts of grief
+                                               aCanAbort | wxPD_ELAPSED_TIME );
+
     // wxAppProgressIndicator doesn't like value > max, ever. However there are some risks
     // with multithreaded setting of those values making a mess
     // the cop out is just to set the progress to "indeterminate"
@@ -59,6 +91,94 @@ WX_PROGRESS_REPORTER::WX_PROGRESS_REPORTER( wxWindow* aParent, const wxString& a
 
 WX_PROGRESS_REPORTER::~WX_PROGRESS_REPORTER()
 {
+    if( m_embedJob )
+    {
+        BACKPLANE_EMBED::Get().ProgressEnd( m_embedJob );
+
+        // The keyboard after a host's check run (RunChecks), only while KiCad's frame still has it
+        // (never from the host) and the person has not put it somewhere else meanwhile.  The
+        // frame is no longer disabled for the job (no parent above), so the keyboard usually
+        // stays where it was; where it goes:
+        //  - to the text field the person was typing in (the caret stays, the next key lands there);
+        //  - to the canvas, when it had it;
+        //  - otherwise to the canvas too: a control nobody chose (the side panel wx focuses by
+        //    default on a fresh frame) would take the first Ctrl+A and Ctrl+C for its own list.
+        ReenableOtherWindows();
+
+        if( wxWindow* before = m_focusBefore.get() )
+        {
+            wxWeakRef<wxWindow> recorded( before );
+            wxWeakRef<wxWindow> top( wxGetTopLevelParent( before ) );
+            wxWindow*           dialog = this;
+
+            auto giveBack =
+                    [recorded, top, dialog]()
+                    {
+                        wxWindow* was = recorded.get();
+                        wxFrame*  frame = wxDynamicCast( top.get(), wxFrame );
+
+                        if( !was || !frame )
+                            return;
+
+                        BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+
+                        if( !embed.FrameHasKeyboard( frame ) )
+                            return;
+
+                        wxWindow* now = wxWindow::FindFocus();
+
+                        auto name = []( wxWindow* aWin ) -> std::string
+                                    {
+                                        return aWin ? wxString( aWin->GetClassInfo()->GetClassName() )
+                                                              .ToStdString()
+                                                    : std::string( "nothing" );
+                                    };
+
+                        KIPLATFORM::EMBED::TraceLine( "check give-back: was " + name( was ) + ", now "
+                                                      + name( now ) );
+
+                        // Moved by the person meanwhile (anywhere but where it was): left there
+                        if( now && now != was && now != frame && now != dialog
+                            && wxGetTopLevelParent( now ) != dialog )
+                        {
+                            return;
+                        }
+
+                        wxWindow* canvas = embed.Canvas( frame );
+                        bool      onCanvas = canvas && ( was == canvas || canvas->IsDescendant( was ) );
+                        wxWindow* target = ( onCanvas || KIUI::IsInputControlFocused( was ) ) ? was : canvas;
+
+                        if( !target || target == now || !target->IsShownOnScreen() || !target->IsEnabled() )
+                            return;
+
+                        target->SetFocus();
+                    };
+
+            giveBack();
+
+            // focus events arrive later (GTK): look again once they have
+            if( wxTheApp )
+                wxTheApp->CallAfter( [giveBack]() { giveBack(); } );
+        }
+    }
+}
+
+
+void WX_PROGRESS_REPORTER::SetTitle( const wxString& aTitle )
+{
+    WX_PROGRESS_REPORTER_BASE::SetTitle( aTitle );
+
+    if( m_embedJob )
+        BACKPLANE_EMBED::Get().ProgressUpdate( m_embedJob, -1.0, wxEmptyString, aTitle );
+}
+
+
+bool WX_PROGRESS_REPORTER::Show( bool aShow )
+{
+    if( aShow && m_embedJob )
+        return false;
+
+    return WX_PROGRESS_REPORTER_BASE::Show( aShow );
 }
 
 
@@ -89,6 +209,23 @@ bool WX_PROGRESS_REPORTER::updateUI()
     // Remove trailing newline
     if( !message.empty() && message.Last() == '\n' )
         message.RemoveLast();
+
+    if( m_embedJob )
+    {
+        // The host draws it; nothing here is shown.  The UI keeps handling events as before.
+        BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+        embed.ProgressUpdate( m_embedJob, m_indeterminate.load() ? -1.0 : cur / 1000.0, message );
+        yieldLikeTheDialog();
+        DrainPendingEvents();
+
+        bool keepGoing = !embed.ProgressCancelled( m_embedJob );
+
+        if( !keepGoing )
+            m_cancelled.store( true );
+
+        m_lastUpdateResult.store( keepGoing );
+        return keepGoing;
+    }
 
     if( m_reservedSize && !message.empty() )
     {

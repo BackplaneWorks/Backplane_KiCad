@@ -22,6 +22,7 @@
 
 #include "dialogs/panel_maintenance.h"
 #include "kicad_manager_frame.h"
+#include <backplane_coedit.h>
 #include <eda_base_frame.h>
 #include <nlohmann/json.hpp>
 
@@ -82,6 +83,15 @@
 #include <kiplatform/io.h>
 #include <kiplatform/ui.h>
 #include <backplane_embed.h>
+
+#ifdef __WXOSX__
+#include <widgets/ui_common.h>
+
+#include <cctype>
+#include <memory>
+#endif
+#include <algorithm>
+#include <tuple>
 
 #include <nlohmann/json.hpp>
 
@@ -175,6 +185,15 @@ void EDA_BASE_FRAME::commonInit( FRAME_T aFrameType )
     Connect( wxEVT_CLOSE_WINDOW, wxCloseEventHandler( EDA_BASE_FRAME::windowClosing ) );
 
     KIPLATFORM::UI::SetWMClass( this, Pgm().GetDesktopAppId() );
+
+#ifdef __WXGTK__
+    // Embedded: shown at once.  wxGTK otherwise defers a top-level window's first Show() until
+    // the window manager reports its frame extents, which no window manager does for a frame in
+    // the host's holder: the first frame of the process then stayed unmapped (the host hid and
+    // showed it again after wx's 1 s timeout).
+    if( BACKPLANE_EMBED::Get().Enabled() )
+        m_deferShow = false;
+#endif
 
     initExitKey();
 }
@@ -356,6 +375,21 @@ EDA_BASE_FRAME::~EDA_BASE_FRAME()
 }
 
 
+void EDA_BASE_FRAME::EmbedFlushAutosave()
+{
+    if( !m_supportsAutoSave || !isAutoSaveRequired() )
+        return;
+
+    m_autoSaveTimer->Stop();
+    m_autoSavePending = false;
+    m_autoSaveDeferredSince = wxInvalidDateTime;
+    m_autoSaveRequired = false;
+
+    runAutoSavers( wxS( "Autosave (KiCad's windows were lost)" ) );
+    Kiway().LocalHistory().WaitForPendingSave();
+}
+
+
 EMBED_FRAME_OPS EDA_BASE_FRAME::embedOps()
 {
     EMBED_FRAME_OPS ops;
@@ -368,8 +402,20 @@ EMBED_FRAME_OPS EDA_BASE_FRAME::embedOps()
     ops.modified = [this]() { return IsContentModified(); };
     ops.settingsChanged = [this]() { CommonSettingsChanged( 0 ); };
     ops.watchedFiles = [this]() { return EmbedWatchedFiles(); };
+    ops.syncSideFiles = [this]() { EmbedSyncSideFiles(); };
     ops.reload = [this]() { return EmbedReload(); };
     ops.showConflict = [this]( const wxString& aPath ) { ShowEmbedReloadConflict( aPath ); };
+    ops.libId = [this]() { return EmbedLibId(); };
+    ops.files = [this]() { return EmbedFiles(); };
+    ops.openFiles = [this]( const std::vector<wxString>& aFiles, std::vector<wxString>& aLoaded,
+                            std::vector<std::pair<wxString, wxString>>& aErrors )
+                    {
+                        EmbedOpenFiles( aFiles, aLoaded, aErrors );
+                    };
+    ops.autoPanels = [this]() { EmbedAutoPanels(); };
+    ops.canvas = [this]() { return EmbedCanvas(); };
+    ops.toolBusy = [this]( std::string& aName ) { return EmbedToolBusy( aName ); };
+    ops.flushAutosave = [this]() { EmbedFlushAutosave(); };
 
     // A reload frees what a modal dialog or a running interactive tool is holding: wait.
     ops.busy = [this]() { return !IsEnabled() || !ToolStackIsEmpty(); };
@@ -556,9 +602,14 @@ bool EDA_BASE_FRAME::ProcessEvent( wxEvent& aEvent )
     if( Pgm().m_Quitting )
         return true;
 
-    if( !m_isClosing && m_supportsAutoSave && IsShownOnScreen() && IsActive()
+    // An embedded frame is armed whether or not it is active or on show: it is never the active
+    // window while the person works in the host, and is hidden while another editor's tab is up,
+    // yet an agent's edit there (an API commit) must be snapshotted like the person's, or a crash
+    // loses it with no Recover Unsaved Changes.
+    if( !m_isClosing && m_supportsAutoSave
             && m_autoSavePending != isAutoSaveRequired()
-            && GetAutoSaveInterval() > 0 )
+            && GetAutoSaveInterval() > 0
+            && ( ( IsShownOnScreen() && IsActive() ) || BACKPLANE_EMBED::Get().IsEmbedded( this ) ) )
     {
         if( !m_autoSavePending )
         {
@@ -728,29 +779,130 @@ bool EDA_BASE_FRAME::doAutoSave()
     m_autoSaveDeferredSince = wxInvalidDateTime;
     m_autoSaveRequired = false;
 
+    runAutoSavers( wxS( "Autosave" ) );
+    return true;
+}
+
+
+void EDA_BASE_FRAME::runAutoSavers( const wxString& aMessage )
+{
     COMMON_SETTINGS* cs = Pgm().GetCommonSettings();
 
     // Incremental and zip-autosave both write outside the project tree when the user
     // selects USER_DIR, so a read-only project is fine in that mode.  Only when the
     // chosen location is the project directory does the project tree need to be writable.
     if( cs->m_Backup.location == BACKUP_LOCATION::PROJECT_DIR && Prj().IsReadOnly() )
-        return true;
+        return;
 
     if( cs->AutosaveUsesLocalHistory() )
-        Kiway().LocalHistory().RunRegisteredSaversAndCommit( Prj().GetProjectPath(), wxS( "Autosave" ) );
+        Kiway().LocalHistory().RunRegisteredSaversAndCommit( Prj().GetProjectPath(), aMessage );
     else
         Kiway().LocalHistory().RunRegisteredSaversAsAutosaveFiles( Prj().GetProjectPath() );
-
-    return true;
 }
+
+
+#ifdef __WXOSX__
+namespace
+{
+/// The item of aMenu (or a submenu) whose accelerator is aKeyCode with aModifiers (wxMOD_*).
+wxMenuItem* findAccelItem( wxMenu* aMenu, int aKeyCode, int aModifiers )
+{
+    for( wxMenuItem* item : aMenu->GetMenuItems() )
+    {
+        if( wxMenu* sub = item->GetSubMenu() )
+        {
+            if( wxMenuItem* found = findAccelItem( sub, aKeyCode, aModifiers ) )
+                return found;
+
+            continue;
+        }
+
+        std::unique_ptr<wxAcceleratorEntry> accel( item->GetAccel() );
+
+        if( !accel || !accel->IsOk() )
+            continue;
+
+        int flags = accel->GetFlags();
+        int mods = ( ( flags & wxACCEL_CTRL ) ? wxMOD_CONTROL : 0 )
+                   | ( ( flags & wxACCEL_RAW_CTRL ) ? wxMOD_RAW_CONTROL : 0 )
+                   | ( ( flags & wxACCEL_ALT ) ? wxMOD_ALT : 0 )
+                   | ( ( flags & wxACCEL_SHIFT ) ? wxMOD_SHIFT : 0 );
+        int key = accel->GetKeyCode();
+
+        if( key > 0 && key < 0x80 )
+            key = std::toupper( key );
+
+        if( key == aKeyCode && mods == aModifiers )
+            return item;
+    }
+
+    return nullptr;
+}
+} // namespace
+#endif
 
 
 void EDA_BASE_FRAME::OnCharHook( wxKeyEvent& aKeyEvent )
 {
     wxLogTrace( kicadTraceKeyEvent, wxS( "EDA_BASE_FRAME::OnCharHook %s" ), dump( aKeyEvent ) );
 
-    // Key events can be filtered here.
-    // Currently no filtering is made.
+#ifdef __WXOSX__
+    // An embedded frame's menu key equivalents, for the keys its canvas left (KiCad's hotkeys
+    // take theirs first; the embed layer's reserved chords never get here).  The embedded app has
+    // no menu bar on screen, and the one AppKit holds is not this frame's, so the port hands Cmd
+    // chords to wx before AppKit's menu pass and the frame's own menu bar is looked up here: the
+    // item's menu updated (disabled items stay disabled) and the item run as the menu would.
+    if( BACKPLANE_EMBED::Get().IsEmbedded( this ) && !KIUI::IsInputControlFocused() )
+    {
+        int mods = aKeyEvent.GetModifiers()
+                   & ( wxMOD_CONTROL | wxMOD_RAW_CONTROL | wxMOD_ALT | wxMOD_SHIFT );
+        int key = aKeyEvent.GetKeyCode();
+
+        if( key > 0 && key < 0x80 )
+            key = std::toupper( key );
+
+        // Quitting is the host's (it closes KiCad through each editor's save prompt)
+        if( key == 'Q' && mods == wxMOD_CONTROL )
+            return;
+
+        // KiCad's hotkeys first, as the canvas would take them, when the keyboard is elsewhere in
+        // the frame (the frame itself, a side panel): the chord never passed the canvas's tool
+        // dispatcher.  Undo and redo depend on it: their menu items' labels are rewritten by
+        // UpdateUI ("Undo Delete", without the accelerator), so the menu lookup below cannot
+        // find them; zoom (Cmd+-, Cmd++) likewise.  A chord the canvas already declined is not
+        // offered again.
+        wxWindow* canvas = EmbedCanvas();
+        wxWindow* focus = wxWindow::FindFocus();
+        bool      canvasSawIt = canvas && focus && ( focus == canvas || canvas->IsDescendant( focus ) );
+
+        if( mods && !canvasSawIt && m_toolDispatcher )
+        {
+            wxKeyEvent hotkey( aKeyEvent );
+            hotkey.Skip( false );
+            m_toolDispatcher->DispatchWxEvent( hotkey );
+
+            if( !hotkey.GetSkipped() )
+                return;
+        }
+
+        wxMenuBar* menuBar = mods ? GetMenuBar() : nullptr;
+
+        for( size_t ii = 0; menuBar && ii < menuBar->GetMenuCount(); ++ii )
+        {
+            if( wxMenuItem* item = findAccelItem( menuBar->GetMenu( ii ), key, mods ) )
+            {
+                if( wxMenu* menu = item->GetMenu() )
+                    menu->UpdateUI( this );
+
+                if( item->GetId() != wxID_EXIT )
+                    ProcessCommand( item );
+
+                return;
+            }
+        }
+    }
+#endif
+
     aKeyEvent.Skip();
 }
 
@@ -1546,6 +1698,13 @@ void EDA_BASE_FRAME::RestoreAuiLayout()
     if( !ADVANCED_CFG::GetCfg().m_EnableUseAuiPerspective )
         return;
 
+    // An embedded frame lives in the host's pane, not the person's standalone window: a saved
+    // layout's dock sizes do not fit it, and on Windows (wx 3.3's aui_state) a dock whose panes
+    // are hidden after the restore kept its saved width, an empty band beside the canvas.  The
+    // panes' visibility still follows the settings, applied by each frame after this.
+    if( BACKPLANE_EMBED::Get().Enabled() )
+        return;
+
     bool restored = false;
 
 #if wxCHECK_VERSION( 3, 3, 0 )
@@ -2093,20 +2252,22 @@ void EDA_BASE_FRAME::PushCommandToRedoList( PICKED_ITEMS_LIST* aNewitem )
 
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromUndoList( )
 {
-    return m_undoList.PopCommand();
+    // Co-editing (docs/backplane/coedit.md): tools that pop to merge or roll back their own
+    // change get their actor's newest change, never another actor's.
+    return m_undoList.Extract( m_undoList.FindNewest( COEDIT::CurrentActor() ) );
 }
 
 
 PICKED_ITEMS_LIST* EDA_BASE_FRAME::PopCommandFromRedoList( )
 {
-    return m_redoList.PopCommand();
+    return m_redoList.Extract( m_redoList.FindNewest( COEDIT::CurrentActor() ) );
 }
 
 
 wxString EDA_BASE_FRAME::GetUndoActionDescription() const
 {
-    if( GetUndoCommandCount() > 0 )
-        return m_undoList.m_CommandsList.back()->GetDescription();
+    if( int idx = m_undoList.FindNewest( COEDIT::CurrentActor() ); idx >= 0 )
+        return m_undoList.m_CommandsList[idx]->GetDescription();
 
     return wxEmptyString;
 }
@@ -2114,8 +2275,8 @@ wxString EDA_BASE_FRAME::GetUndoActionDescription() const
 
 wxString EDA_BASE_FRAME::GetRedoActionDescription() const
 {
-    if( GetRedoCommandCount() > 0 )
-        return m_redoList.m_CommandsList.back()->GetDescription();
+    if( int idx = m_redoList.FindNewest( COEDIT::CurrentActor() ); idx >= 0 )
+        return m_redoList.m_CommandsList[idx]->GetDescription();
 
     return wxEmptyString;
 }
@@ -2272,4 +2433,193 @@ void EDA_BASE_FRAME::OnLanguageSelectionEvent( wxCommandEvent& event )
 
     // tell all the KIWAY_PLAYERs about the language change.
     Kiway().SetLanguage( id );
+}
+
+
+namespace
+{
+/// How much a side panel is worth keeping when the pane is narrow: the lowest go first.
+int embedPanePriority( const wxString& aName )
+{
+    static const std::map<wxString, int> priorities = {
+        { wxS( "AgentsPanel" ), 0 },        { wxS( "Search" ), 1 },
+        { wxS( "NetInspector" ), 1 },       { wxS( "NetNavigator" ), 1 },
+        { wxS( "Constraints" ), 1 },        { wxS( "GitCommitPane" ), 2 },
+        { wxS( "DesignBlocks" ), 2 },       { wxS( "RemoteSymbol" ), 2 },
+        { wxS( "SchematicHierarchy" ), 3 }, { wxS( "PropertiesManager" ), 4 },
+        { wxS( "SelectionFilter" ), 5 },    { wxS( "LayersManager" ), 6 },
+    };
+
+    auto it = priorities.find( aName );
+    return it == priorities.end() ? 1 : it->second;
+}
+
+
+bool isSidePane( const wxAuiPaneInfo& aPane )
+{
+    return !aPane.IsToolbar() && aPane.IsDocked() && aPane.name != wxS( "DrawFrame" )
+           && ( aPane.dock_direction == wxAUI_DOCK_LEFT || aPane.dock_direction == wxAUI_DOCK_RIGHT );
+}
+} // namespace
+
+
+void EDA_BASE_FRAME::EmbedAutoPanels()
+{
+    if( !BACKPLANE_EMBED::Get().IsEmbedded( this ) || !m_auimgr.GetManagedWindow() )
+        return;
+
+    wxAuiPaneInfo& canvasPane = m_auimgr.GetPane( wxS( "DrawFrame" ) );
+
+    if( !canvasPane.IsOk() || !canvasPane.window )
+        return;
+
+    wxAuiPaneInfoArray& panes = m_auimgr.GetAllPanes();
+
+    // A column of panels (same side, layer and row) frees its width only when all of it goes
+    struct COLUMN
+    {
+        std::vector<wxAuiPaneInfo*> panes;     ///< those auto may hide or show
+        bool                        pinned = false;   ///< a shown pane auto leaves alone
+        int                         width = 0;
+        int                         priority = -1;
+        bool                        shown = false;
+        bool                        autoHidden = false;
+    };
+
+    std::map<std::tuple<int, int, int>, COLUMN> columns;
+
+    for( size_t ii = 0; ii < panes.GetCount(); ++ii )
+    {
+        wxAuiPaneInfo& pane = panes.Item( ii );
+
+        if( !isSidePane( pane ) )
+            continue;
+
+        EMBED_PANE_STATE& st = m_embedPanes[pane.name];
+
+        if( !st.seen )
+        {
+            st.seen = true;
+            st.expectedShown = pane.IsShown();
+        }
+        else if( pane.IsShown() != st.expectedShown )
+        {
+            // Opened or closed by the person (or KiCad for them): theirs from now on
+            st.manual = true;
+            st.autoHidden = false;
+            st.expectedShown = pane.IsShown();
+        }
+
+        if( pane.IsShown() && pane.window && pane.window->GetSize().x > 0 )
+            st.width = pane.window->GetSize().x;
+
+        COLUMN& column = columns[{ pane.dock_direction, pane.dock_layer, pane.dock_row }];
+
+        if( st.manual || ( !pane.IsShown() && !st.autoHidden ) )
+        {
+            column.pinned |= pane.IsShown();
+            continue;
+        }
+
+        column.panes.push_back( &pane );
+        column.width = std::max( column.width, st.width );
+        column.priority = std::max( column.priority, embedPanePriority( pane.name ) );
+        column.shown |= pane.IsShown();
+        column.autoHidden |= st.autoHidden;
+    }
+
+    const int total = GetClientSize().x;
+
+    if( total < 200 )
+        return;
+
+    const int need = total * 6 / 10;
+    int       canvas = canvasPane.window->GetSize().x;
+    bool      changed = false;
+
+    std::vector<COLUMN*> ordered;
+
+    for( auto& [key, column] : columns )
+    {
+        if( !column.panes.empty() && !column.pinned )
+            ordered.push_back( &column );
+    }
+
+    auto setShown = [&]( COLUMN& aColumn, bool aShow )
+                    {
+                        for( wxAuiPaneInfo* pane : aColumn.panes )
+                        {
+                            EMBED_PANE_STATE& st = m_embedPanes[pane->name];
+
+                            if( !aShow && !pane->IsShown() )
+                                continue;
+
+                            if( aShow && !st.autoHidden )
+                                continue;
+
+                            pane->Show( aShow );
+                            st.expectedShown = aShow;
+                            st.autoHidden = !aShow;
+                        }
+
+                        changed = true;
+                    };
+
+    if( canvas < need )
+    {
+        // Least needed first
+        std::sort( ordered.begin(), ordered.end(),
+                   []( const COLUMN* a, const COLUMN* b ) { return a->priority < b->priority; } );
+
+        for( COLUMN* column : ordered )
+        {
+            if( canvas >= need )
+                break;
+
+            if( !column->shown )
+                continue;
+
+            setShown( *column, false );
+            canvas += column->width;
+        }
+    }
+    else
+    {
+        // Back as the pane widens: most needed first, while the canvas keeps its share
+        std::sort( ordered.begin(), ordered.end(),
+                   []( const COLUMN* a, const COLUMN* b ) { return a->priority > b->priority; } );
+
+        for( COLUMN* column : ordered )
+        {
+            if( column->shown || !column->autoHidden )
+                continue;
+
+            if( canvas - column->width < need )
+                break;
+
+            setShown( *column, true );
+            canvas -= column->width;
+        }
+    }
+
+    if( changed )
+        m_auimgr.Update();
+}
+
+
+void EDA_BASE_FRAME::EmbedPaneChangedByKiCad( const wxString& aName )
+{
+    wxAuiPaneInfo& pane = m_auimgr.GetPane( aName );
+
+    if( !pane.IsOk() )
+        return;
+
+    EMBED_PANE_STATE& st = m_embedPanes[aName];
+    st.seen = true;
+    st.expectedShown = pane.IsShown();
+
+    // Shown by KiCad: auto may take it away again in a narrow pane (it counts as auto-hidden
+    // then, so it comes back as the pane widens)
+    if( pane.IsShown() )
+        st.autoHidden = true;
 }

@@ -1,0 +1,6 @@
+# Unit test cases known to fail on release/bp.13, one per line as "<suite binary> <Suite/Case>".
+# The QA workflow fails on any failure not listed here, and on a listed case that now passes
+# (remove it then). Each entry names why and what removes it.
+#
+#
+# (empty since batch 12: the 11 stale qa_pcbnew tests were fixed by fix/qa-pcbnew-stale)

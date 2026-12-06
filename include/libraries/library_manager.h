@@ -159,6 +159,10 @@ public:
     /// Loads all available libraries for this adapter type in the background
     void AsyncLoad();
 
+    /// Loads only the named libraries in the background, for a caller that needs a known few
+    /// (e.g. DRC's library parity check needs only the libraries the board's footprints use).
+    void AsyncLoad( const std::set<wxString>& aNicknames );
+
     virtual std::optional<LIB_STATUS> LoadOne( LIB_DATA* aLib ) = 0;
 
     /// Validates that a library is loadable.  May not necessarily load the library!
@@ -183,7 +187,31 @@ public:
      *
      * @return false when @a aAbort cut the load short, in which case the flag has been cleared
      */
-    bool RunPreload( PROGRESS_REPORTER& aReporter, std::atomic_bool& aAbort );
+    bool RunPreload( PROGRESS_REPORTER& aReporter, std::atomic_bool& aAbort,
+                     const std::set<wxString>* aOnly = nullptr );
+
+    /// Load only some libraries now and the rest when something first needs them all: the next
+    /// BlockUntilLoaded() (a chooser, browser, editor or check that waits for the libraries)
+    /// starts the full load first.  Used by an embedded KiCad (`kicad --embedded`), where every
+    /// open project would otherwise hold the whole library tables in memory.
+    void DeferFullLoad() { m_fullLoadDeferred.store( true ); }
+
+    bool FullLoadDeferred() const { return m_fullLoadDeferred.load(); }
+
+    /// Start the deferred full load in the background, without waiting (for a view that fills
+    /// itself as libraries arrive, like the symbol chooser).  False when nothing was started: no
+    /// load deferred, or a load still running (call again later).  Reported as a background job.
+    bool StartDeferredFullLoad();
+
+    /// Load these libraries now and wait for them (and for any load in flight), without starting a
+    /// deferred full load (DeferFullLoad): for a caller that needs only some libraries, such as
+    /// DRC's library parity, which would otherwise call BlockUntilLoaded() and so load them all.
+    /// Not from a thread-pool worker.
+    void LoadLibrariesNow( const std::set<wxString>& aNicknames );
+
+    /// Wait for the loads already running, without starting a deferred full load (DeferFullLoad):
+    /// for a caller about to load one library itself (LoadOne).  Not from a thread-pool worker.
+    void WaitForLoadsInFlight();
 
     /// Aborts any async load in progress; blocks until fully done aborting.
     /// This is the public interface to allow LIBRARY_MANAGER to abort loads before project changes.
@@ -258,6 +286,12 @@ protected:
 
     std::optional<LIB_DATA*> fetchIfLoaded( const wxString& aNickname );
 
+    /// fetchIfLoaded() without the on-demand load of a deferred library
+    std::optional<LIB_DATA*> fetchLoaded( const wxString& aNickname );
+
+    /// Load one library now while the full load is deferred (see DeferFullLoad)
+    void loadNowDeferred( const wxString& aNickname );
+
     /// Fetches a loaded library, triggering a load of that library if it isn't loaded yet
     LIBRARY_RESULT<LIB_DATA*> loadIfNeeded( const wxString& aNickname );
 
@@ -329,6 +363,7 @@ protected:
     std::set<LOADING_KEY> m_loading;
 
     std::atomic_bool m_abort;
+    std::atomic_bool m_fullLoadDeferred{ false };   ///< see DeferFullLoad()
 
     /// Set with m_abort by an abort that cancels, so only such an abort turns a failed load into INVALID
     std::atomic_bool m_cancelling{ false };
@@ -356,8 +391,9 @@ private:
         wxString            uri;
     };
 
-    /// The body of AsyncLoad(), run with m_loadMutex already held by the caller
-    void asyncLoadLocked();
+    /// The body of AsyncLoad(), run with m_loadMutex already held by the caller.  When
+    /// @a aOnly is given, rows whose nickname is not in it are skipped.
+    void asyncLoadLocked( const std::set<wxString>* aOnly = nullptr );
 
     /// Loads one queued library on a worker thread.
     /// @return false when a cancel cut the load short, so the row is not counted
@@ -419,6 +455,20 @@ public:
     static std::vector<LIBRARY_TABLE_TYPE> InvalidGlobalTables();
 
     static bool CreateGlobalTable( LIBRARY_TABLE_TYPE aType, bool aPopulateDefaultLibraries );
+
+    /**
+     * Backplane (capability global-tables-seeded): give a person who has no global table of a type
+     * the runtime's default one, as the Linux launcher does at first launch.
+     *
+     * For each type in @p aTypes whose table file is missing from @p aConfigDir, copies
+     * @p aStockDataDir/<table> there when that file exists.  A table that exists (readable or
+     * not, valid or not) is never touched, and nothing outside @p aConfigDir is written.
+     *
+     * @return the full paths of the tables written.
+     */
+    static std::vector<wxString> SeedGlobalTables( const wxString& aConfigDir,
+                                                   const wxString& aStockDataDir,
+                                                   std::vector<LIBRARY_TABLE_TYPE> aTypes = {} );
 
     /// (Re)loads the global library tables in the given list, or all tables if no list is given
     void LoadGlobalTables( std::initializer_list<LIBRARY_TABLE_TYPE> aTablesToLoad = {} );
@@ -579,5 +629,14 @@ private:
     std::map<ROW_CACHE_KEY, LIBRARY_TABLE_ROW*> m_rowCache;
     mutable std::mutex                          m_rowCacheMutex;
 };
+
+/**
+ * The library nicknames a project's documents use: footprints named by its board
+ * (`(footprint "Nick:Name"`) or symbols named by its schematic sheets (`(lib_id "Nick:Name"`).
+ * Read from the saved files, so it needs nothing loaded.  Used for an embedded KiCad's first,
+ * partial library load (LIBRARY_MANAGER_ADAPTER::DeferFullLoad).
+ */
+KICOMMON_API std::set<wxString> UsedLibraryNicknames( LIBRARY_TABLE_TYPE aType,
+                                                      const wxString& aProjectFullName );
 
 #endif //LIBRARY_MANAGER_H

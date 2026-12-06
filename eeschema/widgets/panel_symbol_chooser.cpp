@@ -577,6 +577,7 @@ void PANEL_SYMBOL_CHOOSER::ShutdownCanvases()
 
     if( m_fp_preview )
     {
+        m_fp_preview->CancelPendingDisplay();
         m_fp_preview->GetPreviewPanel()->GetCanvas()->SetEvtHandlerEnabled( false );
         m_fp_preview->GetPreviewPanel()->GetCanvas()->StopDrawing();
     }
@@ -709,6 +710,7 @@ void PANEL_SYMBOL_CHOOSER::populateFootprintSelector( LIB_ID const& aLibId )
     }
     else
     {
+        m_fp_sel_ctrl->FilterByFootprintFilters( {}, true );
         m_fp_sel_ctrl->UpdateList();
         m_fp_sel_ctrl->Disable();
     }

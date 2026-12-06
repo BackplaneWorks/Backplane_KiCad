@@ -18,8 +18,16 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <drc/drc_engine.h>
+#include <fstream>
+#include <kiplatform/io.h>
+#include <backplane_coedit.h>
+#include <backplane_merge.h>
+#include <algorithm>
+
 #include <backplane_embed.h>
 #include <backplane_embed_proto.h>
+#include <backplane_comment.h>
 #include <backplane_comment_pcb.h>
 #include <magic_enum.hpp>
 #include <memory>
@@ -30,6 +38,7 @@
 #include <common.h>
 #include <fmt.h>
 #include <api/api_handler_pcb.h>
+#include <api/proto_merge.h>
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
 #include <api/api_server.h>
@@ -57,10 +66,17 @@
 #include <pcb_track.h>
 #include <pcbnew_id.h>
 #include <pcb_marker.h>
+#include <backplane/plan_view_item.h>
+#include <preview_items/host_markers_item.h>
+#include <tool/host_markers_tool.h>
+#include <view/view_controls.h>
 #include <pcb_3d_body.h>
 #include <pcb_point.h>
 #include <kiway.h>
 #include <drc/drc_item.h>
+#include <rc_json_schema.h>
+#include <units_provider.h>
+#include <drc/drc_rule.h>
 #include <jobs/job_export_pcb_3d.h>
 #include <jobs/job_export_pcb_dxf.h>
 #include <jobs/job_export_pcb_drill.h>
@@ -95,6 +111,7 @@
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <tools/zone_filler_tool.h>
+#include <widgets/progress_reporter_base.h>
 #include <tools/generator_tool.h>
 #include <zone.h>
 #include <zone_filler.h>
@@ -127,9 +144,42 @@ API_HANDLER_PCB::API_HANDLER_PCB( PCB_EDIT_FRAME* aFrame ) :
 }
 
 
+API_HANDLER_PCB::~API_HANDLER_PCB()
+{
+    *m_alive = false;
+}
+
+
+HOST_MARKERS_ITEM* API_HANDLER_PCB::hostMarkers( bool aCreate ) const
+{
+    PCB_EDIT_FRAME*    editor = frame();
+    HOST_MARKERS_TOOL* tool = editor ? editor->GetToolManager()->GetTool<HOST_MARKERS_TOOL>() : nullptr;
+
+    if( !tool )
+        return nullptr;
+
+    return aCreate ? &tool->Markers() : tool->Existing();
+}
+
+
 API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDIT_FRAME* aFrame ) :
         API_HANDLER_BOARD( std::move( aContext ), aFrame )
 {
+    // Embedded: a click on a host or DRC marker tells the host (ET_MARKER_CLICKED)
+    if( aFrame && aFrame->GetCanvas() && BACKPLANE_EMBED::Get().Enabled() )
+    {
+        std::weak_ptr<bool> alive = m_alive;
+
+        aFrame->GetCanvas()->Bind( wxEVT_LEFT_UP,
+                                   [this, alive]( wxMouseEvent& aEvent )
+                                   {
+                                       aEvent.Skip();
+
+                                       if( std::shared_ptr<bool> on = alive.lock(); on && *on )
+                                           onCanvasClick();
+                                   } );
+    }
+
     registerHandler<kiapi::backplane::GetBoardStructure, kiapi::backplane::BoardStructureResponse>(
             &API_HANDLER_PCB::handleGetBoardStructure );
     registerHandler<kiapi::backplane::SetBoardStructure, kiapi::backplane::BoardStructureResponse>(
@@ -163,6 +213,8 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<SetBoardDesignRules, BoardDesignRulesResponse>( &API_HANDLER_PCB::handleSetBoardDesignRules );
     registerHandler<GetCustomDesignRules, CustomRulesResponse>( &API_HANDLER_PCB::handleGetCustomDesignRules );
     registerHandler<SetCustomDesignRules, CustomRulesResponse>( &API_HANDLER_PCB::handleSetCustomDesignRules );
+    registerHandler<kiapi::backplane::coedit::EditCustomRules, CustomRulesResponse>(
+            &API_HANDLER_PCB::handleEditCustomRules );
     registerHandler<GetEmbeddedFiles, common::types::EmbeddedFiles>( &API_HANDLER_PCB::handleGetEmbeddedFiles );
     registerHandler<AddEmbeddedFiles, Empty>( &API_HANDLER_PCB::handleAddEmbeddedFiles );
     registerHandler<SetEmbeddedFiles, Empty>( &API_HANDLER_PCB::handleSetEmbeddedFiles );
@@ -180,6 +232,19 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<RefillZones, Empty>( &API_HANDLER_PCB::handleRefillZones );
     registerHandler<kiapi::backplane::SketchRoute, kiapi::backplane::SketchRouteResponse>(
             &API_HANDLER_PCB::handleSketchRoute );
+
+    {
+        using namespace kiapi::backplane::plan;
+        registerHandler<GetPlan, PlanResponse>( &API_HANDLER_PCB::handleGetPlan );
+        registerHandler<ProposePlan, ProposePlanResponse>( &API_HANDLER_PCB::handleProposePlan );
+        registerHandler<UpdatePlan, UpdatePlanResponse>( &API_HANDLER_PCB::handleUpdatePlan );
+        registerHandler<ApprovePlan, PlanResponse>( &API_HANDLER_PCB::handleApprovePlan );
+        registerHandler<RoutePlan, RoutePlanResponse>( &API_HANDLER_PCB::handleRoutePlan );
+        registerHandler<StopPlanRouting, PlanResponse>( &API_HANDLER_PCB::handleStopPlanRouting );
+        registerHandler<VerifyPlan, VerifyPlanResponse>( &API_HANDLER_PCB::handleVerifyPlan );
+        registerHandler<SelectPlanItems, SelectPlanItemsResponse>(
+                &API_HANDLER_PCB::handleSelectPlanItems );
+    }
     registerHandler<kiapi::backplane::ListAssemblyComponents, kiapi::backplane::AssemblyResponse>(
             &API_HANDLER_PCB::handleListAssemblyComponents );
     registerHandler<kiapi::backplane::MoveAssemblyComponent, kiapi::backplane::AssemblyResponse>(
@@ -274,6 +339,14 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<SyncSelection, SyncSelectionResponse>( &API_HANDLER_PCB::handleSyncSelection );
     registerHandler<kiapi::backplane::embed::SelectItems, kiapi::backplane::embed::SelectItemsResponse>(
             &API_HANDLER_PCB::handleSelectItems );
+    registerHandler<kiapi::backplane::embed::RunChecks, kiapi::backplane::embed::RunChecksResponse>(
+            &API_HANDLER_PCB::handleRunChecks );
+    registerHandler<kiapi::backplane::embed::GetMarkers, kiapi::backplane::embed::GetMarkersResponse>(
+            &API_HANDLER_PCB::handleGetMarkers, true );
+    registerHandler<kiapi::backplane::embed::SetHostMarkers, kiapi::backplane::embed::SetHostMarkersResponse>(
+            &API_HANDLER_PCB::handleSetHostMarkers );
+    registerHandler<kiapi::backplane::embed::ClickMarker, kiapi::backplane::embed::ClickMarkerResponse>(
+            &API_HANDLER_PCB::handleClickMarker );
     registerHandler<kiapi::backplane::embed::CommentSelection,
                     kiapi::backplane::embed::CommentSelectionResponse>(
             &API_HANDLER_PCB::handleCommentSelection );
@@ -332,6 +405,18 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSaveDocument(
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
         e.set_error_message( "the board is untitled; use SaveDocumentAs to save it to a new file" );
         return tl::unexpected( e );
+    }
+
+    // Embedded (Backplane), an open editor with nothing changed writes nothing: a board opened and
+    // saved stays byte for byte as it was (no format upgrade, no rewrite of what the loader
+    // normalised).  A plain KiCad saves as upstream does; SaveDocumentAs and copies always write.
+    if( BACKPLANE_EMBED::Get().Enabled() )
+    {
+        if( auto* editor = frame(); editor && !editor->IsContentModified() )
+        {
+            m_okNote = "not modified: nothing written";
+            return Empty();
+        }
     }
 
     if( !pcbContext()->SaveBoard() )
@@ -1186,6 +1271,91 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleGetCustomDesignRules(
         return response;
     }
 
+    m_rulesBase[aCtx.ClientName] = std::string( content.ToUTF8() );
+
+    CustomRulesResponse built = rulesToProto( content, parsedRules );
+    *response.mutable_rules() = built.rules();
+    response.set_status( CRS_VALID );
+    return response;
+}
+
+
+HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
+        const HANDLER_CONTEXT<SetCustomDesignRules>& aCtx )
+{
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    // Co-editing (docs/backplane/coedit.md): merge per rule, never overwrite the file.  The
+    // base is what this client last read; rules it did not change keep their exact text.
+    std::vector<std::string> upserts;
+    std::set<std::string>    named;
+
+    for( const board::CustomRule& rule : aCtx.Request.rules() )
+    {
+        wxString serializationError;
+        wxString serializedRule = DRC_RULE::FormatRuleFromProto( rule, &serializationError );
+
+        if( serializedRule.IsEmpty() )
+        {
+            CustomRulesResponse response;
+            response.set_status( CRS_INVALID );
+            response.set_error_text( serializationError.IsEmpty()
+                                             ? std::string( "Failed to serialize custom rule" )
+                                             : std::string( serializationError.ToUTF8() ) );
+            return response;
+        }
+
+        named.insert( rule.name() );
+        upserts.push_back( serializedRule.ToStdString( wxConvUTF8 ) );
+    }
+
+    std::string disk = readRulesFile();
+    std::string base = m_rulesBase.count( aCtx.ClientName ) ? m_rulesBase[aCtx.ClientName] : disk;
+
+    // Unchanged rules (same canonical text as in the base) keep the base's text and comments.
+    std::map<std::string, std::string> canonicalBase = canonicalRules( base );
+    std::vector<std::string>           changed;
+
+    for( const std::string& text : upserts )
+    {
+        std::string name = BACKPLANE_MERGE::RuleName( text );
+        auto        it = canonicalBase.find( name );
+
+        if( it == canonicalBase.end() || it->second != text )
+            changed.push_back( text );
+    }
+
+    std::vector<std::string> removed;
+
+    for( const auto& [name, text] : canonicalBase )
+        if( !named.count( name ) )
+            removed.push_back( name );
+
+    std::string ours = BACKPLANE_MERGE::EditRules( base, changed, removed );
+
+    if( HANDLER_RESULT<CustomRulesResponse> written = writeMergedRules( aCtx.ClientName, base, ours,
+                                                                       disk, "Set custom rules" );
+        !written || written->status() == CRS_INVALID )
+    {
+        return written;
+    }
+
+    HANDLER_CONTEXT<GetCustomDesignRules> getCtx = { aCtx.ClientName, GetCustomDesignRules() };
+    *getCtx.Request.mutable_board() = aCtx.Request.board();
+    HANDLER_RESULT<CustomRulesResponse> reply = handleGetCustomDesignRules( getCtx );
+    m_rulesBase[aCtx.ClientName] = ours;   // what it set, not the others' rules it was handed back
+    return reply;
+}
+
+
+CustomRulesResponse API_HANDLER_PCB::rulesToProto( const wxString& content,
+                                                  const std::vector<std::shared_ptr<DRC_RULE>>& parsedRules )
+{
+    CustomRulesResponse response;
+
     for( const std::shared_ptr<DRC_RULE>& rule : parsedRules )
     {
         // TODO(JE) since we now need this for both here and the rules editor, maybe it's time
@@ -1230,68 +1400,72 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleGetCustomDesignRules(
             customRule->set_comments( comment );
     }
 
-    response.set_status( CRS_VALID );
     return response;
 }
 
 
-HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
-        const HANDLER_CONTEXT<SetCustomDesignRules>& aCtx )
+std::string API_HANDLER_PCB::readRulesFile()
 {
-    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() );
-
-    if( !documentValidation )
-        return tl::unexpected( documentValidation.error() );
-
     wxString rulesPath = board()->GetDesignRulesPath();
 
-    if( aCtx.Request.rules_size() == 0 )
-    {
-        if( wxFileName::FileExists( rulesPath ) )
-        {
-            if( !wxRemoveFile( rulesPath ) )
-            {
-                CustomRulesResponse response;
-                response.set_status( CRS_INVALID );
-                response.set_error_text( "Failed to remove custom rules file" );
-                return response;
-            }
-        }
+    if( rulesPath.IsEmpty() || !wxFileName::IsFileReadable( rulesPath ) )
+        return "";
 
-        CustomRulesResponse response;
-        response.set_status( CRS_NONE );
-        return response;
+    std::ifstream in( rulesPath.fn_str(), std::ios::in | std::ios::binary );
+    return std::string( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+}
+
+
+std::map<std::string, std::string> API_HANDLER_PCB::canonicalRules( const std::string& aText )
+{
+    // Each rule as FormatRuleFromProto would write it: comparable with what a client sends.
+    std::map<std::string, std::string> out;
+
+    if( aText.empty() )
+        return out;
+
+    HANDLER_CONTEXT<GetCustomDesignRules> ctx;
+    std::vector<std::shared_ptr<DRC_RULE>> parsed;
+    wxString content = wxString::FromUTF8( aText );
+
+    try
+    {
+        DRC_RULES_PARSER parser( content, "File" );
+        parser.Parse( parsed, nullptr );
+    }
+    catch( const IO_ERROR& )
+    {
+        return out;
     }
 
-    wxString rulesText;
-    rulesText << "(version 2)\n";
+    CustomRulesResponse protos = rulesToProto( content, parsed );
 
-    for( const board::CustomRule& rule : aCtx.Request.rules() )
+    for( const board::CustomRule& rule : protos.rules() )
     {
-        wxString serializationError;
-        wxString serializedRule = DRC_RULE::FormatRuleFromProto( rule, &serializationError );
+        wxString text = DRC_RULE::FormatRuleFromProto( rule, nullptr );
 
-        if( serializedRule.IsEmpty() )
-        {
-            CustomRulesResponse response;
-            response.set_status( CRS_INVALID );
-
-            if( serializationError.IsEmpty() )
-                response.set_error_text( "Failed to serialize custom rule" );
-            else
-                response.set_error_text( serializationError.ToUTF8() );
-
-            return response;
-        }
-
-        rulesText << "\n" << serializedRule;
+        if( !text.IsEmpty() )
+            out[rule.name()] = text.ToStdString( wxConvUTF8 );
     }
 
-    // Validate generated file text before writing so callers get parser errors in response.
+    return out;
+}
+
+
+HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::writeMergedRules( const std::string& aClient,
+                                                                      const std::string& aBase,
+                                                                      const std::string& aOurs,
+                                                                      const std::string& aDisk,
+                                                                      const std::string& aWhat )
+{
+    std::vector<BACKPLANE_MERGE::CONFLICT> conflicts;
+    std::string merged = BACKPLANE_MERGE::MergeRules( aBase, aOurs, aDisk, conflicts );
+
+    // Validate before writing so callers get parser errors in the response.
     try
     {
         std::vector<std::shared_ptr<DRC_RULE>> parsedRules;
-        DRC_RULES_PARSER parser( rulesText, "SetCustomDesignRules" );
+        DRC_RULES_PARSER parser( wxString::FromUTF8( merged ), "EditCustomRules" );
         parser.Parse( parsedRules, nullptr );
     }
     catch( const IO_ERROR& ioe )
@@ -1302,31 +1476,132 @@ HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleSetCustomDesignRules(
         return response;
     }
 
-    wxFFile file( rulesPath, "w" );
+    wxString rulesPath = board()->GetDesignRulesPath();
+    wxString writeError;
 
-    if( !file.IsOpened() )
+    if( merged != aDisk
+        && !KIPLATFORM::IO::AtomicWriteFile( rulesPath, merged.data(), merged.size(), &writeError ) )
     {
         CustomRulesResponse response;
         response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to open custom rules file for writing" );
+        response.set_error_text( "Failed to write custom rules file: " + writeError.ToStdString() );
         return response;
     }
 
-    if( !file.Write( rulesText ) )
+    // What this client now believes the rules are: what it read plus its own edits (not the
+    // other writers' changes it has not seen, or a later whole-list Set would undo them).
+    m_rulesBase[aClient] = aOurs;
+
+    // The open editor's DRC engine (router, live DRC) uses the rules at once.
+    if( PCB_EDIT_FRAME* f = frame() )
+        f->ReloadCustomRules();
+    else
+        board()->GetDesignSettings().m_DRCEngine->InitEngine( rulesPath );
+
+    COEDIT::CHANGE change;
+    change.doc = "rules";
+    change.actor = aClient;
+    change.description = aWhat;
+
+    for( const BACKPLANE_MERGE::CONFLICT& c : conflicts )
+        change.modified.push_back( c.path );
+
+    COEDIT::RecordChange( change );
+
+    if( !conflicts.empty() )
     {
-        file.Close();
+        COEDIT::NOTICE notice;
+        notice.kind = "rules_conflict";
+        notice.actor = aClient;
+        notice.doc = "rules";
+        nlohmann::json list = nlohmann::json::array();
 
-        CustomRulesResponse response;
-        response.set_status( CRS_INVALID );
-        response.set_error_text( "Failed to write custom rules file" );
-        return response;
+        for( const BACKPLANE_MERGE::CONFLICT& c : conflicts )
+            list.push_back( { { "rule", c.path }, { "kept_yours", c.ours }, { "file_had", c.theirs } } );
+
+        notice.json = list.dump();
+        COEDIT::PostNotice( notice );
     }
 
-    file.Close();
+    CustomRulesResponse response;
+    response.set_status( CRS_VALID );
+    return response;
+}
+
+
+HANDLER_RESULT<CustomRulesResponse> API_HANDLER_PCB::handleEditCustomRules(
+        const HANDLER_CONTEXT<kiapi::backplane::coedit::EditCustomRules>& aCtx )
+{
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    std::vector<std::string> upserts;
+
+    for( const board::CustomRule& rule : aCtx.Request.upsert() )
+    {
+        wxString error;
+        wxString text = DRC_RULE::FormatRuleFromProto( rule, &error );
+
+        if( text.IsEmpty() )
+        {
+            CustomRulesResponse response;
+            response.set_status( CRS_INVALID );
+            response.set_error_text( "rule '" + rule.name() + "': " + error.ToStdString() );
+            return response;
+        }
+
+        upserts.push_back( text.ToStdString( wxConvUTF8 ) );
+    }
+
+    std::vector<std::string> removes( aCtx.Request.remove().begin(), aCtx.Request.remove().end() );
+    std::string disk = readRulesFile();
+
+    using kiapi::backplane::coedit::RuleInsertPosition;
+    BACKPLANE_MERGE::RULE_INSERT insert = BACKPLANE_MERGE::RULE_INSERT::LAST;
+    const std::string&           before = aCtx.Request.insert_before();
+
+    if( aCtx.Request.insert() == RuleInsertPosition::RIP_FIRST )
+    {
+        insert = BACKPLANE_MERGE::RULE_INSERT::FIRST;
+    }
+    else if( aCtx.Request.insert() == RuleInsertPosition::RIP_BEFORE )
+    {
+        insert = BACKPLANE_MERGE::RULE_INSERT::BEFORE;
+        bool inFile = false;
+
+        for( const BACKPLANE_MERGE::RULES_PART& part : BACKPLANE_MERGE::SplitRules( disk ) )
+            inFile |= part.key == "rule " + before;
+
+        if( !inFile || std::count( removes.begin(), removes.end(), before ) )
+        {
+            CustomRulesResponse response;
+            response.set_status( CRS_INVALID );
+            response.set_error_text( "insert_before: no rule '" + before + "' in the rules file"
+                                     + ( inFile ? " after this request's removals" : "" ) );
+            return response;
+        }
+    }
+
+    std::string ours = BACKPLANE_MERGE::EditRules( disk, upserts, removes, insert, before );
+
+    // What this client believes afterwards: what it read before plus these edits.
+    std::string belief = BACKPLANE_MERGE::EditRules(
+            m_rulesBase.count( aCtx.ClientName ) ? m_rulesBase[aCtx.ClientName] : disk, upserts,
+            removes, insert, before );
+
+    HANDLER_RESULT<CustomRulesResponse> written = writeMergedRules( aCtx.ClientName, disk, ours, disk,
+                                                                   "Edit custom rules" );
+
+    if( !written || written->status() == CRS_INVALID )
+        return written;
 
     HANDLER_CONTEXT<GetCustomDesignRules> getCtx = { aCtx.ClientName, GetCustomDesignRules() };
     *getCtx.Request.mutable_board() = aCtx.Request.board();
-    return handleGetCustomDesignRules( getCtx );
+    HANDLER_RESULT<CustomRulesResponse> reply = handleGetCustomDesignRules( getCtx );
+    m_rulesBase[aCtx.ClientName] = belief;   // the reply above is not a read the agent asked for
+    return reply;
 }
 
 
@@ -1386,15 +1661,12 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
 
         if( f )
         {
-            frame()->CallAfter(
-                    [f, origin]()
-                    {
-                        // gridSetOrigin takes ownership and frees this
-                        VECTOR2D*     dorigin = new VECTOR2D( origin );
-                        TOOL_MANAGER* mgr = f->GetToolManager();
-                        mgr->RunAction( PCB_ACTIONS::gridSetOrigin, dorigin );
-                        f->Refresh();
-                    } );
+            // In the request (#1224): applied before the reply and inside the request's
+            // co-editing actor.  checkForBusy has refused already while a tool is busy; the
+            // action with a point sets the origin at once (no picker).
+            // gridSetOrigin takes ownership and frees this
+            f->GetToolManager()->RunAction( PCB_ACTIONS::gridSetOrigin, new VECTOR2D( origin ) );
+            f->Refresh();
         }
         else
         {
@@ -1411,13 +1683,10 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleSetBoardOrigin(
 
         if( f )
         {
-            frame()->CallAfter(
-                    [f, origin]()
-                    {
-                        TOOL_MANAGER* mgr = f->GetToolManager();
-                        mgr->RunAction( PCB_ACTIONS::drillSetOrigin, origin );
-                        f->Refresh();
-                    } );
+            // In the request (#1224), as the grid origin: its GRIDORIGIN undo entry is recorded
+            // under the request's actor
+            f->GetToolManager()->RunAction( PCB_ACTIONS::drillSetOrigin, origin );
+            f->Refresh();
         }
         else
         {
@@ -1878,6 +2147,71 @@ HANDLER_RESULT<std::vector<ZONE*>> API_HANDLER_PCB::resolveZonesToFill(
 }
 
 
+namespace
+{
+/// The progress of a fill run inside an API request: shown nowhere and never yielding (the
+/// request's co-editing actor and its reply order depend on it), but reported to an embedding
+/// host as the bp.12 progress contract has it (ET_PROGRESS, ending done), as the fill's hidden
+/// progress dialog did when the fill ran after the reply.  Not cancellable: the request answers
+/// only when the fill is done.  Updates go out from updateUI(), which only the main thread calls
+/// (KeepRefreshing); the fill's worker threads touch only the base's counters.  The job ends with
+/// the reporter, so every way out of the request (done, a failed fill, an exception) ends it.
+class IN_REQUEST_PROGRESS_REPORTER : public PROGRESS_REPORTER_BASE
+{
+public:
+    // Five phases, as Fill All Zones' own progress dialog has (FillAllZones): the fill advances
+    // phases (islands, overlapping zones, the commit), and with fewer CurrentProgress() runs
+    // past 1000
+    IN_REQUEST_PROGRESS_REPORTER( wxFrame* aFrame, const wxString& aTitle ) :
+            PROGRESS_REPORTER_BASE( 5 )
+    {
+        BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+
+        if( aFrame && embed.Enabled() && embed.IsEmbedded( aFrame ) )
+            m_job = embed.ProgressBegin( aFrame, aTitle, false );
+    }
+
+    ~IN_REQUEST_PROGRESS_REPORTER() override
+    {
+        if( m_job )
+            BACKPLANE_EMBED::Get().ProgressEnd( m_job );
+    }
+
+protected:
+    bool updateUI() override
+    {
+        if( !m_job )
+            return true;
+
+        // CurrentProgress() divides by the phase's maximum: none set yet is indeterminate (-1).
+        // Clamped, never reset, so the host's bar never goes back.
+        double fraction = -1.0;
+
+        if( m_maxProgress.load() > 0 )
+            fraction = std::clamp( CurrentProgress(), 0, 1000 ) / 1000.0;
+
+        wxString message;   // empty: unchanged
+
+        {
+            std::lock_guard<std::mutex> guard( m_mutex );
+
+            if( m_messageChanged.exchange( false ) )
+                message = m_rptMessage;
+        }
+
+        if( !message.empty() && message.Last() == '\n' )
+            message.RemoveLast();
+
+        BACKPLANE_EMBED::Get().ProgressUpdate( m_job, fraction, message );
+        return true;
+    }
+
+private:
+    uint64_t m_job = 0;
+};
+} // namespace
+
+
 HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<RefillZones>& aCtx )
 {
     if( HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() ); !documentValidation )
@@ -1897,10 +2231,23 @@ HANDLER_RESULT<Empty> API_HANDLER_PCB::handleRefillZones( const HANDLER_CONTEXT<
     {
         if( frame() )
         {
-            frame()->CallAfter( [mgr]()
-                                {
-                                    mgr->RunAction( PCB_ACTIONS::zoneFillAll );
-                                } );
+            // In the request, as the explicit-ids path is (#1224): deferred, the fill ran after the
+            // reply, outside the request's co-editing actor (an agent's fill was recorded as the
+            // person's) and after a SaveDocument sent right behind it (the saved board had none).
+            // checkForBusy above has refused already if a tool other than the idle selection or
+            // point editor is current, a fill runs or undo is blocked, so nothing of the person's
+            // is interrupted.  The same fill as Edit > Fill All Zones (teardrops, generators),
+            // without its progress dialog: nothing yields inside the request.  Its progress still
+            // reaches an embedding host as ET_PROGRESS (#1224 fix-forward).
+            IN_REQUEST_PROGRESS_REPORTER reporter( frame(), _( "Fill All Zones" ) );
+
+            if( !mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( frame(), &reporter ) )
+            {
+                ApiResponseStatus e;
+                e.set_status( ApiStatusCode::AS_UNKNOWN );
+                e.set_error_message( "zone fill failed" );
+                return tl::unexpected( e );
+            }
         }
         else
         {
@@ -3196,6 +3543,32 @@ API_HANDLER_PCB::handleSelectItems( const HANDLER_CONTEXT<kiapi::backplane::embe
         }
     }
 
+    // bp.13: exact items by KIID (tracks, vias, zones, markers, ...)
+    for( const kiapi::common::types::KIID& id : aCtx.Request.ids() )
+    {
+        BOARD_ITEM* item = board()->ResolveItem( KIID( id.value() ), true );
+
+        if( item && item != DELETED_BOARD_ITEM::GetInstance() )
+        {
+            items.push_back( item );
+            grow( item->GetBoundingBox() );
+        }
+        else
+        {
+            response.add_ids_not_found()->set_value( id.value() );
+        }
+    }
+
+    // Plan view (plan-select): the board's copper is hidden and the plan tool owns the selection,
+    // so the items are zoomed to, not selected or highlighted.  Selecting them would end the plan
+    // tool, and plan view with it.  The plan selection stays; SelectPlanItems selects plan items.
+    // The board view is unchanged
+    bool planView = false;
+
+    if( PLAN_VIEW_ITEM* planItem = frame()->GetCanvas() ? frame()->GetCanvas()->GetPlanView() : nullptr )
+        planView = planItem->IsPlanView();
+
+    if( !planView )
     {
         // The host's selection is not reported back to it; KiCad's own cross-probe to the
         // schematic still runs.
@@ -3210,13 +3583,339 @@ API_HANDLER_PCB::handleSelectItems( const HANDLER_CONTEXT<kiapi::backplane::embe
         frame()->HandleRemoteNetHighlight( nets );
     }
 
-    if( aCtx.Request.zoom() && ( bbox.GetWidth() > 0 || bbox.GetHeight() > 0 ) )
+    KIGFX::VIEW* view = frame()->GetCanvas()->GetView();
+
+    if( aCtx.Request.has_zoom_box_nm() && aCtx.Request.zoom_box_nm().has_size()
+        && aCtx.Request.zoom_box_nm().size().x_nm() > 0 && aCtx.Request.zoom_box_nm().size().y_nm() > 0 )
+    {
+        const kiapi::common::types::Box2& box = aCtx.Request.zoom_box_nm();
+        view->SetViewport( BOX2D( VECTOR2D( box.position().x_nm(), box.position().y_nm() ),
+                                  VECTOR2D( box.size().x_nm(), box.size().y_nm() ) ) );
+    }
+    else if( aCtx.Request.zoom() && ( bbox.GetWidth() > 0 || bbox.GetHeight() > 0 ) )
     {
         bbox.Inflate( std::max( bbox.GetWidth(), bbox.GetHeight() ) / 5 + pcbIUScale.mmToIU( 1 ) );
-        frame()->GetCanvas()->GetView()->SetViewport( BOX2D( bbox.GetOrigin(), bbox.GetSize() ) );
+        view->SetViewport( BOX2D( bbox.GetOrigin(), bbox.GetSize() ) );
+    }
+    else if( aCtx.Request.has_at_nm() )
+    {
+        view->SetCenter( VECTOR2D( aCtx.Request.at_nm().x_nm(), aCtx.Request.at_nm().y_nm() ) );
     }
 
     frame()->GetCanvas()->Refresh();
+    return response;
+}
+
+
+void API_HANDLER_PCB::FillEmbedMarker( kiapi::backplane::embed::Marker* aOut, PCB_MARKER* aMarker,
+                                       BOARD* aBoard )
+{
+    std::shared_ptr<RC_ITEM> rcItem = aMarker->GetRCItem();
+
+    if( !rcItem )
+        return;
+
+    aOut->set_type( rcItem->GetSettingsKey().ToStdString( wxConvUTF8 ) );
+
+    SEVERITY severity = aMarker->GetSeverity();
+    aOut->set_excluded( aMarker->IsExcluded() );
+    aOut->set_severity( aMarker->IsExcluded() || severity == RPT_SEVERITY_EXCLUSION ? "exclusion"
+                        : severity == RPT_SEVERITY_ERROR                          ? "error"
+                                                                                  : "warning" );
+    aOut->set_message( rcItem->GetErrorMessage( false ).ToStdString( wxConvUTF8 ) );
+    aOut->mutable_at_nm()->set_x_nm( aMarker->GetPosition().x );
+    aOut->mutable_at_nm()->set_y_nm( aMarker->GetPosition().y );
+
+    for( const KIID& id : rcItem->GetIDs() )
+    {
+        if( id != niluuid )
+            aOut->add_items()->set_value( id.AsStdString() );
+    }
+
+    aOut->mutable_id()->set_value( aMarker->m_Uuid.AsStdString() );
+
+    if( DRC_ITEM* drcItem = dynamic_cast<DRC_ITEM*>( rcItem.get() ) )
+    {
+        if( DRC_RULE* rule = drcItem->GetViolatingRule(); rule && !rule->IsImplicit() )
+            aOut->set_rule( rule->m_Name.ToStdString( wxConvUTF8 ) );
+    }
+
+    if( aMarker->GetLayer() != UNDEFINED_LAYER )
+        aOut->set_layer( aBoard->GetLayerName( aMarker->GetLayer() ).ToStdString( wxConvUTF8 ) );
+
+    aOut->set_group( aMarker->GetMarkerType() == MARKER_BASE::MARKER_RATSNEST ? "unconnected"
+                     : aMarker->GetMarkerType() == MARKER_BASE::MARKER_PARITY ? "parity"
+                                                                               : "violation" );
+    aOut->set_comment( aMarker->GetComment().ToStdString( wxConvUTF8 ) );
+
+    // The items as kicad-cli's JSON report describes them (its own code, millimetres as its default)
+    UNITS_PROVIDER         units( pcbIUScale, EDA_UNITS::MM );
+    BOARD_RC_ITEM_RESOLVER resolver( *aBoard );
+    RC_JSON::VIOLATION     violation;
+    rcItem->GetJsonViolation( violation, &units, severity, resolver );
+
+    for( const RC_JSON::AFFECTED_ITEM& item : violation.items )
+    {
+        kiapi::backplane::embed::MarkerItem* out = aOut->add_items_detail();
+        out->mutable_id()->set_value( item.uuid.ToStdString( wxConvUTF8 ) );
+        out->set_description( item.description.ToStdString( wxConvUTF8 ) );
+
+        if( EDA_ITEM* resolved = resolver.ResolveItemById( KIID( item.uuid ) ) )
+        {
+            out->mutable_at_nm()->set_x_nm( resolved->GetPosition().x );
+            out->mutable_at_nm()->set_y_nm( resolved->GetPosition().y );
+        }
+    }
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::SetHostMarkersResponse>
+API_HANDLER_PCB::handleSetHostMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::SetHostMarkers>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    if( aCtx.Request.kind() != embed::FK_PCB )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "SetHostMarkers" ) )
+        return tl::unexpected( *headless );
+
+    HOST_MARKERS_ITEM* hostItem = hostMarkers( true );
+
+    if( !hostItem )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_INTERNAL_ERROR );
+        e.set_error_message( "the PCB editor has no host-markers tool" );
+        return tl::unexpected( e );
+    }
+
+    std::vector<HOST_MARKER> markers;
+
+    for( const embed::HostMarker& in : aCtx.Request.markers() )
+    {
+        HOST_MARKER marker;
+        marker.set = aCtx.Request.set();
+        marker.id = in.id();
+        marker.title = in.title();
+        marker.detail = in.detail();
+        marker.severity = static_cast<int>( in.severity() );
+        marker.layer = in.layer();
+
+        BOX2I itemsBox;
+        bool  any = false;
+
+        for( const kiapi::common::types::KIID& id : in.items() )
+        {
+            marker.items.emplace_back( id.value() );
+
+            if( BOARD_ITEM* item = board()->ResolveItem( KIID( id.value() ), true );
+                item && item != DELETED_BOARD_ITEM::GetInstance() )
+            {
+                if( any )
+                    itemsBox.Merge( item->GetBoundingBox() );
+                else
+                    itemsBox = item->GetBoundingBox();
+
+                any = true;
+            }
+        }
+
+        if( in.has_at_nm() )
+            marker.pos = VECTOR2I( in.at_nm().x_nm(), in.at_nm().y_nm() );
+        else if( any )
+            marker.pos = itemsBox.Centre();
+        else
+            continue;   // nowhere to draw it
+
+        markers.push_back( std::move( marker ) );
+    }
+
+    embed::SetHostMarkersResponse response;
+    response.set_count( hostItem->SetMarkers( aCtx.Request.set(), std::move( markers ) ) );
+
+    frame()->GetToolManager()->GetTool<HOST_MARKERS_TOOL>()->Changed();
+    frame()->GetCanvas()->Refresh();
+    return response;
+}
+
+
+void API_HANDLER_PCB::onCanvasClick()
+{
+    PCB_EDIT_FRAME* editor = frame();
+
+    if( !editor || !editor->GetCanvas() || !board() )
+        return;
+
+    // In plan view a click belongs to the plan (its items, the overview): no marker under it is
+    // clicked as well
+    if( PLAN_VIEW_ITEM* plan = editor->GetCanvas()->GetPlanView(); plan && plan->IsPlanView() )
+        return;
+
+    KIGFX::VIEW* view = editor->GetCanvas()->GetView();
+    VECTOR2I     at( editor->GetCanvas()->GetViewControls()->GetMousePosition( true ) );
+    int          radius = KiROUND( view->ToWorld( 10.0 ) );
+
+    if( HOST_MARKERS_ITEM* hostItem = hostMarkers( false ) )
+    {
+        if( const HOST_MARKER* hit = hostItem->HitMarker( at, radius ) )
+        {
+            BACKPLANE_EMBED::Get().MarkerClicked( editor, hit->set, hit->id, std::string() );
+            return;
+        }
+    }
+
+    for( PCB_MARKER* marker : board()->Markers() )
+    {
+        if( view->IsVisible( marker ) && marker->HitTest( at, radius ) )
+        {
+            drcMarkerClicked( marker );
+            return;
+        }
+    }
+}
+
+
+uint64_t API_HANDLER_PCB::drcMarkerClicked( PCB_MARKER* aMarker )
+{
+    kiapi::backplane::embed::Marker out;
+    FillEmbedMarker( &out, aMarker, board() );
+    return BACKPLANE_EMBED::Get().MarkerClicked( frame(), std::string(), std::string(),
+                                                 out.SerializeAsString() );
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::ClickMarkerResponse>
+API_HANDLER_PCB::handleClickMarker( const HANDLER_CONTEXT<kiapi::backplane::embed::ClickMarker>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    // Routed by frame kind: the schematic editor's handler serves FK_SCH.
+    if( aCtx.Request.kind() != embed::FK_PCB )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "ClickMarker" ) )
+        return tl::unexpected( *headless );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    auto notFound = []( const std::string& aWhat ) -> HANDLER_RESULT<embed::ClickMarkerResponse>
+                    {
+                        ApiResponseStatus e;
+                        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                        e.set_error_message( fmt::format( "ClickMarker: no marker {} in the PCB editor", aWhat ) );
+                        return tl::unexpected( e );
+                    };
+
+    embed::ClickMarkerResponse response;
+
+    if( aCtx.Request.has_host() && !aCtx.Request.host().id().empty() )
+    {
+        const std::string& set = aCtx.Request.host().set();
+        const std::string& id = aCtx.Request.host().id();
+
+        if( HOST_MARKERS_ITEM* hostItem = hostMarkers( false ) )
+        {
+            for( const HOST_MARKER* host : hostItem->All() )
+            {
+                if( host->set == set && host->id == id )
+                {
+                    if( aCtx.Request.zoom() )
+                        frame()->FocusOnLocation( host->pos );
+
+                    response.set_event_seq( BACKPLANE_EMBED::Get().MarkerClicked( frame(), set, id, std::string() ) );
+                    return response;
+                }
+            }
+        }
+
+        return notFound( set + "/" + id );
+    }
+
+    KIID        id( aCtx.Request.marker().value() );
+    PCB_MARKER* marker = nullptr;
+
+    for( PCB_MARKER* candidate : board()->Markers() )
+    {
+        if( candidate->m_Uuid == id )
+        {
+            marker = candidate;
+            break;
+        }
+    }
+
+    if( !marker )
+        return notFound( aCtx.Request.marker().value() );
+
+    // As the selection tool's click: the marker alone becomes the selection, which updates the
+    // message panel and, through DRC_TOOL's cross-probe, the DRC dialog's row
+    if( PCB_SELECTION_TOOL* selTool = toolManager()->GetTool<PCB_SELECTION_TOOL>() )
+    {
+        selTool->ClearSelection( true );
+        selTool->AddItemToSel( marker );
+    }
+
+    if( aCtx.Request.zoom() )
+        frame()->FocusOnLocation( marker->GetPosition() );
+
+    frame()->GetCanvas()->Refresh();
+    response.set_event_seq( drcMarkerClicked( marker ) );
+    return response;
+}
+
+
+HANDLER_RESULT<kiapi::backplane::embed::GetMarkersResponse>
+API_HANDLER_PCB::handleGetMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::GetMarkers>& aCtx )
+{
+    namespace embed = kiapi::backplane::embed;
+
+    if( aCtx.Request.kind() != embed::FK_PCB )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "GetMarkers" ) )
+        return tl::unexpected( *headless );
+
+    embed::GetMarkersResponse response;
+
+    for( PCB_MARKER* marker : board()->Markers() )
+    {
+        if( marker->GetRCItem() )
+            FillEmbedMarker( response.add_markers(), marker, board() );
+    }
+
+    if( HOST_MARKERS_ITEM* hostItem = aCtx.Request.include_host() ? hostMarkers( false ) : nullptr )
+    {
+        for( const HOST_MARKER* host : hostItem->All() )
+        {
+            embed::Marker* out = response.add_markers();
+            out->set_type( "host" );
+            out->set_severity( host->severity == 2 ? "error" : host->severity == 1 ? "warning" : "info" );
+            out->set_message( host->title );
+            out->mutable_at_nm()->set_x_nm( host->pos.x );
+            out->mutable_at_nm()->set_y_nm( host->pos.y );
+
+            for( const KIID& id : host->items )
+                out->add_items()->set_value( id.AsStdString() );
+
+            out->mutable_host()->set_set( host->set );
+            out->mutable_host()->set_id( host->id );
+            out->set_layer( host->layer );
+        }
+    }
+
     return response;
 }
 
@@ -3240,10 +3939,20 @@ API_HANDLER_PCB::handleCommentSelection(
 
     BOX2I         box;
     EMBED_COMMENT comment = BackplaneBuildPcbComment( frame(), box );
-    comment.note = aCtx.Request.note();
     comment.fromApi = true;
 
     embed::CommentSelectionResponse response;
+
+    if( aCtx.Request.capture_only() )
+    {
+        // The host takes the note itself: the selection and its picture only, nothing pushed
+        BackplaneCommentScreenshot( frame(), box, pcbIUScale.IU_PER_MM, comment );
+        response.set_seq( 0 );
+        FillEmbedComment( response.mutable_comment(), comment );
+        return response;
+    }
+
+    comment.note = aCtx.Request.note();
     response.set_seq( BackplaneSendPcbComment( frame(), comment, box ) );
     FillEmbedComment( response.mutable_comment(), comment );
     return response;
@@ -3707,4 +4416,134 @@ API_HANDLER_PCB::handlePlaceFootprintFromLibrary( const HANDLER_CONTEXT<PlaceFoo
     placed->Serialize( *response.mutable_item() );
 
     return response;
+}
+
+
+COEDIT::HOLDS API_HANDLER_PCB::currentHolds()
+{
+    COEDIT::HOLDS   holds;
+    PCB_EDIT_FRAME* editFrame = frame();
+
+    if( !editFrame )
+        return holds;   // headless: nobody to hold anything
+
+    bool holdSelection = false;
+
+    if( std::optional<COEDIT::MODAL> modal = COEDIT::OpenModal() )
+    {
+        if( modal->structural )
+        {
+            holds.exclusive = true;
+            holds.reason = modal->title;
+            return holds;
+        }
+
+        // An ordinary modal edits the selection; it may keep pointers to anything it shows.
+        holds.reason = modal->title;
+        holds.deferDeletes = true;
+        holdSelection = true;
+    }
+
+    if( editFrame->InteractiveOperationInProgress() )
+    {
+        holds.deferDeletes = true;
+        holdSelection = true;
+
+        if( holds.reason.IsEmpty() && toolManager() && toolManager()->GetCurrentTool() )
+            holds.reason = wxString::FromUTF8( toolManager()->GetCurrentTool()->GetName() );
+    }
+
+    if( editFrame->CopperOperationInProgress() )
+        holds.allCopper = true;
+
+    if( holdSelection )
+    {
+        for( const KIID& id : editFrame->SelectedItemIds() )
+            holds.items.insert( id );
+    }
+
+    // Whatever an open person commit has staged is mid-edit.
+    for( COMMIT* commit : COEDIT::LiveCommits() )
+    {
+        if( !commit->GetActor().empty() || commit->Empty() )
+            continue;
+
+        for( const auto& [item, type] : commit->StagedItems() )
+        {
+            if( item )
+                holds.items.insert( item->m_Uuid );
+        }
+    }
+
+    return holds;
+}
+
+
+bool API_HANDLER_PCB::isHeld( const COEDIT::HOLDS& aHolds, EDA_ITEM* aItem ) const
+{
+    if( API_HANDLER_EDITOR::isHeld( aHolds, aItem ) )
+        return true;
+
+    if( aHolds.allCopper && aItem )
+    {
+        switch( aItem->Type() )
+        {
+        case PCB_TRACE_T:
+        case PCB_ARC_T:
+        case PCB_VIA_T:
+        case PCB_PAD_T:
+        case PCB_FOOTPRINT_T:
+        case PCB_ZONE_T:
+            return true;
+
+        default:
+            break;
+        }
+    }
+
+    return false;
+}
+
+
+void API_HANDLER_PCB::showAgentGhost( const google::protobuf::Any& aAgent, const wxString& aLabel,
+                                      bool aShow )
+{
+    PCB_EDIT_FRAME* f = frame();
+
+    if( !f )
+        return;
+
+    if( !aShow )
+    {
+        f->ShowAgentGhost( false );
+        return;
+    }
+
+    std::optional<std::string> id = PROTO_MERGE::ItemId( aAgent );
+    EDA_ITEM* live = id ? resolveLiveItem( KIID( *id ) ) : nullptr;
+    BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( live );
+
+    if( !item )
+        return;
+
+    // The agent's version: the live item's box moved to the agent's position.
+    BOX2I    mine = item->GetBoundingBox();
+    BOX2I    theirs = mine;
+    VECTOR2I agentPos = item->GetPosition();
+
+    if( std::optional<VECTOR2I> pos = PROTO_MERGE::Position( aAgent ) )
+        agentPos = *pos;
+
+    theirs.Move( agentPos - item->GetPosition() );
+    f->ShowAgentGhost( true, mine, theirs, aLabel );
+}
+
+
+bool API_HANDLER_PCB::undoChangeBySeq( uint64_t aSeq, std::string& aError )
+{
+    if( PCB_EDIT_FRAME* f = frame() )
+        return f->UndoChangeBySeq( aSeq, aError );
+
+    aError = "the headless server keeps no undo history";
+    return false;
 }

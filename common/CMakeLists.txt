@@ -73,6 +73,8 @@ add_custom_target(
     version_header ALL
     COMMAND ${CMAKE_COMMAND}
         -DKICAD_VERSION_EXTRA=${KICAD_VERSION_EXTRA}
+        -DBACKPLANE_FORK_VERSION=${BACKPLANE_FORK_VERSION}
+        -DBACKPLANE_SOURCE_COMMIT=${BACKPLANE_SOURCE_COMMIT}
         -DOUTPUT_FILE=${CMAKE_BINARY_DIR}/kicad_build_version.h
         -DTEXT_OUTPUT_FILE=${CMAKE_BINARY_DIR}/kicad_build_version.txt
         -DSRC_PATH=${PROJECT_SOURCE_DIR}
@@ -405,7 +407,11 @@ set( KICOMMON_SRCS
     singleton.cpp
     pgm_base.cpp
     backplane_embed.cpp
+    embed_host_order.cpp
+    backplane_coedit.cpp
+    backplane_merge.cpp
     backplane_embed_comment.cpp
+    backplane_embed_progress.cpp
 
     io/kicad/kicad_io_utils.cpp    # needed by richio
     io/io_base.cpp
@@ -417,6 +423,7 @@ set( KICOMMON_SRCS
     api/api_plugin.cpp
     api/api_plugin_manager.cpp
     api/api_server.cpp
+    api/proto_merge.cpp
     api/api_task_scheduler.cpp
     api/api_utils.cpp
     api/cross_probe_client.cpp
@@ -826,6 +833,7 @@ set( COMMON_PREVIEW_ITEMS_SRCS
     preview_items/preview_utils.cpp
     preview_items/ruler_item.cpp
     preview_items/selection_area.cpp
+    preview_items/host_markers_item.cpp
     preview_items/simple_overlay_item.cpp
     preview_items/snap_indicator.cpp
     preview_items/two_point_assistant.cpp
@@ -1049,6 +1057,7 @@ set( COMMON_SRCS
     tool/tool_event.cpp
     tool/tools_holder.cpp
     tool/tool_interactive.cpp
+    tool/host_markers_tool.cpp
     tool/tool_manager.cpp
     tool/tool_menu.cpp
     tool/zoom_menu.cpp
@@ -1278,6 +1287,7 @@ set( PCB_COMMON_SRCS
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_engine.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_exclusion.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_cache_generator.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_zone_triangulation.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_item.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_rule.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/drc/drc_rule_condition.cpp
@@ -1290,6 +1300,8 @@ set( PCB_COMMON_SRCS
     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/legacy_netlist_reader.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/netlist_reader.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/board_structure_view_item.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/backplane/board_plan.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/backplane/plan_view_item.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_draw_panel_gal.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/netlist_reader/pcb_netlist.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_origin_transforms.cpp

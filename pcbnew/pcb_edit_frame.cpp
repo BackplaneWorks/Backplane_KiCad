@@ -20,6 +20,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <json_common.h>
+#include <backplane_embed.h>
+#include <chrono>
+#include <backplane/plan_undo_item.h>
+#include <backplane/plan_tool.h>
+#include <backplane/agents_panel.h>
+#include <backplane/plan_view_item.h>
+#include <backplane/agent_edit_flash.h>
+#include <backplane_coedit.h>
 #include <algorithm>
 #include <type_traits>
 #include <unordered_map>
@@ -95,6 +104,7 @@
 #include <settings/common_settings.h>
 #include <settings/settings_manager.h>
 #include <local_history.h>
+#include <tool/host_markers_tool.h>
 #include <tool/tool_manager.h>
 #include <tool/tool_dispatcher.h>
 #include <tool/action_toolbar.h>
@@ -235,6 +245,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_maximizeByDefault = true;
     m_showBorderAndTitleBlock = true;   // true to display sheet references
     m_SelTrackWidthBox = nullptr;
+    // Embedding-host traces (BACKPLANE_KICAD_FRAMETRACE): the constructor's parts
+    BACKPLANE_EMBED::TRACE_LAPS laps( "ctor:pcb:" );
+    auto lap = [&]( const char* aWhat ) { laps.Lap( aWhat ); };
+
     m_SelViaSizeBox = nullptr;
     m_SelViaStackBox = nullptr;
     m_CurrentVariantCtrl = nullptr;
@@ -269,6 +283,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     SetCanvas( canvas );
     SetBoard( new BOARD() );
 
+    lap( "canvas" );
+
     wxIcon icon;
     wxIconBundle icon_bundle;
 
@@ -289,6 +305,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     // initialize parameters in m_LayersManager
     LoadSettings( config() );
 
+    lap( "icons_settings" );
+
     SetScreen( new PCB_SCREEN( GetPageSettings().GetSizeIU( pcbIUScale.IU_PER_MILS ) ) );
 
     // PCB drawings start in the upper left corner.
@@ -297,12 +315,16 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     setupTools();
     setupUIConditions();
 
+    lap( "tools" );
+
     m_toolbarSettings = GetToolbarSettings<PCB_EDIT_TOOLBAR_SETTINGS>( "pcbnew-toolbars" );
     configureToolbars();
     RecreateToolbars();
     PrepareLayerIndicator( true );
 
     ReCreateMenuBar();
+
+    lap( "toolbars_menus" );
 
     wxTheApp->Bind( EDA_EVT_PLUGIN_AVAILABILITY_CHANGED,
                     &PCB_EDIT_FRAME::onPluginAvailabilityChanged, this );
@@ -314,14 +336,24 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_propertiesPanel = new PCB_PROPERTIES_PANEL( this, this );
     m_propertiesPanel->SetSplitterProportion( aui_cfg.properties_splitter );
 
+    lap( "panel:properties" );
     m_selectionFilterPanel = new PANEL_SELECTION_FILTER( this );
 
+    lap( "panel:selection_filter" );
     m_appearancePanel = new APPEARANCE_CONTROLS( this, GetCanvas() );
+    lap( "panel:appearance" );
     m_searchPane = new PCB_SEARCH_PANE( this );
+    lap( "panel:search" );
     m_netInspectorPanel = new PCB_NET_INSPECTOR_PANEL( this, this );
+    lap( "panel:net_inspector" );
     m_designBlocksPane = new PCB_DESIGN_BLOCK_PANE( this, nullptr, m_designBlockHistoryList );
+    lap( "panel:design_blocks" );
     m_constraintsPanel = new PANEL_CONSTRAINTS( this );
+    lap( "panel:constraints" );
     m_gitCommitPane = new GIT_COMMIT_PANE( this );
+    lap( "panel:git_commit" );
+
+    lap( "panels" );
 
     m_auimgr.SetManagedWindow( this );
 
@@ -392,6 +424,18 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                       .FloatingPosition( FromDIP( wxPoint( 50, 200 ) ) )
                       .Show( true ) );
 
+    // Co-editing: what the agents are doing, with Pause / Steer and their changes' Undo.
+    m_agentsPanel = new AGENTS_PANEL( this, this );
+    // In the panel column (layer 4, with Appearance and the selection filter), never in the right
+    // toolbar's dock (layer 3): a dock takes its widest pane's size, and a toolbar dock as wide as a
+    // panel squeezed the canvas.
+    m_auimgr.AddPane( m_agentsPanel, EDA_PANE().Name( wxS( "AgentsPanel" ) )
+                      .Right().Layer( 4 ).Position( 3 )
+                      .Caption( _( "Agents" ) ).PaneBorder( false )
+                      .MinSize( FromDIP( wxSize( 260, 120 ) ) )
+                      .BestSize( FromDIP( wxSize( 320, 260 ) ) )
+                      .CloseButton( true ).Hide() );
+
     m_auimgr.AddPane( m_propertiesPanel, EDA_PANE().Name( PropertiesPaneName() )
                       .Left().Layer( 5 )
                       .Caption( _( "Properties" ) ).PaneBorder( false )
@@ -447,7 +491,13 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                               .CloseButton( true )
                               .Hide() );
 
+    lap( "aui_panes" );
+
     RestoreAuiLayout();
+
+    // The Agents pane opens itself when an agent works (RefreshAgentZones); a saved layout (wx 3.3's
+    // aui_state keeps every pane, shown or not, with its last size) never brings it back at start.
+    m_auimgr.GetPane( m_agentsPanel ).Right().Layer( 4 ).Position( 3 ).Show( false );
 
     // A saved layout brings its own minimum, so the one the panel needs is set again.
     m_auimgr.GetPane( GitCommitPaneName() ).min_size.x = m_gitCommitPane->GetMinDockWidth();
@@ -527,6 +577,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 PrepareLayerIndicator();
             } );
 
+    lap( "aui_layout" );
+
     GetToolManager()->PostAction( ACTIONS::zoomFitScreen );
 
     Bind( wxEVT_IDLE,
@@ -546,6 +598,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
           } );
 
     setupUnits( config() );
+    lap( "idle_binds_units" );
 
     // Ensure the DRC engine is initialized so that constraints can be resolved even before a
     // board is loaded or saved
@@ -557,8 +610,11 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     {
     }
 
+    lap( "drc_engine" );
+
     // Sync action plugins in case they changed since the last time the frame opened
     GetToolManager()->RunAction( ACTIONS::pluginsReload );
+    lap( "plugins_reload" );
 
     m_apiHandler = std::make_unique<API_HANDLER_PCB>( this );
     Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
@@ -571,8 +627,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
         Pgm().GetApiServer().RegisterHandler( m_apiLibrariesHandler.get() );
     }
 
+    lap( "api_handlers" );
     resolveCanvasType();
     ActivateGalCanvas();
+    lap( "activate_gal" );
 
     // Default shutdown reason until a file is loaded
     KIPLATFORM::APP::SetShutdownBlockReason( this, _( "New PCB file is unsaved" ) );
@@ -656,6 +714,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     Bind( EDA_EVT_CLOSE_DIALOG_BOOK_REPORTER, &PCB_EDIT_FRAME::onCloseModelessBookReporterDialogs, this );
     Bind( EDA_EVT_CLOSE_DIALOG_FOOTPRINT_FIELDS_TABLE, &PCB_EDIT_FRAME::onCloseFootprintFieldsTableDialog, this );
+    lap( "rest" );
 }
 
 
@@ -1120,6 +1179,7 @@ void PCB_EDIT_FRAME::setupTools()
     // Register tools
     m_toolManager->RegisterTool( new COMMON_CONTROL );
     m_toolManager->RegisterTool( new COMMON_TOOLS );
+    m_toolManager->RegisterTool( new HOST_MARKERS_TOOL );
     m_toolManager->RegisterTool( new PCB_SELECTION_TOOL );
     m_toolManager->RegisterTool( new ZOOM_TOOL );
     m_toolManager->RegisterTool( new PCB_PICKER_TOOL );
@@ -1154,6 +1214,7 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new MATCH_PROPERTIES_TOOL );
     m_toolManager->RegisterTool( new GRAPHIC_EDIT_TOOL );
     m_toolManager->RegisterTool( new EMBED_TOOL );
+    m_toolManager->RegisterTool( new PLAN_TOOL );
     m_toolManager->RegisterTool( new DRC_RULE_EDITOR_TOOL );
     m_toolManager->RegisterTool( new DIFF_PHASE_SKEW_TOOL );
     m_toolManager->InitTools();
@@ -1189,7 +1250,7 @@ void PCB_EDIT_FRAME::setupUIConditions()
                 if( routerTool && routerTool->RoutingInProgress() )
                     return true;
 
-                return GetUndoCommandCount() > 0;
+                return HasUndoFor( COEDIT::CurrentActor() );
             };
 
     auto groupWithDesignBlockLink =
@@ -1393,6 +1454,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::flipBoard,            CHECK( boardFlippedCond ) );
     mgr->SetConditions( PCB_ACTIONS::showLayersManager,    CHECK( layerManagerCond ) );
     mgr->SetConditions( PCB_ACTIONS::showRatsnest,         CHECK( globalRatsnestCond ) );
+
+    auto planViewCond =
+            [this]( const SELECTION& )
+            {
+                PCB_DRAW_PANEL_GAL* canvas = GetCanvas();
+                return canvas && canvas->GetPlanView() && canvas->GetPlanView()->IsPlanView();
+            };
+
+    mgr->SetConditions( PCB_ACTIONS::planToggleView,       CHECK( planViewCond ) );
     mgr->SetConditions( PCB_ACTIONS::ratsnestLineMode,     CHECK( curvedRatsnestCond ) );
     mgr->SetConditions( PCB_ACTIONS::toggleNetHighlight,   CHECK( netHighlightCond )
                                                            .Enable( enableNetHighlightCond ) );
@@ -2204,6 +2274,11 @@ void PCB_EDIT_FRAME::SetActiveLayer( PCB_LAYER_ID aLayer, bool aForceRedraw )
 
 void PCB_EDIT_FRAME::OnBoardLoaded()
 {
+    // What KiCad changes by itself while it finishes a load is KiCad's, not the person's and not the
+    // API client's whose request opened the board
+    COEDIT::ACTOR_SCOPE loadActor( COEDIT::KICAD_ACTOR );
+
+    BACKPLANE_EMBED::TRACE_LAPS laps( "open:pcb:board_loaded:" );
     wxFileName fn( GetBoard()->GetFileName() );
 
     ENUM_MAP<PCB_LAYER_ID>& layerEnum = ENUM_MAP<PCB_LAYER_ID>::Instance();
@@ -2220,6 +2295,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         layerEnum.Map( layer, GetBoard()->GetLayerName( layer ) );
     }
 
+    laps.Lap( "layer_enum" );
     DRC_TOOL* drcTool = m_toolManager->GetTool<DRC_TOOL>();
 
     try
@@ -2232,14 +2308,18 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         // we'll stay quiet for now.  Feel free to revisit this decision....
     }
 
+    laps.Lap( "drc_engine" );
     GetBoard()->InitializeClearanceCache();
+    laps.Lap( "clearance_cache" );
 
     // Migrate obsolete WRL 3D model references to current STEP models.  Only
     // runs in the GUI: CLI and scripting load paths must not mutate board
     // state on load.  The STEP exporter does its own WRL->STEP substitution at
     // export time via the --subst-models flag, and the 3D cache quietly falls
     // back to sibling STEP files for missing WRLs in headless contexts.
-    if( Pgm().IsGUI() )
+    // Embedded (Backplane), opening a board must not change it: the migration is left to the
+    // person (Edit > Migrate 3D Models), so a board opened, checked and saved stays as it was.
+    if( Pgm().IsGUI() && !BACKPLANE_EMBED::Get().Enabled() )
     {
         // Silently replace references whose filename uniquely identifies a
         // STEP sibling.  Leaves ambiguous cases for the infobar below.
@@ -2272,6 +2352,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         }
     }
 
+    laps.Lap( "migrate_3d" );
     UpdateTitle();
 
     // Display a warning that the file is read only
@@ -2284,13 +2365,17 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
     }
 
     ReCreateLayerBox();
+    laps.Lap( "title_layer_box" );
 
     // Sync layer and item visibility
     GetCanvas()->SyncLayersVisibility( m_pcb );
+    laps.Lap( "sync_visibility" );
 
     SetElementVisibility( LAYER_RATSNEST, GetPcbNewSettings()->m_Display.m_ShowGlobalRatsnest );
 
+    laps.Lap( "ratsnest_visibility" );
     m_appearancePanel->OnBoardChanged();
+    laps.Lap( "appearance_board_changed" );
 
     // Apply saved display state to the appearance panel after it has been set up
     PROJECT_LOCAL_SETTINGS& localSettings = Prj().GetLocalSettings();
@@ -2302,6 +2387,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
     else
         SetActiveLayer( GetActiveLayer(), true );   // Make sure to repaint even if not switching
 
+    laps.Lap( "preset_active_layer" );
     PROJECT_FILE& projectFile = Prj().GetProjectFile();
 
     m_layerPairSettings->SetLayerPairs( projectFile.m_LayerPairInfos );
@@ -2309,13 +2395,17 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
 
     // Updates any auto dimensions and the auxiliary toolbar tracks/via sizes
     unitsChangeRefresh();
+    laps.Lap( "layer_pairs_units" );
 
     // Sync the net inspector now we have connectivity calculated
     if( m_netInspectorPanel )
         m_netInspectorPanel->OnBoardChanged();
 
+    laps.Lap( "net_inspector" );
+
     // Display the loaded board:
     Zoom_Automatique( false );
+    laps.Lap( "zoom" );
 
     // The DRC engine above makes clearances computable, so only the items that draw a
     // clearance outline are stale; marking every item re-tessellates the whole board
@@ -2336,12 +2426,14 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         }
     }
 
+    laps.Lap( "pad_updates" );
     Refresh();
 
     SetMsgPanel( GetBoard() );
     SetStatusText( wxEmptyString );
 
     KIPLATFORM::APP::SetShutdownBlockReason( this, _( "PCB file changes are unsaved" ) );
+    laps.Lap( "rest" );
 }
 
 
@@ -2432,6 +2524,265 @@ void PCB_EDIT_FRAME::CommitBoardStructure( const BOARD_STRUCTURE& aStructure,
     GetBoard()->GetBoardStructure() = aStructure;
     GetBoard()->IncrementTimeStamp();
     OnModify();
+}
+
+
+namespace
+{
+std::string sideFileSignature( const wxString& aPath )
+{
+    wxFileName fn( aPath );
+
+    if( aPath.IsEmpty() || !fn.FileExists() )
+        return "absent";
+
+    return fn.GetModificationTime().FormatISOCombined().ToStdString() + "/"
+           + std::to_string( (long long) fn.GetSize().GetValue() );
+}
+} // namespace
+
+
+void PCB_EDIT_FRAME::EmbedSyncSideFiles()
+{
+    if( !GetBoard() || Prj().IsNullProject() || !CanAcceptApiCommands() )
+        return;
+
+    // The project file: net classes, board setup constraints, severities.
+    wxString    projectPath = Prj().GetProjectFullName();
+    std::string projectSig = sideFileSignature( projectPath );
+
+    if( projectSig != m_projectSignature )
+    {
+        bool first = m_projectSignature.empty();
+        m_projectSignature = projectSig;
+
+        if( !first && Prj().GetProjectFile().MergeFromDisk() )
+            ProjectSettingsMerged( "project settings" );
+    }
+
+    // The custom rules: the live DRC engine reads them only when told.
+    std::string rulesSig = sideFileSignature( GetBoard()->GetDesignRulesPath() );
+
+    if( rulesSig != m_rulesSignature )
+    {
+        bool first = m_rulesSignature.empty();
+        m_rulesSignature = rulesSig;
+
+        if( !first )
+        {
+            ReloadCustomRules();
+
+            COEDIT::CHANGE change;
+            change.doc = "rules";
+            change.actor = "file";
+            change.description = "custom rules changed on disk; reloaded";
+            COEDIT::RecordChange( change );
+        }
+    }
+}
+
+
+void PCB_EDIT_FRAME::NoteOwnSideFileWrites()
+{
+    if( !GetBoard() || Prj().IsNullProject() )
+        return;
+
+    if( !m_projectSignature.empty() )
+        m_projectSignature = sideFileSignature( Prj().GetProjectFullName() );
+
+    if( !m_rulesSignature.empty() )
+        m_rulesSignature = sideFileSignature( GetBoard()->GetDesignRulesPath() );
+}
+
+
+void PCB_EDIT_FRAME::ReloadCustomRules()
+{
+    try
+    {
+        GetBoard()->GetDesignSettings().m_DRCEngine->InitEngine( GetBoard()->GetDesignRulesPath() );
+        m_rulesSignature = sideFileSignature( GetBoard()->GetDesignRulesPath() );
+    }
+    catch( PARSE_ERROR& pe )
+    {
+        m_infoBar->RemoveAllButtons();
+        m_infoBar->AddCloseButton();
+        m_infoBar->ShowMessage( wxString::Format( _( "The custom rules have an error: %s" ),
+                                                  pe.What() ),
+                                wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::GENERIC );
+    }
+}
+
+
+void PCB_EDIT_FRAME::ProjectSettingsMerged( const std::string& aWhat )
+{
+    m_projectSignature = sideFileSignature( Prj().GetProjectFullName() );
+
+    GetBoard()->SynchronizeTuningProfileProperties();
+    GetBoard()->SynchronizeNetsAndNetClasses( true );
+    GetBoard()->SynchronizeComponentClasses( std::unordered_set<wxString>() );
+    Prj().IncrementNetclassesTicker();
+    Prj().IncrementTextVarsTicker();
+    Kiway().CommonSettingsChanged( TEXTVARS_CHANGED );
+    ReloadCustomRules();
+
+    if( m_appearancePanel )
+        m_appearancePanel->OnBoardNetSettingsChanged( *GetBoard() );
+
+    GetCanvas()->GetView()->UpdateAllItems( KIGFX::REPAINT );
+    GetCanvas()->Refresh();
+
+    COEDIT::CHANGE change;
+    change.doc = "project";
+    change.actor = "file";
+    change.description = aWhat + " merged from disk";
+
+    for( const auto& [path, values] : Prj().GetProjectFile().LastMergeConflicts() )
+        change.modified.push_back( path );
+
+    COEDIT::RecordChange( change );
+}
+
+
+void PCB_EDIT_FRAME::RefreshAgentZones( bool aRefresh )
+{
+    std::vector<AGENT_EDIT_FLASH::ZONE> zones;
+    bool                                anyAgent = false;
+
+    for( const COEDIT::ACTIVITY& a : COEDIT::Activities() )
+    {
+        if( a.state == "idle" || !COEDIT::IsAgentActor( a.actor ) )
+            continue;
+
+        anyAgent = true;
+        BOX2I box;
+        int   n = 0;
+
+        for( const std::string& id : COEDIT::RecentItems( a.actor, 10 * 60 * 1000 ) )
+        {
+            BOARD_ITEM* item = GetBoard()->ResolveItem( KIID( id ), true );
+
+            if( !item || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T )
+                continue;
+
+            if( n++ == 0 )
+                box = item->GetBoundingBox();
+            else
+                box.Merge( item->GetBoundingBox() );
+        }
+
+        if( n == 0 )
+            continue;
+
+        wxString label = AGENT_EDIT_FLASH::ActorLabel( a.actor );
+
+        if( !a.task.empty() )
+            label << wxString::FromUTF8( " \xC2\xB7 " ) << wxString::FromUTF8( a.task );
+
+        if( a.state == "paused" )
+            label << _( " (paused)" );
+
+        zones.push_back( { box, label, a.state == "paused" } );
+    }
+
+    if( !anyAgent && !m_agentsPaneShown )
+    {
+        for( const COEDIT::CHANGE& c : COEDIT::AgentChanges( 64 ) )
+        {
+            if( COEDIT::IsAgentActor( c.actor ) )
+            {
+                anyAgent = true;
+                break;
+            }
+        }
+    }
+
+    ShowAgentZones( zones, aRefresh );
+
+    // The panel shows itself the first time an agent (agent:*) is at work, never for Backplane's own
+    // housekeeping; after that it is the person's.
+    if( anyAgent && !m_agentsPaneShown && m_agentsPanel )
+    {
+        m_agentsPaneShown = true;
+        m_auimgr.GetPane( m_agentsPanel ).Show( true );
+
+        // Embedded: KiCad's choice, not the person's; in a narrow pane auto hides it again (the
+        // host still hears the agent's notices: ET_DOCUMENT_EDITED, ET_AGENT_NOTICE)
+        EmbedPaneChangedByKiCad( m_auimgr.GetPane( m_agentsPanel ).name );
+        m_auimgr.Update();
+        EmbedAutoPanels();
+    }
+}
+
+
+void PCB_EDIT_FRAME::ShowAgentItems( const std::vector<std::string>& aIds )
+{
+    std::vector<EDA_ITEM*> items;
+
+    for( const std::string& id : aIds )
+    {
+        if( BOARD_ITEM* item = GetBoard()->ResolveItem( KIID( id ), true ) )
+        {
+            if( item->Type() != PCB_NETINFO_T && item->Type() != PCB_T )
+                items.push_back( item );
+        }
+    }
+
+    if( items.empty() )
+        return;
+
+    m_toolManager->RunAction( ACTIONS::selectionClear );
+    m_toolManager->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+    m_toolManager->RunAction( ACTIONS::zoomFitSelection );
+}
+
+
+void PCB_EDIT_FRAME::CommitPlan( const BOARD_PLAN& aPlan, const wxString& aDescription,
+                                 const std::string& aOp, const std::vector<std::string>& aItems )
+{
+    BOARD_PLAN next = aPlan;
+    next.history = GetBoard()->GetPlan().history;
+    next.revision = GetBoard()->GetPlan().revision;
+
+    // Compare without the bookkeeping.
+    BOARD_PLAN current = GetBoard()->GetPlan();
+
+    if( current.ToJson() == next.ToJson() )
+        return;
+
+    next.Note( COEDIT::CurrentActor(), aOp, aItems );
+
+    PICKED_ITEMS_LIST command;
+    auto*             snapshot = new PLAN_UNDO_ITEM( GetBoard()->GetPlan() );
+    ITEM_PICKER       wrapper( nullptr, snapshot, UNDO_REDO::BOARD_PLAN );
+    wrapper.SetFlags( UR_TRANSIENT );
+    command.PushItem( wrapper );
+    command.SetDescription( aDescription );
+    SaveCopyInUndoList( command, UNDO_REDO::BOARD_PLAN );
+
+    GetBoard()->GetPlan() = std::move( next );
+    OnModify();
+    PlanChanged( aOp, aItems );
+}
+
+
+void PCB_EDIT_FRAME::PlanChanged( const std::string& aOp, const std::vector<std::string>& aItems )
+{
+    if( PCB_DRAW_PANEL_GAL* canvas = GetCanvas() )
+        canvas->RefreshPlan();
+
+    if( BACKPLANE_EMBED::Get().Enabled() )
+    {
+        nlohmann::json j = { { "board", GetBoard()->GetFileName().ToStdString( wxConvUTF8 ) },
+                             { "revision", GetBoard()->GetPlan().revision },
+                             { "actor", COEDIT::CurrentActor() },
+                             { "op", aOp },
+                             { "items", aItems } };
+        BACKPLANE_EMBED::Get().PushEvent( EMBED_EVENT_TYPE::PLAN_CHANGED, EMBED_FRAME_INFO(),
+                                          j.dump() );
+    }
+
+    m_toolManager->PostEvent( TOOL_EVENT( TC_MESSAGE, TA_MODEL_CHANGE, "pcbnew.Plan.changed",
+                                          AS_GLOBAL ) );
 }
 
 
@@ -2662,6 +3013,18 @@ int PCB_EDIT_FRAME::TestStandalone()
     if( Kiface().IsSingle() )
         return 0;
 
+    // Embedded, the parity check only needs the netlist: the schematic editor is opened and
+    // loaded without asking the host to show it, from its creation on (see below)
+    BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+    bool             embedded = embed.Enabled();
+
+    struct QUIET
+    {
+        BACKPLANE_EMBED* m_embed;
+        explicit QUIET( BACKPLANE_EMBED* aEmbed ) : m_embed( aEmbed ) { if( m_embed ) m_embed->m_quietShowRequests++; }
+        ~QUIET() { if( m_embed ) m_embed->m_quietShowRequests--; }
+    } quiet( embedded ? &embed : nullptr );
+
     // Update PCB requires a netlist. Therefore the schematic editor must be running
     // If this is not the case, open the schematic editor
     KIWAY_PLAYER* frame = Kiway().Player( FRAME_SCH, true );
@@ -2687,6 +3050,19 @@ int PCB_EDIT_FRAME::TestStandalone()
                 DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
                 return -2;
             }
+        }
+
+        if( embedded )
+        {
+            // Embedded, the host keeps editors hidden until it shows them, and decides what is on
+            // screen: the parity check (DRC, Update PCB) only needs the netlist.  A hidden editor
+            // that already holds this schematic is used as it is (reloading would drop its unsaved
+            // edits); any other loads it quietly and stays hidden.
+            if( wxFileName( frame->GetCurrentFileName() ).SameAs( fn ) )
+                return 1;
+
+            frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
+            return 1;
         }
 
         frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
@@ -2718,7 +3094,11 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
     if( standalone < 0 )      // Problem with Eeschema or the schematic
         return false;
 
-    Raise();                // Show
+    // Embedded, what is on screen is the host's: a parity fetch (the host's RunChecks DRC while the
+    // person is on the schematic) raising a hidden board asked the host to show it, and a host that
+    // followed took the pane and the keyboard from the schematic (lane A: Ctrl+Y went to the board)
+    if( !BACKPLANE_EMBED::Get().Enabled() )
+        Raise();            // Show
 
     std::string payload( aAnnotateMessage );
 
@@ -2746,7 +3126,9 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
 
     if( payload == aAnnotateMessage )
     {
-        Raise();
+        if( !BACKPLANE_EMBED::Get().Enabled() )
+            Raise();
+
         DisplayErrorMessage( this, aAnnotateMessage );
         return false;
     }
@@ -2970,8 +3352,19 @@ bool PCB_EDIT_FRAME::interactiveOperationInProgress() const
 
     // A tool other than passive selection or point editing is actively modifying
     // the model (drawing, dragging, routing, etc.).
-    if( currentTool != mgr->GetTool<PCB_SELECTION_TOOL>()
-        && currentTool != mgr->GetTool<PCB_POINT_EDITOR>() )
+    // Plan view (the plan tool's EditPlan) is a passive mode like the selection tool: only a
+    // drag of plan items or a corridor/plane being drawn is an operation in progress.  Counting
+    // all of plan view as busy refused every API call in it (RunAction, SetActiveLayer, even
+    // pcbnew.Plan.togglePlanView), so a host could neither leave plan view nor change its layer.
+    PLAN_TOOL* planTool = mgr->GetTool<PLAN_TOOL>();
+
+    if( planTool && currentTool == planTool )
+    {
+        if( planTool->InteractiveOperation() )
+            return true;
+    }
+    else if( currentTool != mgr->GetTool<PCB_SELECTION_TOOL>()
+             && currentTool != mgr->GetTool<PCB_POINT_EDITOR>() )
     {
         return true;
     }
@@ -2989,6 +3382,57 @@ bool PCB_EDIT_FRAME::interactiveOperationInProgress() const
     }
 
     return false;
+}
+
+
+bool PCB_EDIT_FRAME::CopperOperationInProgress() const
+{
+    TOOL_MANAGER* mgr = GetToolManager();
+
+    if( !mgr )
+        return false;
+
+    if( ROUTER_TOOL* routerTool = mgr->GetTool<ROUTER_TOOL>();
+        routerTool && routerTool->RoutingInProgress() )
+    {
+        return true;
+    }
+
+    if( ZONE_FILLER_TOOL* zoneFillerTool = mgr->GetTool<ZONE_FILLER_TOOL>();
+        zoneFillerTool && zoneFillerTool->IsBusy() )
+    {
+        return true;
+    }
+
+    return false;
+}
+
+
+std::vector<KIID> PCB_EDIT_FRAME::SelectedItemIds() const
+{
+    std::vector<KIID> ids;
+    TOOL_MANAGER*     mgr = GetToolManager();
+
+    if( !mgr )
+        return ids;
+
+    PCB_SELECTION_TOOL* selTool = mgr->GetTool<PCB_SELECTION_TOOL>();
+
+    if( !selTool )
+        return ids;
+
+    for( EDA_ITEM* item : selTool->GetSelection() )
+    {
+        ids.push_back( item->m_Uuid );
+
+        if( BOARD_ITEM* boardItem = dynamic_cast<BOARD_ITEM*>( item ) )
+        {
+            if( FOOTPRINT* parent = boardItem->GetParentFootprint() )
+                ids.push_back( parent->m_Uuid );
+        }
+    }
+
+    return ids;
 }
 
 

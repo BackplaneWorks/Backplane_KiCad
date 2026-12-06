@@ -21,6 +21,7 @@
  */
 
 #include <backplane_embed.h>
+#include <kiplatform/embed.h>
 #include <libraries/library_manager.h>
 #include "tool/embed_tool.h"
 #include "tools/convert_tool.h"
@@ -420,7 +421,12 @@ FOOTPRINT_EDIT_FRAME::FOOTPRINT_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
             {
                 // Ensure the controls on the toolbars all are correctly sized
                 UpdateToolbarControlSizes();
-                m_treePane->FocusSearchFieldIfExists();
+
+                if( !BACKPLANE_EMBED::Get().Enabled()
+                    || ( IsShown() && KIPLATFORM::EMBED::IsMapped( this ) ) )
+                {
+                    m_treePane->FocusSearchFieldIfExists();
+                }
 
                 // Update the angle snap mode toolbar button to reflect the current preference
                 GetToolManager()->RunAction( PCB_ACTIONS::angleSnapModeChanged );
@@ -1394,7 +1400,7 @@ bool FOOTPRINT_EDIT_FRAME::promptAndCloseFootprintTab( int aIdx )
         KIDIALOG dlg( this, msg, _( "Confirmation" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
         dlg.SetYesNoCancelLabels( _( "Save" ), _( "Discard Changes" ), _( "Cancel" ) );
 
-        switch( dlg.ShowModal() )
+        switch( ShowUnsavedChangesKIDialog( dlg ) )
         {
         case wxID_YES:
         {
@@ -2613,4 +2619,20 @@ bool FOOTPRINT_EDIT_FRAME::EmbedReload()
     restore();
     CallAfter( restore );
     return true;
+}
+
+
+wxString FOOTPRINT_EDIT_FRAME::EmbedLibId() const
+{
+    // A footprint opened from the board has no loaded library id of its own; its own FPID
+    // names where it came from
+    LIB_ID id = GetLoadedFPID();
+
+    if( !id.IsValid() && GetBoard() )
+    {
+        if( FOOTPRINT* footprint = GetBoard()->GetFirstFootprint() )
+            id = footprint->GetFPID();
+    }
+
+    return id.IsValid() ? id.Format().wx_str() : wxString();
 }

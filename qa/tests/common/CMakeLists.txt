@@ -34,6 +34,7 @@ set( QA_COMMON_SRCS
     test_array_axis.cpp
     test_atomic_save.cpp
     test_backup_settings.cpp
+    test_embed_window_geometry.cpp
     test_base_set.cpp
     test_bitmap_base.cpp
     test_bitmap_tracing.cpp
@@ -51,6 +52,7 @@ set( QA_COMMON_SRCS
     test_desktop_app_id.cpp
     test_dialog_kicad_merge_3way.cpp
     test_dialog_shim.cpp
+    test_kiway_blocking_dialog.cpp
     test_eda_shape.cpp
     test_eda_text.cpp
     test_editor_tabs_panel.cpp
@@ -60,6 +62,9 @@ set( QA_COMMON_SRCS
     test_wx_dataviewctrl.cpp
     test_wx_grid.cpp
     test_embedded_file_compress.cpp
+    test_embed_host_order.cpp
+    test_embed_click_focus.cpp
+    test_documents_base.cpp
     test_env_paths.cpp
     test_expand_text_vars.cpp
     test_text_var_dependency.cpp

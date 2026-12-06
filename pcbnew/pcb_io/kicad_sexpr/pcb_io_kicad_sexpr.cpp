@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <api/api_server.h>
 #include <wx/dir.h>
 #include <wx/ffile.h>
 #include <wx/log.h>
@@ -165,6 +166,10 @@ void FP_CACHE::Load()
         {
             fn.SetFullName( fullName );
 
+            // A check run's parity netlist loads whole libraries for pad numbers: between files,
+            // answer what the API has queued (no-op off the main thread or outside an API task)
+            KICAD_API_SERVER::ServeDuringTask();
+
             // Queue I/O errors so only files that fail to parse don't get loaded.
             try
             {
@@ -306,6 +311,9 @@ void PCB_IO_KICAD_SEXPR::SaveBoard( const wxString& aFileName, BOARD& aBoard,
                                aBoard.GetBoardStructure().Empty() ? nlohmann::json()
                                                                  : aBoard.GetBoardStructure().ToJson() );
     metadata.Save( aFileName );
+
+    // The routing plan travels with the board (docs/backplane/floorplanner.md).
+    aBoard.GetPlan().SaveFor( aFileName );
 }
 
 
@@ -3853,6 +3861,18 @@ void PCB_IO_KICAD_SEXPR::loadBoard( const wxString& aFileName, BOARD& aBoard, bo
 
         try
         {
+            aBoard.GetPlan() = BOARD_PLAN::LoadFor( aFileName );
+        }
+        catch( const std::exception& error )
+        {
+            aBoard.GetPlan() = BOARD_PLAN();
+            aBoard.GetPlan().loadError = error.what();
+            wxLogWarning( wxS( "Routing plan %s not loaded: %s" ), BOARD_PLAN::PathFor( aFileName ),
+                          wxString::FromUTF8( error.what() ) );
+        }
+
+        try
+        {
             aBoard.GetBoardStructure() = BOARD_STRUCTURE();
 
             if( !structure.is_null() )
@@ -4308,6 +4328,15 @@ void PCB_IO_KICAD_SEXPR::ClearCachedFootprints( const wxString& aLibraryPath )
 {
     if( m_cache && m_cache->IsPath( aLibraryPath ) )
     {
+        // Freed one footprint at a time so a large library's teardown can answer the API too
+        auto& footprints = m_cache->GetFootprints();
+
+        while( !footprints.empty() )
+        {
+            footprints.erase( footprints.begin() );
+            KICAD_API_SERVER::ServeDuringTask();
+        }
+
         delete m_cache;
         m_cache = nullptr;
     }

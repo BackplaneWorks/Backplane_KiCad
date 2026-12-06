@@ -19,6 +19,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <backplane_embed.h>
+#include <optional>
 #include <pgm_base.h>
 #include <eda_pattern_match.h>
 #include <background_jobs_monitor.h>
@@ -186,8 +188,8 @@ static wxString filterFootprints( const wxString& aFilterJson )
         if( !adapter )
             return result.ToJsonStr();
 
-        adapter->AsyncLoad();
-        adapter->BlockUntilLoaded();
+        if( !adapter->StartDeferredFullLoad() && !adapter->FullLoadDeferred() )
+            adapter->AsyncLoad();
 
         for( const wxString& nickname : adapter->GetLibraryNames() )
         {
@@ -272,7 +274,9 @@ static bool startFootprintLibraryLoad()
 
     if( adapter )
     {
-        adapter->AsyncLoad();
+        if( !adapter->StartDeferredFullLoad() && !adapter->FullLoadDeferred() )
+            adapter->AsyncLoad();
+
         return true;
     }
 
@@ -284,7 +288,7 @@ static bool startFootprintLibraryLoad()
  * Return how far a background load has got.
  *
  * Never blocks: callers can poll this while showing a loading indication, and only run
- * #filterFootprints() (which does wait for the load) after it returns 1.0.
+ * #filterFootprints() after it returns 1.0 (or refresh when it reaches 1.0).
  */
 static float footprintLibraryLoadProgress()
 {
@@ -292,6 +296,12 @@ static float footprintLibraryLoadProgress()
 
     if( !adapter )
         return 1.0f;
+
+    if( adapter->FullLoadDeferred() )
+    {
+        if( !adapter->StartDeferredFullLoad() )
+            return 0.0f;
+    }
 
     // Nothing to report means there is nothing to wait for.
     if( std::optional<float> progress = adapter->AsyncLoadProgress() )
@@ -337,7 +347,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
         {
         case FRAME_PCB_EDITOR:
         {
+            std::optional<BACKPLANE_EMBED::TRACE_SCOPE> trace( std::in_place, "create:pcb_frame" );
             auto frame = new PCB_EDIT_FRAME( aKiway, aParent );
+            trace.reset();
 
             if( Kiface().IsSingle() )
             {
@@ -1371,8 +1383,19 @@ void IFACE::PreloadLibraries( KIWAY* aKiway )
 
             FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &aKiway->Prj() );
 
+            // Embedded (one KiCad per open project), only the libraries the project's documents
+            // use load now; the rest when something first needs them all (DeferFullLoad)
+            std::optional<std::set<wxString>> only;
+
+            if( BACKPLANE_EMBED::Get().Enabled() && !wxGetEnv( wxS( "BACKPLANE_KICAD_FULL_LIBRARY_PRELOAD" ), nullptr ) )
+                only = UsedLibraryNicknames( LIBRARY_TABLE_TYPE::FOOTPRINT, aKiway->Prj().GetProjectFullName() );
+
+
             reporter->Report( _( "Loading Footprint Libraries" ) );
-            bool aborted = !adapter->RunPreload( *reporter, m_libraryPreloadAbort );
+            bool aborted = !adapter->RunPreload( *reporter, m_libraryPreloadAbort, only ? &*only : nullptr );
+
+            if( only && !aborted )
+                adapter->DeferFullLoad();
 
             // If aborted, skip operations that use the adapter since the project may have changed
             // and the adapter's project reference could be stale. This prevents use-after-free
@@ -1452,6 +1475,8 @@ bool IFACE::LoadAllLibraries()
     if( !adapter )
         return false;
 
-    adapter->AsyncLoad();
+    // An embedded KiCad's deferred full load starts here (reported as a job), else a plain load
+    if( !adapter->StartDeferredFullLoad() )
+        adapter->AsyncLoad();
     return true;
 }

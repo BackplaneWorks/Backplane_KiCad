@@ -46,16 +46,48 @@ class SCH_ITEM;
 class SCH_SHEET;
 
 
+namespace kiapi::backplane::sim
+{
+class GetSimulationModels;
+class GetSimulationModelsResponse;
+class AssignSimulationModel;
+class AssignSimulationModelResponse;
+class GetSimulationNetlist;
+class GetSimulationNetlistResponse;
+class GetSimulationSetup;
+class SetSimulationSetup;
+class SetupResponse;
+class RunSimulation;
+class RunSimulationResponse;
+class GetSimulationResult;
+class StopSimulation;
+class StopSimulationResponse;
+}
+
+class HOST_MARKERS_ITEM;
+class SCH_MARKER;
+class SCH_SHEET_PATH;
+
 class API_HANDLER_SCH : public API_HANDLER_EDITOR
 {
 public:
+    int DispatchRank() const override { return RANK_SCH_EDITOR; }
+
     API_HANDLER_SCH( SCH_EDIT_FRAME* aFrame );
     API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext, SCH_EDIT_FRAME* aFrame = nullptr );
+    ~API_HANDLER_SCH() override;
 
 protected:
     std::optional<ApiResponseStatus> checkForHeadless( const std::string& aCommandName ) const;
 
     std::unique_ptr<COMMIT> createCommit() override;
+
+    COEDIT::HOLDS currentHolds() override;
+    bool undoChangeBySeq( uint64_t aSeq, std::string& aError ) override;
+
+    EDA_ITEM* resolveLiveItem( const KIID& aId ) override;
+
+    std::string coeditDocKind() const override { return "sch"; }
 
     kiapi::common::types::DocumentType thisDocumentType() const override
     {
@@ -105,6 +137,9 @@ protected:
     PROJECT& project() const { return context()->Prj(); }
 
 private:
+    HANDLER_RESULT<commands::RunActionResponse> handleRunAction(
+            const HANDLER_CONTEXT<commands::RunAction>& aCtx );
+
     HANDLER_RESULT<google::protobuf::Empty> handleSaveDocument(
             const HANDLER_CONTEXT<commands::SaveDocument>& aCtx );
     HANDLER_RESULT<google::protobuf::Empty> handleSaveDocumentAs(
@@ -190,6 +225,26 @@ private:
     HANDLER_RESULT<kiapi::backplane::embed::SelectItemsResponse>
     handleSelectItems( const HANDLER_CONTEXT<kiapi::backplane::embed::SelectItems>& aCtx );
 
+    HANDLER_RESULT<kiapi::backplane::embed::RunChecksResponse>
+    handleRunChecks( const HANDLER_CONTEXT<kiapi::backplane::embed::RunChecks>& aCtx );
+
+    HANDLER_RESULT<kiapi::backplane::embed::GetMarkersResponse>
+    handleGetMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::GetMarkers>& aCtx );
+
+    HANDLER_RESULT<kiapi::backplane::embed::SetHostMarkersResponse>
+    handleSetHostMarkers( const HANDLER_CONTEXT<kiapi::backplane::embed::SetHostMarkers>& aCtx );
+
+    /// A click in the canvas (embedded): on a host or ERC marker, ET_MARKER_CLICKED.
+    void onCanvasClick();
+
+    HANDLER_RESULT<kiapi::backplane::embed::ClickMarkerResponse>
+    handleClickMarker( const HANDLER_CONTEXT<kiapi::backplane::embed::ClickMarker>& aCtx );
+
+    /// The host's markers (HOST_MARKERS_TOOL keeps them in the view), or null
+    HOST_MARKERS_ITEM* hostMarkers( bool aCreate ) const;
+
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>( true );
+
     HANDLER_RESULT<kiapi::backplane::embed::CommentSelectionResponse>
     handleCommentSelection( const HANDLER_CONTEXT<kiapi::backplane::embed::CommentSelection>& aCtx );
 
@@ -215,6 +270,37 @@ private:
 
     HANDLER_RESULT<kiapi::schematic::tasks::ErcTaskResult> handleGetErcTaskResult(
             const HANDLER_CONTEXT<kiapi::schematic::tasks::GetErcTaskResult>& aCtx );
+
+    // Simulation (kiapi.backplane.sim, capability sim-run): api_handler_sch_sim.cpp
+    void registerSimHandlers();
+
+    /// Stop an API run on this handler's schematic and let go of it (the schematic is going away)
+    void detachSimulation();
+
+    /// AS_BUSY while an interactive tool runs (the exporter refreshes connectivity), or no schematic
+    std::optional<ApiResponseStatus> simNetlistReady();
+
+    /// The open Simulator window and the workbook file.  aReload true: the window takes the file.
+    /// False: when the window has unsaved tabs, they are written to a temporary copy whose path
+    /// is returned (the caller reads and removes it).  Empty without a Simulator window.
+    wxString simSyncWorkbook( bool aReload );
+
+    HANDLER_RESULT<kiapi::backplane::sim::GetSimulationModelsResponse> handleGetSimulationModels(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::GetSimulationModels>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::AssignSimulationModelResponse> handleAssignSimulationModel(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::AssignSimulationModel>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::GetSimulationNetlistResponse> handleGetSimulationNetlist(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::GetSimulationNetlist>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::SetupResponse> handleGetSimulationSetup(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::GetSimulationSetup>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::SetupResponse> handleSetSimulationSetup(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::SetSimulationSetup>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::RunSimulationResponse> handleRunSimulation(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::RunSimulation>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::RunSimulationResponse> handleGetSimulationResult(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::GetSimulationResult>& aCtx );
+    HANDLER_RESULT<kiapi::backplane::sim::StopSimulationResponse> handleStopSimulation(
+            const HANDLER_CONTEXT<kiapi::backplane::sim::StopSimulation>& aCtx );
 
     class ERC_TASK;
 

@@ -32,7 +32,10 @@
 #include <wx/cmdline.h>
 
 #include <api/api_server.h>
+#include <api/api_plugin_manager.h>
+#include <api/python_manager.h>
 #include <backplane_embed.h>
+#include <settings/json_settings.h>
 #include <bitmaps/bitmap_types.h>
 #include <bitmap_store.h>
 #include <local_history.h>
@@ -169,6 +172,10 @@ bool PGM_KICAD::OnPgmInit()
     bool mergetoolMode = parser.FoundSwitch( "mergetool" ) == wxCMD_SWITCH_ON;
     bool embedded = parser.FoundSwitch( "embedded" ) == wxCMD_SWITCH_ON;
 
+    // #1185: from the first settings file on, this process keeps its window geometry apart.
+    if( embedded )
+        JSON_SETTINGS::SetKeepWindowGeometry( true );
+
     auto parseId = [&]( const wxString& aName, unsigned long long& aValue ) -> bool
     {
         wxString text;
@@ -275,6 +282,9 @@ bool PGM_KICAD::OnPgmInit()
     }
 #endif
 
+    if( embedded )
+        BACKPLANE_EMBED::Get().SetStartingEmbedded( true );
+
     if( !InitPgm( false ) )
         return false;
 
@@ -310,7 +320,9 @@ bool PGM_KICAD::OnPgmInit()
     GetSettingsManager().SetKiway( &Kiway );
     m_bm.Init();
 
-    if( const COMMON_SETTINGS* cfg = Pgm().GetCommonSettings() )
+    // An embedding host's --theme decides the toolkit theme (BACKPLANE_EMBED::SetTheme above)
+    if( const COMMON_SETTINGS* cfg = Pgm().GetCommonSettings();
+        cfg && BACKPLANE_EMBED::Get().Theme() == EMBED_THEME::OWN_SETTINGS )
     {
         if( cfg->m_Appearance.app_theme == APP_THEME::DARK )
             KIPLATFORM::APP::EnableDarkMode( true );
@@ -358,7 +370,7 @@ bool PGM_KICAD::OnPgmInit()
         }
 
         // We've been adding system (installed default) search paths so far, now for user paths
-        // The default user search path is inside KIPLATFORM::ENV::GetDocumentsPath()
+        // The default user search path is inside PATHS::GetUserDocumentsBase()
         m_bm.m_search.Insert( PATHS::GetUserTemplatesPath(), 0 );
 
         // ...but the user can override that default with the KICAD_USER_TEMPLATE_DIR env var.
@@ -432,8 +444,11 @@ bool PGM_KICAD::OnPgmInit()
     }
     else if( appType == KICAD_MAIN_FRAME_T )
     {
-        managerFrame = new KICAD_MANAGER_FRAME( nullptr, wxT( "KiCad" ), wxDefaultPosition,
-                                                wxWindow::FromDIP( wxSize( 775, -1 ), NULL ) );
+        {
+            BACKPLANE_EMBED::TRACE_SCOPE trace( "init:manager_frame" );
+            managerFrame = new KICAD_MANAGER_FRAME( nullptr, wxT( "KiCad" ), wxDefaultPosition,
+                                                    wxWindow::FromDIP( wxSize( 775, -1 ), NULL ) );
+        }
         frame = managerFrame;
 
         if( embedded )
@@ -477,7 +492,10 @@ bool PGM_KICAD::OnPgmInit()
 
     KICAD_SETTINGS* settings = static_cast<KICAD_SETTINGS*>( PgmSettings() );
 
-    GetLibraryManager().LoadGlobalTables();
+    {
+        BACKPLANE_EMBED::TRACE_SCOPE trace( "init:global_tables" );
+        GetLibraryManager().LoadGlobalTables();
+    }
 
     wxString projToLoad;
 
@@ -579,7 +597,10 @@ bool PGM_KICAD::OnPgmInit()
                 fn.MakeAbsolute();
 
                 if( appType == KICAD_MAIN_FRAME_T )
+                {
+                    BACKPLANE_EMBED::TRACE_SCOPE trace( "init:load_project" );
                     loaded = managerFrame->LoadProject( fn );
+                }
             }
         }
 
@@ -630,6 +651,30 @@ bool PGM_KICAD::OnPgmInit()
     if( m_api_server )
         m_api_server->SetReadyToReply();
 
+    if( embedded )
+    {
+        BACKPLANE_EMBED::Get().SetStartingEmbedded( false );
+
+        if( COMMON_SETTINGS* cs = GetCommonSettings();
+            cs && ( cs->m_Api.enable_server || cs->m_Api.python_interpreter.IsEmpty() ) )
+        {
+            m_deferredInitTimer = std::make_unique<wxTimer>();
+            m_deferredInitTimer->Bind( wxEVT_TIMER,
+                    [this]( wxTimerEvent& )
+                    {
+                        if( COMMON_SETTINGS* commonCfg = GetCommonSettings() )
+                        {
+                            if( commonCfg->m_Api.python_interpreter.IsEmpty() )
+                                commonCfg->m_Api.python_interpreter = PYTHON_MANAGER::FindPythonInterpreter();
+
+                            if( commonCfg->m_Api.enable_server && m_plugin_manager )
+                                m_plugin_manager->ReloadPlugins();
+                        }
+                    } );
+            m_deferredInitTimer->StartOnce( 1500 );
+        }
+    }
+
     if( parentPid > 0 )
     {
         BACKPLANE_EMBED::Get().WatchParentPid(
@@ -671,6 +716,12 @@ int PGM_KICAD::OnPgmRun()
 
 void PGM_KICAD::OnPgmExit()
 {
+    if( m_deferredInitTimer )
+    {
+        m_deferredInitTimer->Stop();
+        m_deferredInitTimer.reset();
+    }
+
     // Signal all background library preloads to abort before waiting for the thread pool.
     // The design block preload runs on the global thread pool and checks this flag; without
     // setting it here the pool wait below can block for up to 120 seconds.
@@ -689,13 +740,32 @@ void PGM_KICAD::OnPgmExit()
     {
         SaveCommonSettings();
         m_settings_manager->Save();
+
+        // Unload projects while the settings manager is still there for their destructors, as
+        // kicad-cli does: its reset below nulls GetSettingsManager() before it destroys them
+        for( const wxString& projectPath : m_settings_manager->GetOpenProjects() )
+        {
+            if( PROJECT* project = m_settings_manager->GetProject( projectPath ) )
+                m_settings_manager->UnloadProject( project, false );
+        }
     }
 
     // Destroy PGM_KICAD earlier than wxApp and static destruction would
     Destroy();
-    GetGitBackend()->Shutdown();
-    delete GetGitBackend();
-    SetGitBackend( nullptr );
+
+    // The settings manager goes now, as kicad-cli's does: its projects and the kifaces' own settings
+    // (FOOTPRINT_EDITOR_SETTINGS, EDA_3D_VIEWER_SETTINGS, ...) destroyed in static teardown, after the
+    // kifaces' statics, corrupted the heap at exit (Backplane: an abort or a hang on about one Quit in
+    // two of the embedded KiCad on Linux, ~SETTINGS_MANAGER from ~PGM_BASE in the exit handlers)
+    m_settings_manager.reset();
+
+    // (a failed start runs OnPgmExit twice: the backend is gone the second time)
+    if( GIT_BACKEND* backend = GetGitBackend() )
+    {
+        backend->Shutdown();
+        delete backend;
+        SetGitBackend( nullptr );
+    }
 }
 
 
@@ -716,6 +786,12 @@ void PGM_KICAD::Destroy()
 {
     // unlike a normal destructor, this is designed to be called more
     // than once safely:
+
+    if( m_deferredInitTimer )
+    {
+        m_deferredInitTimer->Stop();
+        m_deferredInitTimer.reset();
+    }
 
     m_bm.End();
 

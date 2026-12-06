@@ -220,6 +220,16 @@ public:
      */
     COLOR_SETTINGS* GetColorSettings( const wxString& aName );
 
+    /**
+     * Find (and if needed load from the user colors directory) a named colour theme without
+     * falling back to the built-in default.  Returns nullptr if no built-in, user, system,
+     * or 3rd-party theme matches aName.
+     *
+     * @param aName is the theme filename stem (or display name).
+     * @param aReloadFromDisk when true, reloads an existing mutable user theme from disk in place.
+     */
+    COLOR_SETTINGS* FindColorSettings( const wxString& aName, bool aReloadFromDisk = false );
+
     std::vector<COLOR_SETTINGS*> GetColorSettingsList();
 
     /**
@@ -298,6 +308,15 @@ public:
      * @return true if the #PROJECT_FILE was successfully loaded from disk.
      */
     bool LoadProject( const wxString& aFullPath, bool aSetActive = true );
+
+    /**
+     * Backplane (capability headless-no-lock): whether loading a project takes its lock file.
+     * The headless API server (kicad-cli api-server) turns it off: it is not a person editing,
+     * and who may write is decided by its host.  It still reads a lock someone else holds and
+     * records it on the project (PROJECT::GetForeignLock), never takes, overrides or removes it.
+     */
+    void SetTakeProjectLocks( bool aTake ) { m_takeProjectLocks = aTake; }
+    bool TakesProjectLocks() const { return m_takeProjectLocks; }
 
     /**
      * Save, unload and unregister the given #PROJECT.
@@ -498,6 +517,8 @@ public:
     static wxString GetUserSettingsPath();
 
 private:
+    bool m_takeProjectLocks = true;
+
     JSON_SETTINGS* registerSettings( JSON_SETTINGS* aSettings, bool aLoadNow = true );
 
     /**

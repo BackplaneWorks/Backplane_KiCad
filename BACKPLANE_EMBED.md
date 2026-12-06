@@ -83,9 +83,20 @@ host top-level (WM-managed)
   parent. `ET_DIALOG_OPENED`/`ET_DIALOG_CLOSED` carry the title in `detail`.
 - AUI panes cannot float in embedded frames.
 
-On Windows the container is used directly (no holder): frames lose `WS_CAPTION`/
-`WS_THICKFRAME`, gain `WS_CHILD | WS_CLIPCHILDREN` and are `SetParent` to it; dialogs are owned
-by the top-level HWND.
+On Windows (bp.11) the window tree matches X11: KiCad creates a holder HWND (class
+`BackplaneKiCadEmbedHolder`) as a `WS_CHILD` of the container, sized to the container's client
+area (followed every 100 ms), and frames lose `WS_CAPTION`/`WS_THICKFRAME`, gain
+`WS_CHILD | WS_CLIPCHILDREN` and are `SetParent` to the holder. `AttachToParent` moves only the
+holder; `--parent-window 0` or `AttachToParent{0}` parks it as a hidden off-screen popup.
+KiCad notices the host moving the holder into another window (`ET_ATTACHED`), taking it out
+with `SetParent(holder, NULL)` or the container going away (`ET_DETACHED`, parked). Windows
+destroys child windows with their parent, so **the host must move the holder out
+(`AttachToParent{0}` or `SetParent(holder, NULL)`) before it destroys the container**; a host
+that crashes takes KiCad's frames with it. `shown` is the frame's own `WS_VISIBLE`, as X11's
+map state, so a host may keep the container hidden until a frame reports shown. Dialogs are
+owned by the top-level HWND. `--theme dark` enables wxMSW dark mode (wx 3.3+) before any frame
+exists; a live `SetTheme` reaches only windows opened later (`gtk_dark` in the reply is
+false when it could not apply).
 
 ## Focus and reserved keys
 
@@ -96,6 +107,14 @@ by the top-level HWND.
 - **Reserved chords** are forwarded instead of handled, in embedded frames only (dialogs keep
   every key). Default `Ctrl+K`, `Ctrl+J`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `` Ctrl+` ``; change with
   `SetReservedKeys` (chord syntax in the proto).
+- **The comment key** (bp.13, capability `comment-key-63`; batch 4 sent index 6 as `comment-key-handoff`): in an embedded PCB or schematic
+  editor, the "Comment to Backplane" action (`;` by default, rebindable in Preferences > Hotkeys)
+  opens no dialog and posts no `ET_COMMENT`. It sends the container the reserved-chord
+  `_BACKPLANE_KEY` message with index 63 (`COMMENT_KEY_INDEX`, out of band: never one of the host's reserved chords): `{frame window, keysym 0x3b,
+  modifiers 0, 63, 1}`. The host opens its own comment window and takes the selection with
+  `CommentSelection{capture_only}`. Being an action, it follows KiCad's hotkey rules: a focused
+  text field, search box, grid cell or property editor types `;`. A host that sees this capability
+  should not reserve a bare `;`. That swallowed `;` in every text field.
 
 ClientMessages go to the **container** (`--parent-window`, the current `AttachToParent.window`),
 format 32, sent with an empty event mask, so they reach the X connection that created the
@@ -174,6 +193,9 @@ or `kicad`); `GetFramesResponse.theme` reports it. Nothing is written to KiCad's
   schematic), and with `zoom` fits the view to what it found. Pins are `<reference>.<number>`.
   It answers `found` and `not_found` (`ItemNames`). In the schematic only one sheet is shown: the
   sheet of the first hit. Net names match with or without a leading `/`.
+  In the PCB editor's plan view (capability `plan-select`) it only zooms: the board's items are
+  neither selected nor highlighted, plan view and the plan selection stay. Plan items are
+  selected with `kiapi.backplane.plan.SelectPlanItems` (BACKPLANE_IPC.md).
 - `ET_SELECTION_CHANGED`: `Event.frame` is the editor, `Event.selection` the person's selection
   after the change (empty = cleared): footprint/symbol references, pads/pins as `U3.4`, and the
   nets of selected tracks, vias, zones, wires and labels. Not emitted for SelectItems, reloads,
@@ -221,6 +243,10 @@ A prewarm ends with the frame realized (shown to the toolkit) but its window unm
 `FrameInfo.realized` true: the host may `XMapWindow` it directly for its first show, with no IPC
 and no first-map cost, exactly as for a frame `ShowFrame` showed and the host unmapped.
 `realized` is true for any frame the host may map and unmap itself; `HideFrame` clears it.
+A prewarm never takes the keyboard: on Windows the frame is shown without activating it
+(SW_SHOWNA), and a focus it takes anyway while it is built or first painted goes back, before it
+is hidden, to the window that had it, when that window is KiCad's (traced as `prewarm ...` in the
+embed trace).
 `ShowFrameResponse.frames` and `HideFrameResponse.frames` hold every frame's state after the
 call, so a switch needs no `GetFrames`.
 
@@ -281,7 +307,8 @@ Alt+V/Alt+H.
 The context menu of the PCB editor and the schematic editor ends with **Comment to Backplane...**
 when a Backplane host is present, that is, in `--embedded` processes or when `--api-socket` was
 given. It is on every right-click: footprints, symbols, pads, pins, tracks, wires, a box
-selection, or nothing (then the comment is about the area in view).
+selection, or nothing (then the comment is about the area in view). Its default hotkey is `;`
+(bp.13; free in both editors and not a host-reserved key), rebindable in Preferences > Hotkeys.
 
 It opens a small dialog (transient for the host's top-level like every dialog) that says what is
 selected and takes a note. Send (or Ctrl+Enter) pushes `ET_COMMENT = 19`. Cancel, or an empty
@@ -314,7 +341,9 @@ sheet/board origin, X right, Y down.
 
 `CommentSelection {kind, note}` → `{seq, comment}` does the same without the dialog, on the
 current selection of `kind`'s frame (FK_PCB or FK_SCH). It is routed by kind like `SelectItems`
-(AS_UNHANDLED for any other kind) and answers AS_BUSY while a modal dialog is up.
+(AS_UNHANDLED for any other kind) and answers AS_BUSY while a modal dialog is up. With
+`capture_only: true` (bp.13) it returns the comment (names, items, bbox, screenshot) with seq 0
+and pushes no ET_COMMENT; `note` is ignored, so the host can take the note itself.
 
 Without `--embedded`, `--api-socket` alone also starts the `<api-socket>.events` socket, so a
 host can long-poll `NextEvents` for ET_COMMENT there. Such frames are not registered with the
@@ -323,6 +352,137 @@ is not fatal without `--embedded`.
 
 `scripts/backplane-embed-align-comment-check.py <kicad> <kicad-cli> --out <dir>` tests all of
 this in both editors.
+
+## bp.12: progress without windows
+
+In `--embedded` KiCad shows no progress window: `WX_PROGRESS_REPORTER` and
+`APP_PROGRESS_DIALOG` (board and schematic loads, zone fills, imports, plots, …) are created
+and never mapped, and background jobs (library loads) are reported too. Each job is an
+`ET_PROGRESS` event with `Event.progress` = `Progress{id, title, detail, fraction (0..1 or -1),
+done, cancellable, cancelled}` and `Event.frame` = the frame it runs in (FK_UNKNOWN when none).
+The first event is sent at once, updates at most every 100 ms (none in a job's first 150 ms),
+and `done` always, also after a cancel or failure. `GetFramesResponse.progress` lists the jobs
+running now. `CancelProgress{id}` asks a cancellable job to stop; it is answered at once on
+either socket, including `events_socket`, which is the one to use while a job started by an API
+request (a `ShowFrame` that loads a board) holds the main socket. When no host has polled
+`NextEvents` for 5 s, the job's title and percentage show in its frame's status bar instead.
+Real questions (save/discard, errors, file pickers) stay dialogs, transient for the host and
+centred on it. The features check asserts load, zone fill and library load jobs end `done` and
+that no progress window is ever mapped.
+
+## bp.13: GerbView and editor tabs
+
+- `FK_GERBVIEW = 7`: GerbView runs in KiCad's own process when embedded (the project manager
+  otherwise starts a separate one), shown with `ShowFrame` like the editors.
+- `OpenGerbers{files, show, x, y, width, height}` replaces what GerbView shows with these Gerber,
+  drill, job (`.gbrjob`, its listed layers) or zip files, opening GerbView hidden (laid out
+  off-screen, as a prewarm) unless `show`. Each file loads on its own: `loaded`, and `failed` with
+  the reason in `errors` at the same index (no dialog appears). `FrameInfo.files` lists the files
+  loaded.
+- `FrameInfo.lib_id` names the footprint or symbol on screen in the library editors.
+- `ET_EDITOR_REQUESTED = 25`: KiCad itself opened or brought up the footprint or symbol editor
+  ("Open Footprint in Footprint Editor", "Edit Symbol"); `Event.frame` is that frame with its
+  `lib_id`, already loaded. A hidden frame also gets `ET_SHOW_REQUESTED` (older hosts); a host
+  that handles `ET_EDITOR_REQUESTED` shows the editor as a tab with `ShowFrame` and ignores the
+  `ET_SHOW_REQUESTED` for these two kinds.
+
+## bp.13.2: the Simulator (`FK_SIMULATOR = 8`, capability `sim-frame`)
+
+KiCad's Simulator window (`SIMULATOR_FRAME`) is an embedded frame like the editors: `ShowFrame`,
+`HideFrame`, `Close{kind}`, `GetFrames`, focus, reserved keys, Ctrl+W (Cmd+W) and the frame events
+behave as for `FK_SCH`. `sim-frame` is in the headless manifest too, so a host can gate its tab
+on the runtime before starting it.
+
+- Opened on demand: `ShowFrame{kind: FK_SIMULATOR}` creates it (about half a second on a small
+  project). It simulates the open schematic, so the schematic editor is loaded, hidden, when it is
+  not open yet. A host should not prewarm it; `ShowFrame{prewarm}` works when asked.
+- It has no document of its own: `FrameInfo.document` is empty, `modified` is the workbook's
+  (opening or reloading a workbook, and the plots' first layout, do not modify it, so a Simulator
+  opened and closed again asks nothing), and
+  `ReloadDocument` is `AS_UNIMPLEMENTED` for it. Closing the schematic editor closes it.
+- No message box over the pane. What the Simulator would say in one (netlist errors and warnings,
+  "another simulation is already running", a tuner that cannot be applied, a workbook that does
+  not load) goes to its info bar and to the host as `ET_NOTICE` kind `simulation` (`title`,
+  `detail`, `error`). The question about a changed sheet directive is not asked: the tab keeps its
+  command. When ngspice itself cannot be loaded (the library is missing from the package) there
+  is no Simulator frame and no message box either: `ShowFrame{FK_SIMULATOR}` is refused, the host
+  gets `ET_NOTICE` kind `simulation` ("The simulator could not be started.", the detail naming
+  where the library was looked for), the schematic editor's info bar says the same when the
+  person asks for the Simulator there, and `RunSimulation` answers `PK_NO_SIMULATOR`. Opening it neither yields (which would disable every frame for a moment) nor raises
+  itself. The dialogs the person opens (the analysis dialog, a file chooser, the tuner's own
+  fields) are ordinary dialogs and post `ET_DIALOG_OPENED`. The run itself has no progress
+  dialog: ngspice runs in its own thread and the toolbar's stop button stops it.
+- `RunSimulation{show}` (BACKPLANE_IPC.md "Simulation") makes the run the window's own: the window
+  is opened if needed (a hidden one asks with `ET_SHOW_REQUESTED`), the tab of that analysis type
+  (else a new tab) takes the command and is selected, the asked voltage and current signals
+  become its traces, and the numbers still come back over the API; `shown` says so. Overrides and
+  directives apply to that run only. A frequency content analysis (`fft` lines) is run but not
+  shown. Without `show`, an open window keeps its tabs and takes its own circuit back when the
+  API's run ends; while an API run lasts the window's run button and tuners answer "another
+  simulation is already running". Closing the window during an API run does not stop the run.
+- `SetSimulationSetup` reloads the open window's workbook (its plots are drawn again by the next
+  run); `GetSimulationSetup` reads the window's tabs as they are, saved or not, and `tuners`: the
+  parts the person is tuning (the schematic's tune tool adds them; no dialog).
+
+`scripts/backplane-embed-simulator-check.py <kicad> <kicad-cli> --out <dir>` checks all of this on
+a generated RC low-pass under Xvfb (input through XTEST).
+
+## bp.13: checks in the editor, markers, selection by id and place
+
+- `RunChecks{kind, refill_zones, parity}` runs DRC (FK_PCB) or ERC (FK_SCH) on the open document,
+  saved or not, in the editor (no second copy of the board, so no second set of libraries), as the
+  DRC/ERC dialog does: old markers go (exclusions are kept), new ones stay in the editor. It
+  answers at once with `progress_id`; `ET_PROGRESS` with that id follows (cancellable with
+  `CancelProgress`), then `ET_CHECKS_DONE = 27` with `Event.checks` (errors, warnings, exclusions,
+  unconnected, cancelled, document_modified, error). Zones are checked as filled unless
+  `refill_zones`, as kicad-cli does. `AS_BUSY` under a modal dialog, while a tool other than
+  selection is active, or while a check or another task runs; other kinds are unhandled.
+- `GetMarkers{kind}` lists the DRC/ERC markers in the editor now (after RunChecks, the dialog, or
+  as loaded): type (the settings key, e.g. `clearance`), severity (`error`, `warning`,
+  `exclusion`), message, position in nm, the items' KIIDs, the marker's own KIID, the custom rule's
+  name when one fired, the layer (FK_PCB) or the sheet's KIID path (FK_SCH). `include_host` is
+  for the host's own markers (SetHostMarkers, a later branch).
+  Each marker also has `items_detail`: its items as `kicad-cli`'s JSON report gives them
+  (`items[]`, built by the same code: the same `description` text, e.g. "Pad 1 [/SHPHLD] of SW3 on
+  F.Cu"), with the item's `id`, `at_nm` and, for FK_SCH, the item's own `sheet_path`. `group` says
+  which list of the CLI report it is in: `violation`, `unconnected` (DRC's unconnected items) or
+  `parity` (schematic parity); all three are markers. `comment` is an exclusion's reason.
+- `SelectItems` takes `ids` (exact items by KIID, with the references, pins and nets; unknown ones
+  come back in `ids_not_found`), `zoom_box_nm` (zoom to fit, overrides `zoom`), `at_nm` (centre
+  there at the current scale) and, for FK_SCH, `sheet_path` (show that sheet first). A host's
+  checks panel selects a marker's items with `ids` and the marker's place with `zoom_box_nm`.
+- `SetHostMarkers{kind, set, markers}` replaces one named set of the host's review markers in the
+  PCB or schematic editor (an empty list clears it; sets are independent). A `HostMarker` has the
+  host's id, a title, a severity (info, warning, error), a place (`at_nm`, else the centre of its
+  `items`), and for FK_SCH a sheet (`sheet_path`, else its items' sheet; drawn only while that
+  sheet is shown). They are host state: drawn in the editor's overlay as rings in the host's
+  colours (magenta error, amber warning, sky info; not KiCad's DRC arrows), a fixed size on screen,
+  never written to the board or schematic, not in DRC/ERC results, not undoable.
+  `GetMarkers{include_host}` lists them (type `host`, `host.set`, `host.id`).
+- `ET_MARKER_CLICKED = 26`: a click on a host marker (`Event.marker` = set and id) or on one of
+  KiCad's DRC/ERC markers (`Event.drc_marker`, as GetMarkers lists it), so the host selects its row.
+
+## bp.13: side panels in a narrow pane
+
+In `--embedded`, the editors' side-panel columns (Agents, search, net inspector, design blocks,
+hierarchy, properties, selection filter, appearance) hide while the frame is too narrow for the
+canvas to keep 60% of its width, least needed first (Agents first, Appearance last), and come back,
+most needed first, as it widens. A panel the person opens or closes themselves is theirs from then
+on for the session: auto leaves it alone. Checked by the embed poll and on every ShowFrame; nothing
+is saved (no AUI layout is saved in `--embedded`).
+
+## bp.13: cold-start marks and the stall watchdog
+
+In `--embedded` KiCad writes each step of its start to stderr as `kicad embed startup +N ms:
+...` (also to the Windows embed trace, `BACKPLANE_KICAD_EMBED_TRACE`, and the frame trace):
+embedded and holder created, API socket bound, API ready to reply, first API request received,
+first API request dispatched on the UI thread, first frame shown. A request left waiting more
+than 5 s for the UI thread is reported as `STALL: ...` with the last step reached and, on
+Windows, the UI thread's call stack (module+offset per frame), again every 10 s while it lasts.
+
+On Windows a click gives the keyboard to the window clicked (the canvas), not to the frame, and
+a mouse capture the frame itself keeps with no button down is released (traced); held, it took
+every later click from the canvas, so a right click opened no menu.
 
 ## Known limitations (as of bp.9)
 

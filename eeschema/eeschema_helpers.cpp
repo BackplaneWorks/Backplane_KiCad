@@ -52,6 +52,12 @@ void EESCHEMA_HELPERS::SetSchEditFrame( SCH_EDIT_FRAME* aSchEditFrame )
 }
 
 
+bool EESCHEMA_HELPERS::IsEditFrameSchematic( const SCHEMATIC* aSchematic )
+{
+    return aSchematic && s_SchEditFrame && aSchematic == &s_SchEditFrame->Schematic();
+}
+
+
 SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName, bool aSetActive,
                                             bool aForceDefaultProject, PROJECT* aProject,
                                             bool aCalculateConnectivity, REPORTER* aRootReporter )
@@ -243,6 +249,14 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
             {
                 schematic->SetProject( nullptr );
                 return nullptr;
+            }
+
+            // Its sub-sheets' instance paths start at this UUID: the project's, as the editor
+            // loads it, or a headless save writes paths the editor must "repair" on every load.
+            if( namedSheet && namedSheet->uuid != niluuid && !rootSheet->IsVirtualRootSheet()
+                && rootSheet != &schematic->Root() )
+            {
+                const_cast<KIID&>( rootSheet->m_Uuid ) = namedSheet->uuid;
             }
 
             std::vector<SCH_SHEET*> topLevelSheets = schematic->GetTopLevelSheets();

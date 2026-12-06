@@ -20,8 +20,10 @@
 
 #include <backplane_embed.h>
 #include <confirm.h>
+#include <kidialog.h>
 
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <wx/app.h>
 #include <wx/stockitem.h>
 #include <wx/richmsgdlg.h>
@@ -38,6 +40,24 @@ static const wxChar traceConfirm[] = wxT( "KICAD_CONFIRM" );
 
 bool AskOverrideLock( wxWindow* aParent, const wxString& aMessage )
 {
+    // Embedded, nobody would see the question: its dialog would wait, hidden, before KiCad is
+    // ready, and the host would never get an answer (bp-win: the first start after another
+    // process held the project).  The host owns every KiCad on its project and the usual holder
+    // is its own kicad-cli, so open anyway, and tell the host it was done.
+    BACKPLANE_EMBED& embed = BACKPLANE_EMBED::Get();
+
+    if( embed.Enabled() )
+    {
+        std::string message = aMessage.ToStdString( wxConvUTF8 );
+        nlohmann::json notice = { { "kind", "lock_overridden" },
+                                  { "actor", "" },
+                                  { "doc", "" },
+                                  { "details", { { "message", message } } } };
+        embed.PushEvent( EMBED_EVENT_TYPE::AGENT_NOTICE, EMBED_FRAME_INFO(), notice.dump() );
+        embed.StartupMark( "opened a locked file anyway (embedded): " + message );
+        return true;
+    }
+
 #ifdef __APPLE__
     // wxMessageDialog gets the button spacing wrong on Mac so we have to use wxRichMessageDialog.
     // Note that its warning icon is more like wxMessageDialog's error icon, so we use it instead
@@ -202,8 +222,34 @@ int OKOrCancelDialog( wxWindow* aParent, const wxString& aWarning, const wxStrin
 
 
 // DisplayError should be deprecated, use DisplayErrorMessage instead
+namespace
+{
+thread_local NO_MODALS_SCOPE* g_noModals = nullptr;
+}
+
+
+NO_MODALS_SCOPE::NO_MODALS_SCOPE() : m_outer( g_noModals ) { g_noModals = this; }
+NO_MODALS_SCOPE::~NO_MODALS_SCOPE() { g_noModals = m_outer; }
+bool NO_MODALS_SCOPE::Active() { return g_noModals != nullptr; }
+
+
+void NO_MODALS_SCOPE::Record( const wxString& aText )
+{
+    if( g_noModals )
+        g_noModals->m_messages.Add( aText );
+
+    wxLogTrace( traceConfirm, wxS( "not shown (API task): %s" ), aText );
+}
+
+
 void DisplayError( wxWindow* aParent, const wxString& aText )
 {
+    if( NO_MODALS_SCOPE::Active() )
+    {
+        NO_MODALS_SCOPE::Record( aText );
+        return;
+    }
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s", aText );
@@ -229,6 +275,12 @@ void DisplayError( wxWindow* aParent, const wxString& aText )
 
 void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxString& aExtraInfo )
 {
+    if( NO_MODALS_SCOPE::Active() )
+    {
+        NO_MODALS_SCOPE::Record( aText + ( aExtraInfo.IsEmpty() ? wxString() : wxS( " " ) + aExtraInfo ) );
+        return;
+    }
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s %s", aText, aExtraInfo );
@@ -257,6 +309,12 @@ void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxStri
 
 void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxString& aExtraInfo )
 {
+    if( NO_MODALS_SCOPE::Active() )
+    {
+        NO_MODALS_SCOPE::Record( aMessage + ( aExtraInfo.IsEmpty() ? wxString() : wxS( " " ) + aExtraInfo ) );
+        return;
+    }
+
     if( !wxTheApp || !wxTheApp->GetTopWindow() )
     {
         wxLogTrace( traceConfirm, wxS( "%s %s" ), aMessage, aExtraInfo );
@@ -286,6 +344,12 @@ void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxSt
 
 bool IsOK( wxWindow* aParent, const wxString& aMessage )
 {
+    if( NO_MODALS_SCOPE::Active() )
+    {
+        NO_MODALS_SCOPE::Record( aMessage );
+        return false;   // no one is there to say yes
+    }
+
     // wxMessageDialog no longer responds correctly to the <ESC> key (on at least OSX and MSW)
     // so we're now using wxRichMessageDialog.
     //
@@ -320,3 +384,12 @@ int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
     return dlg.GetSelection();
 }
 
+
+
+int ShowUnsavedChangesKIDialog( KIDIALOG& aDialog )
+{
+    if( std::optional<int> answer = BACKPLANE_EMBED::Get().UnsavedChangesAnswer() )
+        return *answer;
+
+    return aDialog.ShowModal();
+}

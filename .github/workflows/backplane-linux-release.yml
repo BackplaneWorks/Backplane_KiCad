@@ -10,8 +10,10 @@ on:
   push:
     branches:
       - 'backplane/master'
-    tags:
-      - 'backplane-kicad-v*'
+    # Do not trigger on backplane-kicad-v* release tags: releases are built on our own
+    # machines and published explicitly; a tag-triggered run would overwrite an already-
+    # published release's SHA256SUMS/assets or flip prerelease: true. Use workflow_dispatch
+    # for manual fallback builds.
   pull_request:
     branches:
       - 'backplane/master'
@@ -33,7 +35,7 @@ jobs:
       - name: Prepare the build container
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y sudo ca-certificates curl git git-lfs zstd file xz-utils
+          apt-get install --no-install-recommends -y sudo ca-certificates curl git git-lfs zstd file xz-utils python3
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Check out source
@@ -47,105 +49,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y git-lfs
 
-      - name: Fetch pinned official KiCad libraries
+      - name: Fetch pinned KiCad libraries and the Backplane KiCad library
         shell: bash
-        env:
-          # Stable 10.0.6 libraries: master reads them, and so does stock KiCad 10.x.
-          KICAD_LIBRARY_TAG: 10.0.6
-          KICAD_SYMBOLS_COMMIT: 7800d91437ce44e2ed0928f2ad31a287457b8a68
-          KICAD_FOOTPRINTS_COMMIT: 819223b66f96508feaeaa305301b5e6bb5c1038b
-          KICAD_3DMODELS_COMMIT: e62ed1fc7862da83f789bd562671b5e4b82afcdf
-          KICAD_TEMPLATES_COMMIT: 3ed4538b0f965d821df63a5fffc4441e723cfe7f
         run: |
           set -euo pipefail
-          library_root="$RUNNER_TEMP/kicad-libraries"
-          stage_root="$RUNNER_TEMP/kicad-library-stage/share/kicad"
-          mkdir -p "$library_root" "$stage_root/symbols" "$stage_root/footprints" "$stage_root/3dmodels" "$stage_root/template"
-
-          clone_library() {
-            local name="$1" commit="$2"
-            local checkout="$library_root/$name"
-            git clone --depth 1 --no-tags --branch "$KICAD_LIBRARY_TAG" \
-              "https://gitlab.com/kicad/libraries/$name.git" "$checkout"
-            test "$(git -C "$checkout" rev-parse HEAD)" = "$commit"
-            if [ "$name" = kicad-packages3D ]; then
-              command -v git-lfs >/dev/null
-              git -C "$checkout" lfs pull
-            fi
-            printf 'repository=https://gitlab.com/kicad/libraries/%s.git\nref=%s\ncommit=%s\n' \
-              "$name" "$KICAD_LIBRARY_TAG" "$commit" > "$checkout/BACKPLANE_SOURCE.txt"
-          }
-
-          clone_library kicad-symbols "$KICAD_SYMBOLS_COMMIT"
-          clone_library kicad-footprints "$KICAD_FOOTPRINTS_COMMIT"
-          clone_library kicad-packages3D "$KICAD_3DMODELS_COMMIT"
-          clone_library kicad-templates "$KICAD_TEMPLATES_COMMIT"
-
-          find "$library_root/kicad-symbols" -maxdepth 1 -type d -name '*.kicad_symdir' \
-            -exec cp -a {} "$stage_root/symbols/" \;
-          find "$library_root/kicad-footprints" -maxdepth 1 -type d -name '*.pretty' \
-            -exec cp -a {} "$stage_root/footprints/" \;
-          find "$library_root/kicad-packages3D" -maxdepth 1 -type d -name '*.3dshapes' \
-            -exec cp -a {} "$stage_root/3dmodels/" \;
-          test "$(find "$stage_root/symbols" -type f -name '*.kicad_sym' | wc -l)" -gt 0
-          test "$(find "$stage_root/footprints" -type f | wc -l)" -gt 0
-          test "$(find "$stage_root/3dmodels" -type f | wc -l)" -gt 0
-          test "$(find "$stage_root/3dmodels" -type f -size +1k | wc -l)" -gt 0
-
-          cp "$library_root/kicad-symbols/sym-lib-table" "$stage_root/template/sym-lib-table"
-          cp "$library_root/kicad-footprints/fp-lib-table" "$stage_root/template/fp-lib-table"
-          # Match kicad-templates' install layout so KiCad discovers each template.
-          cp -a "$library_root/kicad-templates/Projects/." "$stage_root/template/"
-          find "$library_root/kicad-templates/Worksheets" -type f -name '*.kicad_wks' \
-            -exec cp {} "$stage_root/template/" \;
-          cat > "$stage_root/sym-lib-table" <<'TABLE'
-          (sym_lib_table
-            (version 7)
-            (lib (name "KiCad")(type "Table")(uri "${KICAD10_TEMPLATE_DIR}/sym-lib-table")(options "")(descr "Official KiCad symbol libraries"))
-          )
-          TABLE
-          cat > "$stage_root/design-block-lib-table" <<'TABLE'
-          (design_block_lib_table
-            (version 7)
-          )
-          TABLE
-          cat > "$stage_root/fp-lib-table" <<'TABLE'
-          (fp_lib_table
-            (version 7)
-            (lib (name "KiCad")(type "Table")(uri "${KICAD10_TEMPLATE_DIR}/fp-lib-table")(options "")(descr "Official KiCad footprint libraries"))
-          )
-          TABLE
-
-          mkdir -p "$RUNNER_TEMP/kicad-library-stage/licenses/kicad-libraries"
-          for name in kicad-symbols kicad-footprints kicad-packages3D kicad-templates; do
-            destination="$RUNNER_TEMP/kicad-library-stage/licenses/kicad-libraries/$name"
-            mkdir -p "$destination"
-            cp "$library_root/$name/BACKPLANE_SOURCE.txt" "$destination/"
-            find "$library_root/$name" -maxdepth 1 -type f \
-              \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' -o -iname 'README*' \) \
-              -exec cp {} "$destination/" \;
-          done
-
-          # Keep source snapshots alongside the binary runtime so users can
-          # inspect the exact library revisions used in this release.
-          mkdir -p "$RUNNER_TEMP/kicad-library-source"
-          for name in kicad-symbols kicad-footprints kicad-packages3D kicad-templates; do
-            tar -C "$library_root/$name" --exclude=.git -czf \
-              "$RUNNER_TEMP/kicad-library-source/$name-$KICAD_LIBRARY_TAG-source.tar.gz" .
-          done
-          # Keep one staged copy while the native build runs.
-          rm -rf "$library_root"
+          # scripts/backplane-libraries.sh holds the pins (KiCad libraries 10.0.6, the Backplane
+          # library) for every platform; Linux alone carries the 3D models and attaches the sources.
+          bash scripts/backplane-libraries.sh "$RUNNER_TEMP/kicad-library-stage" --with-3d \
+            --sources "$RUNNER_TEMP/kicad-library-source"
 
       - name: Install KiCad build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential cmake ninja-build pkg-config ccache \
+            build-essential cmake gettext meson ninja-build pkg-config ccache \
             libboost-all-dev libbz2-dev libcairo2-dev libcurl4-openssl-dev \
             libeigen3-dev libfontconfig1-dev libfreetype-dev libgl-dev \
             libglm-dev \
             libgl1-mesa-dev libglew-dev libglu1-mesa-dev libglib2.0-dev \
-            libgtk-3-dev libharfbuzz-dev libgit2-dev libssl-dev \
+            libgtk-3-dev libharfbuzz-dev libgit2-dev libjpeg-dev librsvg2-common \
+            libssl-dev libtiff-dev \
             libngspice0-dev ngspice libnng-dev libocct-data-exchange-dev \
             libocct-foundation-dev libocct-modeling-algorithms-dev \
             libocct-modeling-data-dev libocct-ocaf-dev \
@@ -158,18 +81,32 @@ jobs:
             python3 python3-venv rapidjson-dev shared-mime-info unixodbc-dev \
             zlib1g-dev libzint-dev glslang-tools spirv-tools
 
+      - name: Context actions belong to a tool of their prefix
+        run: python3 scripts/backplane-context-actions-test.py
+
+      # The cache lives on main only (backplane-cache-promote.yml on main saves it from this run's
+      # artifact): every branch and tag restores main's latest entry for this toolchain. A compiler
+      # is known by its contents (CCACHE_COMPILERCHECK), so an image update misses.
+      - name: Compiler cache key (toolchain)
+        id: toolchain
+        shell: bash
+        run: |
+          id=$( { . /etc/os-release; echo "$ID $VERSION_ID"; gcc --version; ld --version | head -1; } | sha256sum | cut -c1-12)
+          echo "prefix=kicad-ccache-${{ runner.os }}-$id-" >> "$GITHUB_OUTPUT"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+
       - name: Restore compiler cache
         id: compiler-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: kicad-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+          key: ${{ steps.toolchain.outputs.prefix }}${{ github.run_id }}
           restore-keys: |
-            kicad-ccache-${{ runner.os }}-
+            ${{ steps.toolchain.outputs.prefix }}
 
       - name: Configure
         run: |
-          ccache --max-size=4G
+          ccache --max-size=500M
           fork_version="$(cat BACKPLANE_VERSION)"
           case "${GITHUB_REF_NAME}" in backplane-kicad-v*) fork_version="${GITHUB_REF_NAME#backplane-kicad-v}" ;; esac
           test "$fork_version" = "$(cat BACKPLANE_VERSION)"
@@ -195,12 +132,28 @@ jobs:
           cmake --build build/backplane-linux --parallel 4 -- -k 0
           cmake --install build/backplane-linux
 
-      - name: Preserve compiler cache after build attempts
+      # Branches don't save caches of their own. The compiler cache goes up as a 1-day artifact,
+      # and the promote workflow on main saves it as main's cache when this run is a successful
+      # release-line or candidate run.
+      - name: Pack the compiler cache for main
         if: always() && steps.compiler-cache.outcome == 'success'
-        uses: actions/cache/save@v4
+        shell: bash
+        run: |
+          ccache --evict-older-than 2d || true
+          ccache --show-stats || true
+          mkdir -p "$RUNNER_TEMP/ccache-out/ccache"
+          echo "${{ steps.toolchain.outputs.prefix }}" > "$RUNNER_TEMP/ccache-out/ccache/key-prefix"
+          tar -C ~/.cache/ccache -cf "$RUNNER_TEMP/ccache-out/ccache/data.tar" .
+
+      - name: Upload the compiler cache for main
+        if: always() && steps.compiler-cache.outcome == 'success'
+        uses: actions/upload-artifact@v4
         with:
-          path: ~/.cache/ccache
-          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+          name: ccache-linux-x86_64-${{ github.sha }}
+          retention-days: 1
+          compression-level: 0
+          path: ${{ runner.temp }}/ccache-out
+          if-no-files-found: ignore
 
       - name: Install IPC smoke test dependencies
         run: |
@@ -211,14 +164,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Build a self-contained, glycin-free gdk-pixbuf with built-in classic raster
+          # loaders and dladdr-based relocation (Backplane#2070, Backplane_KiCad#31).
+          # Prepend its lib/ to LD_LIBRARY_PATH so lddtree resolves libgdk_pixbuf-2.0.so.0
+          # here rather than Ubuntu 26.04's glycin-only system library.
+          bash scripts/backplane-linux-gdk-pixbuf.sh build \
+            "$RUNNER_TEMP/gdk-pixbuf-build" "$RUNNER_TEMP/gdk-pixbuf-prefix"
           # Resolve KiCad's installed shared libraries while assembling the ELF closure.
-          export LD_LIBRARY_PATH="$PWD/stage/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/gdk-pixbuf-prefix/lib:$PWD/stage/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           # Name the archive by the fork version (e.g. 10.99.0-bp.1); kicad-cli --version
           # only reports the KiCad base version.
           version="${BACKPLANE_FORK_VERSION:-$(stage/bin/kicad-cli --version | head -n 1 | tr ' /' '__')}"
           archive_root="backplane-kicad-linux-x86_64-${version}"
           mkdir -p "release/${archive_root}/licenses"
           cp -a stage/. "release/${archive_root}/"
+          # What the build compiled in from outside its tree (headers in ninja's deps log, archives in build.ninja), for the licence list:
+          # read before the build tree goes
+          /usr/bin/python3 scripts/backplane-linux-licences.py --gather build/backplane-linux > "$RUNNER_TEMP/build-inputs.txt"
           # Compilation outputs are no longer needed; retain room for the complete libraries.
           rm -rf build/backplane-linux
           mkdir -p "release/${archive_root}/share/kicad"
@@ -237,6 +199,8 @@ jobs:
           test "$(find "release/${archive_root}/share/kicad/symbols" -type f -name '*.kicad_sym' | wc -l)" -gt 0
           test "$(find "release/${archive_root}/share/kicad/footprints" -type f | wc -l)" -gt 0
           test "$(find "release/${archive_root}/share/kicad/3dmodels" -type f | wc -l)" -gt 0
+          test -d "release/${archive_root}/share/kicad/backplane-library/libraries/Backplane_Logo.pretty"
+          grep -q '(name "Backplane_Logo")' "release/${archive_root}/share/kicad/fp-lib-table"
           if grep -RIlq '^version https://git-lfs.github.com/spec/v1' "release/${archive_root}/share/kicad/3dmodels"; then
             echo 'unhydrated Git LFS pointer found in bundled 3D models' >&2
             exit 1
@@ -252,13 +216,21 @@ jobs:
           git describe --tags --always > "release/${archive_root}/SOURCE_VERSION"
           # manifest v2 (CONTRACT.md): the runtime describes itself; add the platform.
           LD_LIBRARY_PATH="$PWD/stage/lib:${LD_LIBRARY_PATH}" stage/bin/kicad-cli api-server --describe \
-            | python3 -c 'import json,sys; m=json.load(sys.stdin); m["platform"]="linux-x86_64"; print(json.dumps(m, indent=2))' \
-            > "release/${archive_root}/manifest.json"
+            | python3 -c 'import json,sys; m=json.load(sys.stdin); m["platform"]="linux-x86_64"; m["backplaneLibrary"]=json.load(open(sys.argv[1])); print(json.dumps(m, indent=2))' \
+              "$RUNNER_TEMP/kicad-library-stage/BACKPLANE_LIBRARY.json" > "release/${archive_root}/manifest.json"
           git archive --format=tar.gz --prefix="${archive_root}-source/" HEAD > "release/${archive_root}-source.tar.gz"
           # ngspice and its code models are loaded dynamically, outside ELF NEEDED.
           mkdir -p "release/${archive_root}/lib/ngspice"
           cp -L /usr/lib/x86_64-linux-gnu/libngspice.so.0 "release/${archive_root}/lib/"
           cp -L /usr/lib/x86_64-linux-gnu/ngspice/*.cm "release/${archive_root}/lib/ngspice/"
+          # where every library in lib/ came from, for the licence list (exact paths: private subdirectories like pulseaudio/ too)
+          : > "$RUNNER_TEMP/copied-libraries.tsv"
+          printf 'libngspice.so.0\t/usr/lib/x86_64-linux-gnu/libngspice.so.0\n' >> "$RUNNER_TEMP/copied-libraries.tsv"
+          for cm in /usr/lib/x86_64-linux-gnu/ngspice/*.cm; do printf '%s\t%s\n' "$(basename "$cm")" "$cm" >> "$RUNNER_TEMP/copied-libraries.tsv"; done
+          # Install glycin-free libgdk_pixbuf-2.0.so.0, librsvg SVG loader, and relocatable loaders.cache
+          # before the ELF closure walk so lddtree pulls in librsvg-2.so.2 and skips libglycin-2.so.0.
+          bash scripts/backplane-linux-gdk-pixbuf.sh install \
+            "$RUNNER_TEMP/gdk-pixbuf-prefix" "release/${archive_root}" "$RUNNER_TEMP/copied-libraries.tsv"
           mapfile -d '' elf_files < <(find "release/${archive_root}" -type f \( -perm /111 -o -name '*.so*' -o -name '*.kiface' -o -name '*.cm' \) -print0)
           declare -A package_notices=()
           declare -A bundled_libraries=()
@@ -292,6 +264,7 @@ jobs:
                     cmp --silent "$library" "$destination" || { echo "Conflicting runtime library: $library" >&2; exit 1; }
                   else
                     cp -L "$library" "$destination"
+                    printf '%s\t%s\n' "$(basename "$library")" "$library" >> "$RUNNER_TEMP/copied-libraries.tsv"
                   fi
                   # usrmerge diversions precede the actual package owner in dpkg output.
                   package_id="$(dpkg-query -S "$library" "$(realpath "$library")" 2>/dev/null | sed -n -E '/^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?: / { s/: .*//; p; q; }' || true)"
@@ -321,6 +294,12 @@ jobs:
           export KICAD10_TEMPLATE_DIR="${KICAD10_TEMPLATE_DIR-$root/share/kicad/template}"
           config_root="${KICAD_CONFIG_HOME-${XDG_CONFIG_HOME-$HOME/.config}/kicad}/@SETTINGS_VERSION@"
           mkdir -p "$config_root"
+          # Backplane's bundled footprint library, unless the environment or the
+          # person's own KiCad paths (Preferences > Configure Paths) name another.
+          if [ -z "${BACKPLANE_KICAD_LIBRARY+x}" ] && \
+            ! grep -qs '"BACKPLANE_KICAD_LIBRARY"' "$config_root/kicad_common.json"; then
+            export BACKPLANE_KICAD_LIBRARY="$root/share/kicad/backplane-library"
+          fi
           for table in sym-lib-table fp-lib-table design-block-lib-table; do
             if [ ! -e "$config_root/$table" ]; then
               temporary_table=$(mktemp "$config_root/.$table.XXXXXX")
@@ -329,6 +308,7 @@ jobs:
               rm -f "$temporary_table"
             fi
           done
+          unset GDK_PIXBUF_MODULE_FILE GDK_PIXBUF_MODULEDIR
           program=$(basename "$0")
           exec "$root/lib/ld-linux-x86-64.so.2" --library-path "$root/lib" "$root/bin/$program.real" "$@"
           LAUNCHER
@@ -351,6 +331,13 @@ jobs:
             done < <(readelf -d "$elf" 2>/dev/null | sed -n 's/.*Shared library: \[\([^]]*\)\].*/\1/p')
           done < <(find "$runtime_root" -type f \( -perm /111 -o -name '*.so*' -o -name '*.kiface' -o -name '*.cm' \) -print0)
           test "$missing_soname" -eq 0
+          # Licences: header-only and static libraries' notices, the vendored libraries' README/header notices, licenses/LIBRARIES.tsv
+          # (library, version, licence, text from, linked as) and licenses/BUNDLED.tsv; the check fails the build on any library in
+          # the package without its text
+          /usr/bin/python3 scripts/backplane-licences-test.py
+          /usr/bin/python3 scripts/backplane-linux-licences.py "release/${archive_root}" --inputs "$RUNNER_TEMP/build-inputs.txt" \
+            --copied "$RUNNER_TEMP/copied-libraries.tsv" --stage stage --source "$PWD" | tee release/licences.log
+          /usr/bin/python3 scripts/backplane-licence-package-check.py "release/${archive_root}" | tee -a release/licences.log
           {
             echo "Backplane KiCad Linux runtime"
             echo "Source commit: $(git rev-parse HEAD)"
@@ -367,6 +354,9 @@ jobs:
           "release/${archive_root}/bin/kicad-cli" api-server --describe
           "release/${archive_root}/bin/kicad-cli" project downgrade --help
           /usr/bin/python3 scripts/backplane-library-smoke.py "release/${archive_root}"
+          /usr/bin/python3 scripts/backplane-library-package-check.py "release/${archive_root}" --with-3d
+          /usr/bin/python3 scripts/backplane-ngspice-package-check.py "release/${archive_root}"
+          /usr/bin/python3 scripts/backplane-pixbuf-package-check.py "release/${archive_root}"
           du -sh "release/${archive_root}/share/kicad/3dmodels" "release/${archive_root}"
           (cd release && tar -czf "${archive_root}.tar.gz" "${archive_root}")
           for archive in release/*.tar.gz; do
@@ -414,15 +404,37 @@ jobs:
               "release/${archive_root}/bin/kicad-cli" --output "$RUNNER_TEMP/structure-routing"; then
             failed+=("scripts/backplane-structure-routing-check.py")
           fi
+          if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" scripts/backplane-headless-lock-check.py \
+              "release/${archive_root}/bin/kicad-cli"; then
+            failed+=("scripts/backplane-headless-lock-check.py")
+          fi
+          # #1192: an HTTP library part placed first, cold, has its symbol's pins and body
+          # A failing run keeps its folder (server.log) under ipc-diagnostics, uploaded below on failure
+          mkdir -p "$RUNNER_TEMP/ipc-diagnostics"
+          if ! TMPDIR="$RUNNER_TEMP/ipc-diagnostics" "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
+              scripts/backplane-httplib-headless-check.py "release/${archive_root}/bin/kicad-cli"; then
+            failed+=("scripts/backplane-httplib-headless-check.py")
+          fi
           if [ "${#failed[@]}" -ne 0 ]; then
             printf '::error::IPC regression failed: %s\n' "${failed[@]}"
             exit 1
           fi
 
+      # What a failed IPC check left (each check keeps its own folder, server.log included, when it fails)
+      - name: Upload IPC check diagnostics
+        if: failure() && env.archive_root != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipc-check-diagnostics
+          path: ${{ runner.temp }}/ipc-diagnostics
+          retention-days: 30
+          if-no-files-found: ignore
+
       # `kicad --embedded` (BACKPLANE_EMBED.md) on a private X server with a window manager:
       # every frame kind inside a host window, focus, reserved keys, dialogs, AS_BUSY, Close.
       - name: Embedded GUI check on Xvfb
         if: always() && env.archive_root != ''
+        timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
@@ -436,6 +448,12 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
             scripts/backplane-embed-features-check.py "release/${archive_root}/bin/kicad" \
             "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/features"
+          LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
+            scripts/backplane-embed-canvas-idle-check.py "release/${archive_root}/bin/kicad" \
+            "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/canvas-idle"
+          LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
+            scripts/backplane-embed-click-marker-check.py "release/${archive_root}/bin/kicad" \
+            "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/click-marker"
           LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
             scripts/backplane-embed-align-comment-check.py "release/${archive_root}/bin/kicad" \
             "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/align-comment"
@@ -477,8 +495,15 @@ jobs:
           failed=()
           for regression in $(grep -l -- '--stock-cli' scripts/backplane-*-regression.py); do
             echo "::group::${regression} --stock-cli"
+            # One set of KiCad 10 libraries for both CLIs (the runtime's own share/kicad: the pinned
+            # kicad-symbols/-footprints/-templates 10.0.x with their global tables), so library
+            # checks compare the engines, not two installs
+            libs=()
+            if grep -q -- '--libs' "$regression"; then
+              libs=(--libs "release/${archive_root}/share/kicad")
+            fi
             if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" "$regression" \
-                "release/${archive_root}/bin/kicad-cli" --stock-cli "$stock/kicad-cli"; then
+                "release/${archive_root}/bin/kicad-cli" --stock-cli "$stock/kicad-cli" "${libs[@]}"; then
               failed+=("$regression")
             fi
             echo "::endgroup::"
@@ -495,12 +520,25 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check if release already exists
+        id: check-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::notice::Release ${{ github.ref_name }} already exists; skipping draft-release to avoid clobbering assets/SHA256SUMS or prerelease state."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Download release assets
+        if: steps.check-release.outputs.exists != 'true'
         uses: actions/download-artifact@v4
         with:
           name: backplane-kicad-linux-x86_64
           path: release
       - name: Create draft GitHub release
+        if: steps.check-release.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}

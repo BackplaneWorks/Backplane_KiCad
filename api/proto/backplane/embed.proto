@@ -29,6 +29,8 @@ syntax = "proto3";
 
 package kiapi.backplane.embed;
 
+import "common/types/base_types.proto";
+
 enum FrameKind
 {
   FK_UNKNOWN          = 0;
@@ -38,6 +40,9 @@ enum FrameKind
   FK_FOOTPRINT_EDITOR = 4;  // FOOTPRINT_EDIT_FRAME
   FK_PCB_3D           = 5;  // EDA_3D_VIEWER_FRAME of the PCB editor
   FK_OTHER            = 6;  // any other embedded, non-modal frame (viewers, calculator, ...)
+  FK_GERBVIEW         = 7;  // GERBVIEW_FRAME, in KiCad's own process (bp.13, desktop only)
+  FK_SIMULATOR        = 8;  // SIMULATOR_FRAME: KiCad's Simulator on the open schematic (bp.13.2,
+                            // capability sim-frame); opened on demand, never prewarmed by default
 }
 
 message FrameInfo
@@ -54,6 +59,18 @@ message FrameInfo
   string    frame_name = 10; // KiCad's internal frame name, for diagnostics
   bool      realized   = 11; // shown to the toolkit (by ShowFrame or a prewarm): the host may
                              // XMapWindow/XUnmapWindow `window` itself; HideFrame clears it
+  string          lib_id = 12;   // FK_FOOTPRINT_EDITOR / FK_SYMBOL_EDITOR: "Lib:Name" on screen (bp.13)
+  repeated string files  = 13;   // FK_GERBVIEW: the Gerber / drill / job files loaded, absolute (bp.13)
+
+  // canvas-idle (bp.13): the person's input on this frame's canvas.  Input is a mouse button
+  // press or release, a drag, a wheel event or a key while the canvas has the keyboard; motion
+  // with no button down is not.  Milliseconds since the last one (monotonic), or max uint64 when
+  // none since the frame opened.
+  uint64 canvas_input_ago_ms = 14;
+  bool   tool_busy           = 15; // an interactive tool is mid-operation: Escape would cancel
+                                   // something (a move or drag, a track started, a shape's first
+                                   // point placed); a tool merely chosen is not busy
+  string tool_name           = 16; // the current tool ("pcbnew.InteractiveRouter"), for logs
 }
 
 // Parent (or re-parent) every embedded frame under a host window.
@@ -137,6 +154,13 @@ message GetFramesResponse
   repeated string    reserved_keys = 6;
   string             events_socket = 7;  // ipc:// URL of the long-poll socket for NextEvents
   ThemeMode          theme = 8;          // the theme set by SetTheme or --theme (bp.9)
+  repeated Progress  progress = 9;       // jobs running now, for a resync after `lost` (bp.12)
+  // The host geometry as KiCad last applied it (#1199, capability embed-host-order): a
+  // SetHostGeometry reply says only that it was received; this says it took effect.  raise is
+  // never kept.  host_seq counts the host requests applied (SetHostGeometry, ShowFrame,
+  // HideFrame, OpenGerbers, from both sockets, in the order they were received).
+  SetHostGeometry    host     = 10;
+  uint64             host_seq = 11;
 }
 
 enum EventType
@@ -151,7 +175,9 @@ enum EventType
   ET_FOCUS_IN         = 7;  // a frame took the keyboard (for example after a click)
   ET_FOCUS_OUT        = 8;
   ET_SHOW_REQUESTED   = 9;  // KiCad itself asked to show a hidden frame (Edit Symbol, 3D, ...);
-                            // the host decides, with ShowFrame
+                            // the host decides, with ShowFrame.  detail = the API client whose
+                            // request caused it (an agent's or the host's own RunAction, ...),
+                            // empty when the person or KiCad on its own asked (bp.13)
   ET_DIALOG_OPENED    = 10; // a dialog (or modal frame) was mapped; detail = its title
   ET_DIALOG_CLOSED    = 11;
   ET_DETACHED         = 12; // the parent window went away, or the host moved the holder to the
@@ -170,6 +196,58 @@ enum EventType
   ET_COMMENT           = 19; // the person sent a note about the selection with "Comment to
                              // Backplane..." (or CommentSelection did); Event.comment holds it,
                              // Event.selection its ItemNames, detail = the note (bp.10)
+  ET_DOCUMENT_EDITED   = 20; // a change was pushed (person or agent; docs/backplane/coedit.md);
+                             // detail = JSON {seq, doc, actor, description, created, modified,
+                             // deleted, rebased, undo}; actor "" is the person (bp.11)
+  ET_AGENT_NOTICE      = 21; // a notice for an agent about its operation (deferred, rebased,
+                             // dropped, undo_took_back); detail = JSON {kind, actor, doc,
+                             // details} (bp.11)
+                             // kind "lock_overridden" (bp.13, actor ""): a file another
+                             // process held was opened without asking, as nobody could answer
+                             // the question embedded; details = {message}
+  ET_PLAN_CHANGED      = 22; // the routing plan changed (docs/backplane/floorplanner.md);
+                             // detail = JSON {board, revision, actor, ops} (bp.11)
+  ET_AGENT_CONTROL     = 23; // the person paused, resumed or steered an agent from KiCad;
+                             // detail = JSON {actor, action: "pause"|"resume"|"steer", text} (bp.11)
+  ET_PROGRESS          = 24; // a long job (load, zone fill, DRC, library load, plot) started,
+                             // progressed or ended; Event.progress (bp.12).  In --embedded no
+                             // progress window is shown; the host draws it
+  ET_EDITOR_REQUESTED  = 25; // KiCad itself opened or brought up a footprint or symbol editor
+                             // ("Open Footprint", "Edit Symbol" from the board or schematic):
+                             // Event.frame is that frame, lib_id filled, already loaded with the
+                             // item; the host shows it as a tab (ShowFrame).  Posted with the
+                             // ET_SHOW_REQUESTED a hidden frame also gets (bp.13)
+                             // detail = the API client whose request caused it, as for
+                             // ET_SHOW_REQUESTED; empty for the person
+  ET_MARKER_CLICKED    = 26; // the person clicked a marker in the canvas: a host marker
+                             // (Event.marker) or one of KiCad's DRC/ERC markers (Event.marker
+                             // empty, Event.drc_marker set), so the host selects its row (bp.13)
+  ET_CHECKS_DONE       = 27; // a RunChecks finished (or was cancelled); Event.checks (bp.13).
+                             // The markers stay in the editor, as after the DRC/ERC dialog
+  ET_FRAME_DRAWN       = 28; // after a ShowFrame, the frame's canvas finished its first redraw
+                             // on screen: mapped, laid out at its size and painted.  Once per
+                             // ShowFrame of a hidden frame; not for a prewarm.  detail = JSON
+                             // {ms (since the ShowFrame), canvas: [width, height]} (bp.13).  A
+                             // frame with no drawing canvas never posts it: cap the wait
+  ET_NOTICE            = 29; // embedded, KiCad would have shown a message box over a frame the host
+                             // may not have shown (holding up its start): it is not shown, the
+                             // host is told, once per kind and title.  Event.frame is the frame it
+                             // concerns (unset if none); detail = JSON {kind, title, detail,
+                             // error}.  kind "graphics": the drawing fallbacks ("Could not use
+                             // OpenGL, falling back to software rendering", a driver reset; every
+                             // later frame starts on the fallback canvas); kind
+                             // "file-watch-unavailable": a library file watcher could not start
+                             // (inotify instances used up), so that frame does not reload the
+                             // library on an outside change.  Capability embed-notice (bp.13)
+  ET_RESERVED_KEY      = 30; // macOS (embed-reserved-key-event): a host-reserved chord or the
+                             // comment key pressed in KiCad; Event.reserved_key.  Where the host
+                             // has a container window the chord arrives as _BACKPLANE_KEY / WM_APP
+                             // instead (bp.13)
+  ET_QUIT_REQUESTED    = 31; // KiCad is quitting: KICAD_MANAGER_FRAME's close was accepted (all
+                             // editors closed, nothing vetoed) and the process is exiting.
+                             // detail = "host" when initiated by Close{window=0}; "" when KiCad
+                             // or the person quit (File -> Quit, Cmd+Q, Dock Quit, OS close).
+                             // Capability embed-quit-requested (bp.13.5)
 }
 
 message Event
@@ -180,6 +258,43 @@ message Event
   string    detail = 4;
   ItemNames selection = 5;  // ET_SELECTION_CHANGED and ET_COMMENT
   Comment   comment   = 6;  // ET_COMMENT only
+  Progress  progress  = 7;  // ET_PROGRESS only
+  MarkerRef marker     = 8;  // ET_MARKER_CLICKED on a host marker (bp.13)
+  Checks    checks     = 9;  // ET_CHECKS_DONE only (bp.13)
+  Marker    drc_marker = 10; // ET_MARKER_CLICKED on a DRC/ERC marker (bp.13)
+  ReservedKey reserved_key = 11; // ET_RESERVED_KEY only (bp.13)
+}
+
+// A reserved chord pressed in an embedded frame (ET_RESERVED_KEY).
+message ReservedKey
+{
+  int32  index     = 1;  // the chord's index in SetReservedKeys, or 63 for the comment key
+  int32  key_code  = 2;  // wx key code (letters upper case)
+  int32  modifiers = 3;  // wx modifier bits: 1 Alt, 2 Ctrl (Cmd on macOS), 4 Shift, 8 Meta
+                         // (Control on macOS)
+  uint64 window    = 4;  // FrameInfo.window of the frame it was pressed in, 0 for none
+  string chord     = 5;  // the chord as given to SetReservedKeys ("Ctrl+K"), "" for the comment key
+}
+
+// macOS (embed-host-geometry): where the host's container is, so KiCad places its frames there.
+// Frames are their own borderless windows, positioned in screen points over the container (top-
+// left origin of the primary display); ShowFrame's x, y stay container-relative.  visible = false
+// orders every frame out without changing what is shown (FrameInfo.shown, realized); true orders
+// the shown ones back.  raise orders the shown frames just above the host window.  Served on the
+// events socket too, so a move never waits behind a request on the main socket.  Elsewhere a
+// no-op.
+message SetHostGeometry
+{
+  int32 x       = 1;
+  int32 y       = 2;
+  int32 width   = 3;
+  int32 height  = 4;
+  bool  visible = 5;
+  bool  raise   = 6;
+}
+
+message SetHostGeometryResponse
+{
 }
 
 // Long poll.  Returns the events with seq > since, waiting up to wait_ms (at most 60000)
@@ -271,7 +386,14 @@ enum ThemeMode
 // Also `kicad --theme light|dark` at launch.
 message SetTheme
 {
-  ThemeMode mode = 1;
+  ThemeMode mode        = 1;
+  // Optional named colour theme (e.g. "american-embedded-dark", "american-embedded-light",
+  // "_builtin_default", "_builtin_backplane_dark").  When non-empty, every editor canvas draws
+  // with this named theme (from built-in, system, 3rd-party, or user colors/) without restarting
+  // KiCad or losing unsaved edits, while `mode` still governs toolkit polarity and icon set.
+  // When empty, `mode` selects the built-in theme as before (TM_LIGHT -> "_builtin_default",
+  // TM_DARK -> "_builtin_backplane_dark", TM_KICAD -> the person's own).
+  string    color_theme = 2;
 }
 
 message SetThemeResponse
@@ -303,6 +425,14 @@ message SelectItems
   repeated string nets       = 3;
   repeated string pins       = 4;  // "U3.4"
   bool            zoom       = 5;  // zoom to fit what was found
+  // bp.13
+  repeated kiapi.common.types.KIID ids        = 6;  // exact items (tracks, vias, zones, wires,
+                                                    // markers, ...), selected with the others
+  kiapi.common.types.Vector2       at_nm      = 7;  // a place: centre the view there, at the
+                                                    // current scale unless zoom_box_nm is set
+  string                           sheet_path = 8;  // FK_SCH: go to this sheet first (KIID path,
+                                                    // "/" root, as Marker.sheet_path)
+  kiapi.common.types.Box2          zoom_box_nm = 9; // zoom to fit this box (overrides `zoom`)
 }
 
 message SelectItemsResponse
@@ -310,6 +440,157 @@ message SelectItemsResponse
   ItemNames found     = 1;
   ItemNames not_found = 2;
   FrameKind kind      = 3;
+  repeated kiapi.common.types.KIID ids_not_found = 4;  // bp.13
+}
+
+// Run DRC (FK_PCB) or ERC (FK_SCH) on the open document, saved or not, in the editor (no second
+// copy of the board), as the DRC/ERC dialog does: the old markers go (exclusions are kept), the
+// new ones stay in the editor.  Returns at once; ET_PROGRESS (id = progress_id, cancellable with
+// CancelProgress) follows, then ET_CHECKS_DONE.  AS_BUSY while a modal dialog or a tool other
+// than selection is active, or a check is already running.  (bp.13)
+message RunChecks
+{
+  FrameKind kind         = 1;  // FK_PCB (DRC) or FK_SCH (ERC)
+  bool      refill_zones = 2;  // FK_PCB: refill zones first (default: the current fills, as
+                               // kicad-cli does)
+  bool      parity       = 3;  // FK_PCB: also schematic parity
+
+  // canvas-idle: when non-zero, refused with AS_BUSY ("canvas in use: ...") if the checked
+  // frame's canvas, or any other embedded frame's canvas (one UI thread serves them all: the
+  // schematic panned during a DRC with parity), had input within this many ms, or the checked
+  // frame's tool is busy (with parity, also a busy schematic tool).  KiCad never waits or
+  // queues: it refuses or runs.  0: no such check.
+  uint64    min_canvas_idle_ms = 4;
+}
+
+message RunChecksResponse
+{
+  uint64 progress_id = 1;
+}
+
+message Checks
+{
+  FrameKind kind        = 1;
+  int32     errors      = 2;
+  int32     warnings    = 3;
+  int32     exclusions  = 4;
+  int32     unconnected = 5;   // FK_PCB: unrouted connections
+  bool      cancelled   = 6;
+  uint64    progress_id = 7;   // the RunChecks that started it
+  bool      document_modified = 8;  // the results are for unsaved state
+  string    error       = 9;   // it could not run (e.g. the custom rules do not compile)
+}
+
+// For the host's ref (host markers, ET_MARKER_CLICKED): the set and the host's id.
+message MarkerRef
+{
+  string set = 1;
+  string id  = 2;
+}
+
+// ---- Host review markers (bp.13): host state, never written to .kicad_pcb / .kicad_sch, not in
+// DRC/ERC results, not undoable.
+
+enum MarkerSeverity
+{
+  MS_INFO    = 0;
+  MS_WARNING = 1;
+  MS_ERROR   = 2;
+}
+
+message HostMarker
+{
+  string                               id         = 1;  // the host's id, unique in its set
+  string                               title      = 2;  // the one-liner
+  MarkerSeverity                       severity   = 3;
+  kiapi.common.types.Vector2           at_nm      = 4;  // where (if no items, else their centre
+                                                        // when unset)
+  repeated kiapi.common.types.KIID     items      = 5;  // what it is about
+  string                               sheet_path = 6;  // FK_SCH: the sheet it is on (KIID path)
+  string                               detail     = 7;  // longer text
+  string                               layer      = 8;  // FK_PCB, optional: the layer name
+}
+
+// Replace the markers of one named set (an empty list clears it).  Drawn in the editor's
+// overlay as rings in the host's colours (not KiCad's DRC arrows), a fixed size on screen.
+message SetHostMarkers
+{
+  FrameKind           kind    = 1;  // FK_PCB or FK_SCH; other kinds AS_UNHANDLED
+  string              set     = 2;  // e.g. "review", "agent:router"
+  repeated HostMarker markers = 3;
+}
+
+message SetHostMarkersResponse
+{
+  int32 count = 1;   // markers now in the set
+}
+
+// The DRC/ERC markers in the editor now (after RunChecks, the DRC/ERC dialog, or loaded with
+// the document).  (bp.13)
+message GetMarkers
+{
+  FrameKind kind         = 1;  // FK_PCB or FK_SCH
+  bool      include_host = 2;  // also the host's own markers (SetHostMarkers), when supported
+}
+
+message Marker
+{
+  string                           type       = 1;  // the DRC/ERC error key, e.g. "clearance"
+  string                           severity   = 2;  // "error" | "warning" | "exclusion"
+  bool                             excluded   = 3;
+  string                           message    = 4;
+  kiapi.common.types.Vector2       at_nm      = 5;
+  repeated kiapi.common.types.KIID items      = 6;
+  string                           sheet_path = 7;  // FK_SCH: the sheet's KIID path ("/" root)
+  MarkerRef                        host       = 8;  // set for host markers (include_host)
+  kiapi.common.types.KIID          id         = 9;  // the marker's own KIID
+  string                           rule       = 10; // the custom rule's name, if one fired
+  string                           layer      = 11; // FK_PCB: the layer name
+  // bp.13: each item as kicad-cli's JSON report gives it (items[]: the same description text,
+  // e.g. "Pad 1 [/SHPHLD] of SW3 on F.Cu"), so a row keyed from either run is the same row
+  repeated MarkerItem               items_detail = 12;
+  string                           group      = 13; // "violation" | "unconnected" | "parity":
+                                                    // the CLI report's list it is in
+  string                           comment    = 14; // an exclusion's reason, as the person wrote it
+  // bp.13 batch 8: an exclusion stored for a sheet that is not in this schematic (removed or
+  // re-keyed) has no items; this is the path it was stored under ("/uuid/uuid"), sheet_path is "/"
+  string                           unresolved_sheet_path = 15;
+}
+
+message MarkerItem
+{
+  kiapi.common.types.KIID    id          = 1;
+  string                     description = 2;  // the CLI report's items[].description
+  kiapi.common.types.Vector2 at_nm       = 3;  // the item's position (items[].pos), nm
+  string                     sheet_path  = 4;  // FK_SCH: this item's sheet (KIID path); the two
+                                               // items of one ERC violation can sit on different sheets
+}
+
+message GetMarkersResponse
+{
+  repeated Marker markers = 1;
+}
+
+// click-marker (bp.13 batch 8): do exactly what the person's left click on that marker does, by
+// the same code: a DRC/ERC marker becomes the selection (message panel; the DRC/ERC dialog, if
+// open, selects its row) and ET_MARKER_CLICKED is posted once, with the fields a real click
+// gives; a host marker posts ET_MARKER_CLICKED with its set and id.  The view is left alone
+// unless `zoom` (then it centres on the marker, as a dialog row's double-click does); an ERC
+// marker on another sheet shows that sheet, as only the sheet shown can be clicked.  A hidden
+// frame does the same and asks for no show.
+// Errors: an unknown marker is AS_BAD_REQUEST "ClickMarker: no marker <id> in <frame>"; a frame
+// not open is AS_UNHANDLED; during an API task, AS_BUSY like any change.
+message ClickMarker
+{
+  FrameKind                    kind   = 1;  // FK_PCB or FK_SCH
+  kiapi.common.types.KIID      marker = 2;  // a DRC/ERC marker's id (GetMarkers)
+  bool                         zoom   = 3;
+  MarkerRef                    host   = 4;  // instead of `marker`: a host marker (SetHostMarkers)
+}
+
+message ClickMarkerResponse
+{
+  uint64 event_seq = 1;  // the seq of the ET_MARKER_CLICKED it posted
 }
 
 enum ReloadMode
@@ -431,10 +712,57 @@ message CommentSelection
 {
   FrameKind kind = 1;  // FK_PCB or FK_SCH
   string    note = 2;
+  bool      capture_only = 3;  // bp.13: return the Comment (names, items, bbox, screenshot) only:
+                               // no ET_COMMENT, no dialog, `note` ignored; the reply's seq is 0
 }
 
 message CommentSelectionResponse
 {
   uint64  seq     = 1;  // the seq of the ET_COMMENT event pushed
   Comment comment = 2;  // the same comment
+}
+
+
+// One long job's progress (bp.12).  Event.frame is the frame the job runs in (kind FK_UNKNOWN
+// when none).  The first event is sent at once, updates at most every 100 ms (none in a job's
+// first 150 ms), and `done` always.
+message Progress
+{
+  uint64 id          = 1;  // the job, unique per process, the same from start to done
+  string title       = 2;  // "Loading Schematic", "Filling Zones", ...
+  string detail      = 3;  // the current step or item; may be empty
+  double fraction    = 4;  // 0..1, or -1 when indeterminate
+  bool   done        = 5;  // the job's last event, also after a cancel or a failure
+  bool   cancellable = 6;  // CancelProgress{id} stops it
+  bool   cancelled   = 7;  // with done: it ended because it was cancelled
+}
+
+// Ask a running cancellable job to stop.  Answered at once, even while the job keeps KiCad's
+// UI thread busy; the job ends with a done event (cancelled true) when it reaches its next
+// check.
+message CancelProgress
+{
+  uint64 id = 1;
+}
+
+message CancelProgressResponse
+{
+  bool cancelling = 1;
+}
+
+
+// Open GerbView (FK_GERBVIEW) on a set of fabrication outputs, replacing what it showed (bp.13).
+message OpenGerbers
+{
+  repeated string files = 1;   // .gbr/.gtl/...; .drl/.xln; a .gbrjob loads its listed layers
+  bool            show  = 2;   // also show the frame (else it opens hidden, like a prewarm)
+  int32 x = 3; int32 y = 4; int32 width = 5; int32 height = 6;   // as ShowFrame
+}
+
+message OpenGerbersResponse
+{
+  FrameInfo       frame  = 1;
+  repeated string loaded = 2;
+  repeated string failed = 3;   // with the reason in `errors` at the same index
+  repeated string errors = 4;
 }

@@ -66,6 +66,28 @@ public:
     virtual ~API_HANDLER() {}
 
     /**
+     * Where this handler is asked in the API server's dispatch (capability api-handler-order):
+     * lower first.  A request type registered by several handlers goes to the editors in a fixed
+     * order (PCB, schematic, footprint, symbol), then the library, embed, common and project
+     * handlers; two handlers of the same rank are asked in the order they were registered.
+     * Before, the server kept its handlers in pointer order, so which editor answered first
+     * depended on where they had been allocated.
+     */
+    enum DISPATCH_RANK
+    {
+        RANK_PCB_EDITOR       = 10,
+        RANK_SCH_EDITOR       = 20,
+        RANK_FOOTPRINT_EDITOR = 30,
+        RANK_SYMBOL_EDITOR    = 40,
+        RANK_LIBRARIES        = 50,
+        RANK_EMBED            = 60,
+        RANK_COMMON           = 70,
+        RANK_OTHER            = 80
+    };
+
+    virtual int DispatchRank() const { return RANK_OTHER; }
+
+    /**
      * Attempt to handle the given API request, if a handler exists in this class for the message.
      * @param aMsg is a request to attempt to handle
      * @return a response to send to the client, or an appropriate error
@@ -160,12 +182,18 @@ protected:
 
                     ctx.ClientName = aRequest.header().client_name();
 
+                    m_okNote.clear();
+
                     HANDLER_RESULT<ResponseType> response =
                             std::invoke( aHandler, static_cast<HandlerType*>( this ), ctx );
 
                     if( response.has_value() )
                     {
                         envelope.mutable_status()->set_status( ApiStatusCode::AS_OK );
+
+                        if( !m_okNote.empty() )
+                            envelope.mutable_status()->set_error_message( m_okNote );
+
                         envelope.mutable_message()->PackFrom( *response );
                         return envelope;
                     }
@@ -178,6 +206,11 @@ protected:
 
     /// Maps type name (without the URL prefix) to a handler method
     std::map<std::string, HANDLER_ENTRY> m_handlers;
+
+    /// A handler that succeeds can say more without changing its response type (old clients unpack
+    /// the same message): set here, it goes out as the AS_OK status's error_message.  Cleared
+    /// before each handler runs.  E.g. "not modified: nothing written".
+    std::string m_okNote;
 
     bool m_notifyNetSettings = false;
 

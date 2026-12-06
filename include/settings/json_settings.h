@@ -27,6 +27,8 @@
 #include <wx/string.h>
 
 #include <functional>
+#include <memory>
+#include <vector>
 #include <optional>
 #include <nlohmann/json_fwd.hpp>
 #include <json_conversions.h>
@@ -160,10 +162,55 @@ public:
     virtual bool SaveToFile( const wxString& aDirectory = "", bool aForce = false );
 
     /**
+     * Backplane embedding (#1185): while set, an embedded frame's window geometry and AUI panel
+     * sizes live in their own "embed" sub-object, beside the stock keys, and the stock keys stay as
+     * the file on disk holds them.  An embedded frame is a child of the host's pane (or parked
+     * off-screen), so its position, size and panel sizes describe the host, not the person's
+     * standalone KiCad, and on Windows can be absurd.  The embedded frame still finds the layout it
+     * left (a panel it resized) at its next start; a standalone KiCad never reads it.  Values out
+     * of range (a position or size of 20000 px or more) are never kept.  Set by --embedded before
+     * any settings load, and by BACKPLANE_EMBED::Enable().
+     */
+    static void SetKeepWindowGeometry( bool aKeep );
+    static bool KeepWindowGeometry();
+
+    /**
+     * Before an embedded save: move each geometry value of aStore into its object's "embed"
+     * sub-object and give the stock key aDisk's value back (or remove it where aDisk lacks it).
+     * Geometry is the position, size, maximized state, display, AUI perspective and aui_state of
+     * each window object (an object holding size_x and size_y), and the *_width, *_height, *_size,
+     * *_pos and *_proportion members of the top-level "aui" object, and the width, height and sash
+     * members of each top-level *_chooser object (design_block_chooser is also the design-blocks
+     * panel docked in the frame: 32765 px tall in a Windows embed run).  Exposed for tests.
+     */
+    static void StashWindowGeometry( nlohmann::json& aStore, const nlohmann::json* aDisk );
+
+    /// After an embedded load: each object's stock geometry keys take its "embed" values.
+    static void UnstashWindowGeometry( nlohmann::json& aStore );
+
+    /**
      * @return true once the in-memory store has been synchronized with an on-disk file, either
      *         by loading an existing file or by a successful save
      */
     bool IsFileSynced() const { return m_fileSynced; }
+
+    /**
+     * Co-editing (docs/backplane/coedit.md): when another writer (an agent, the headless server)
+     * changed the backing file since it was last read or written, merge its changes into this
+     * in-memory copy (three-way, per key and per named entry; on a real conflict the in-memory
+     * value stays and the conflict is kept in LastMergeConflicts()).  Only for settings that
+     * opt in (the project file).  Returns true when the file had changed.
+     */
+    bool MergeFromDisk( const wxString& aDirectory = "" );
+
+    /// The save or MergeFromDisk merged another writer's changes in (the store changed).
+    bool LastSyncMerged() const { return m_lastSyncMerged; }
+
+    /// Conflicting paths of the last merge (both sides changed them), with both values as JSON.
+    const std::vector<std::pair<std::string, std::string>>& LastMergeConflicts() const
+    {
+        return m_lastMergeConflicts;
+    }
 
     /**
      * SaveToFile() also returns false when it had nothing to write, so its result cannot tell a
@@ -399,6 +446,20 @@ protected:
 
     /// True once the store has been synchronized with an on-disk file (loaded or saved)
     bool m_fileSynced;
+
+    /// Co-editing: merge with the backing file instead of overwriting it (project file).
+    virtual bool mergesWithDisk() const { return false; }
+
+    /// The backing file's JSON as last read or written: the base of the three-way merge.
+    std::unique_ptr<nlohmann::json> m_diskBase;
+    bool                            m_lastSyncMerged = false;
+    std::vector<std::pair<std::string, std::string>> m_lastMergeConflicts;
+
+    /// Read the backing file as JSON (nullopt if missing or unreadable).
+    std::optional<nlohmann::json> readDiskJson( const wxString& aPath ) const;
+
+    /// Merge aDisk into the in-memory store (which holds our current values) from m_diskBase.
+    void mergeDisk( const nlohmann::json& aDisk );
 
     /// True if the most recent SaveToFile() had changes to write and could not write them
     bool m_lastSaveFailed;

@@ -20,6 +20,7 @@
 #include <text_eval/text_eval_environment.h>
 #include <advanced_config.h>
 #include <api/api_enums.h>
+#include <api/api_utils.h>
 #include <algorithm>
 #include <common.h>
 #include <inspectable_impl.h>
@@ -44,6 +45,7 @@
 #include <settings/common_settings.h>
 #include <refdes_tracker.h>
 #include <schematic.h>
+#include <wx/filename.h>
 #include <mail_type.h>
 #include <schematic_text_var_adapter.h>
 #include <sch_bus_entry.h>
@@ -2349,18 +2351,35 @@ int SCHEMATIC::FixupJunctionsAfterImport( const std::function<void( SCH_LINE*, S
         for( SCH_ITEM* item : screen->Items() )
             allItems.push_back( item );
 
+        // Implied junctions are made again on every load of an older file until it is saved; their
+        // ids (and those of the wires split at them) come from the sheet and the point, so loading
+        // and saving the same file twice writes the same ids.
+        const std::string sheetKey = screen->GetUuid().AsStdString() + ":"
+                                     + wxFileName( screen->GetFileName() ).GetFullName().ToStdString( wxConvUTF8 );
+
+        auto pointKey =
+                []( const VECTOR2I& aPoint )
+                {
+                    return std::to_string( aPoint.x ) + "," + std::to_string( aPoint.y );
+                };
+
         // Add missing junctions and breakup wires as needed
         for( const VECTOR2I& point : screen->GetNeededJunctions( allItems ) )
         {
             count++;
 
             SCH_JUNCTION* junction = new SCH_JUNCTION( point );
+            const_cast<KIID&>( junction->m_Uuid ) =
+                    KIID::FromName( "implied-junction:" + sheetKey + ":" + pointKey( point ) );
             screen->Append( junction );
 
             // Breakup wires
             for( SCH_LINE* wire : screen->GetBusesAndWires( point, true ) )
             {
                 SCH_LINE* newSegment = wire->NonGroupAware_BreakAt( point );
+                const_cast<KIID&>( newSegment->m_Uuid ) =
+                        KIID::FromName( "implied-junction-split:" + wire->m_Uuid.AsStdString() + ":"
+                                        + pointKey( point ) );
                 screen->Append( newSegment );
 
                 if( aOnSplit )
@@ -2425,6 +2444,38 @@ void SCHEMATIC::RemoveListener( SCHEMATIC_LISTENER* aListener )
 void SCHEMATIC::RemoveAllListeners()
 {
     m_listeners.clear();
+}
+
+
+std::vector<SCHEMATIC::UNRESOLVED_ERC_EXCLUSION> SCHEMATIC::UnresolvedERCExclusions() const
+{
+    std::vector<UNRESOLVED_ERC_EXCLUSION> rows;
+
+    for( const ERC_EXCLUSION& exclusion : m_unresolvedErcExclusions )
+    {
+        const kiapi::schematic::ErcMarker& marker = exclusion.ToProto().marker();
+        UNRESOLVED_ERC_EXCLUSION           row;
+
+        row.errorCode = FromProtoEnum<ERCE_T, kiapi::schematic::ErcErrorType>( marker.error_type() );
+
+        if( marker.has_sheet_specific_path() )
+            row.sheetPath = kiapi::common::UnpackSheetPath( marker.sheet_specific_path() ).AsString();
+        else if( marker.has_main_item_sheet_path() )
+            row.sheetPath = kiapi::common::UnpackSheetPath( marker.main_item_sheet_path() ).AsString();
+
+        row.comment = exclusion.GetComment();
+        row.position = kiapi::common::UnpackVector2( marker.position(), schIUScale );
+        rows.push_back( row );
+    }
+
+    std::sort( rows.begin(), rows.end(),
+               []( const UNRESOLVED_ERC_EXCLUSION& a, const UNRESOLVED_ERC_EXCLUSION& b )
+               {
+                   return std::tie( a.sheetPath, a.errorCode, a.comment, a.position.x, a.position.y )
+                          < std::tie( b.sheetPath, b.errorCode, b.comment, b.position.x, b.position.y );
+               } );
+
+    return rows;
 }
 
 

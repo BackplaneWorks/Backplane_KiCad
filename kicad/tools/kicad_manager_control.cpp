@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <backplane_embed.h>
 #include <wildcards_and_files_ext.h>
 #include <common.h>
 #include <env_vars.h>
@@ -1078,8 +1079,10 @@ int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
     player->Raise();
 
     // Raising the window does not set the focus on Linux.  This should work on
-    // any platform.
-    if( wxWindow::FindFocus() != player )
+    // any platform.  Not for a frame a prewarm is opening (embedded): the person cannot see it,
+    // and this SetFocus gave their keys to it (Carbon's bp-win run 19).  A frame the host asked
+    // to show keeps this focus, on every platform.
+    if( wxWindow::FindFocus() != player && !BACKPLANE_EMBED::Get().PrewarmOpening( playerType ) )
         player->SetFocus();
 
     // Save window state to disk now.  Don't wait around for a crash.

@@ -47,6 +47,7 @@
 #include <layer_ids.h>
 #include <project.h>
 #include <tool/common_tools.h>
+#include <tool/action_manager.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
@@ -126,6 +127,31 @@ std::optional<ApiResponseStatus> API_HANDLER_BOARD::checkForHeadless(
 BOARD_ITEM_CONTAINER* API_HANDLER_BOARD::getDefaultContainer()
 {
     return board();
+}
+
+
+wxString API_HANDLER_BOARD::describeItem( EDA_ITEM* aItem ) const
+{
+    if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( aItem ) )
+        return fp->GetReference();
+
+    if( BOARD_CONNECTED_ITEM* ci = dynamic_cast<BOARD_CONNECTED_ITEM*>( aItem ) )
+    {
+        if( FOOTPRINT* parent = ci->GetParentFootprint() )
+            return parent->GetReference() + wxS( " " ) + aItem->GetFriendlyName();
+
+        return wxString::Format( _( "%s on %s (%s)" ), aItem->GetFriendlyName(),
+                                 ci->GetLayerName(), ci->GetNetname() );
+    }
+
+    return API_HANDLER_EDITOR::describeItem( aItem );
+}
+
+
+EDA_ITEM* API_HANDLER_BOARD::resolveLiveItem( const KIID& aId )
+{
+    BOARD* board = this->board();
+    return board ? board->ResolveItem( aId, true ) : nullptr;
 }
 
 
@@ -737,7 +763,21 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                 // Save group membership before removal, since Remove() severs the relationship
                 PCB_GROUP* parentGroup = dynamic_cast<PCB_GROUP*>( boardItem->GetParentGroup() );
 
-                commit->Remove( boardItem );
+                // A second update of the same item in one commit replaces the first one's new
+                // object; it never adds a second item with the same KIID.
+                for( const auto& [staged, type] : commit->StagedItems() )
+                {
+                    if( staged && staged != boardItem && ( type & CHT_TYPE ) == CHT_ADD
+                        && staged->m_Uuid == boardItem->m_Uuid )
+                    {
+                        commit->Unstage( staged, nullptr );
+                        break;
+                    }
+                }
+
+                if( !( commit->GetStatus( boardItem ) & CHT_REMOVE ) )
+                    commit->Remove( boardItem );
+
                 item->Serialize( newItem );
 
                 BOARD_ITEM* newBoardItem = item.release();
@@ -799,15 +839,58 @@ std::vector<KICAD_T> API_HANDLER_BOARD::parseRequestedItemTypes(
 HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
         const HANDLER_CONTEXT<RunAction>& aCtx )
 {
+    // Ours when the request names the PCB editor, or names no editor and is not the schematic's
+    // (eeschema.*): common actions such as undo/redo exist in both editors, and the handlers are
+    // asked in no fixed order, so a request with no editor must never reach the schematic's while
+    // the board is open.  An action this editor does not have goes on to the next handler.
+    const std::string& action = aCtx.Request.action();
+    types::FrameType   target = aCtx.Request.frame();
+    bool               mine = target == types::FT_PCB_EDITOR
+                              || ( target == types::FT_UNKNOWN && action.rfind( "eeschema.", 0 ) != 0 );
+
+    if( target == types::FT_PCB_EDITOR && toolManager()
+        && !toolManager()->GetActionManager()->FindAction( action ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( fmt::format( "RunAction: FT_PCB_EDITOR has no action {}", action ) );
+        return tl::unexpected( e );
+    }
+
+    if( !mine || ( toolManager() && !toolManager()->GetActionManager()->FindAction( action ) ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
     if( std::optional<ApiResponseStatus> headless = checkForHeadless( "RunAction" ) )
         return tl::unexpected( *headless );
+
+    // A routing plan's approval is the person's (as ApprovePlan): never an agent's, by action either
+    static const std::set<std::string> personOnly = { "pcbnew.Plan.accept", "pcbnew.Plan.reject",
+                                                      "pcbnew.Plan.approveLayer",
+                                                      "pcbnew.Plan.rejectLayer" };
+
+    if( aCtx.ClientName.rfind( "agent:", 0 ) == 0 && personOnly.count( aCtx.Request.action() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "approval is the person's: ask them to approve it in KiCad or in "
+                             "Backplane" );
+        return tl::unexpected( e );
+    }
 
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
     RunActionResponse response;
 
-    if( toolManager()->RunAction( aCtx.Request.action(), true ) )
+    // By name only: the action keeps its own parameter (showFootprintEditor's frame type and
+    // the like).  A second argument is that parameter now, not the old "run now" flag; `true`
+    // there made every parameterised action read a bool (FRAME_T 0, the schematic, for
+    // showFootprintEditor).
+    if( toolManager()->RunAction( aCtx.Request.action() ) )
         response.set_status( RunActionStatus::RAS_OK );
     else
         response.set_status( RunActionStatus::RAS_INVALID );
