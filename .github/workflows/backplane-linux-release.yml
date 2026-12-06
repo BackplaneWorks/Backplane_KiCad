@@ -62,12 +62,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential cmake ninja-build pkg-config ccache \
+            build-essential cmake gettext meson ninja-build pkg-config ccache \
             libboost-all-dev libbz2-dev libcairo2-dev libcurl4-openssl-dev \
             libeigen3-dev libfontconfig1-dev libfreetype-dev libgl-dev \
             libglm-dev \
             libgl1-mesa-dev libglew-dev libglu1-mesa-dev libglib2.0-dev \
-            libgtk-3-dev libharfbuzz-dev libgit2-dev libssl-dev \
+            libgtk-3-dev libharfbuzz-dev libgit2-dev libjpeg-dev librsvg2-common \
+            libssl-dev libtiff-dev \
             libngspice0-dev ngspice libnng-dev libocct-data-exchange-dev \
             libocct-foundation-dev libocct-modeling-algorithms-dev \
             libocct-modeling-data-dev libocct-ocaf-dev \
@@ -163,8 +164,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Build a self-contained, glycin-free gdk-pixbuf with built-in classic raster
+          # loaders and dladdr-based relocation (Backplane#2070, Backplane_KiCad#31).
+          # Prepend its lib/ to LD_LIBRARY_PATH so lddtree resolves libgdk_pixbuf-2.0.so.0
+          # here rather than Ubuntu 26.04's glycin-only system library.
+          bash scripts/backplane-linux-gdk-pixbuf.sh build \
+            "$RUNNER_TEMP/gdk-pixbuf-build" "$RUNNER_TEMP/gdk-pixbuf-prefix"
           # Resolve KiCad's installed shared libraries while assembling the ELF closure.
-          export LD_LIBRARY_PATH="$PWD/stage/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/gdk-pixbuf-prefix/lib:$PWD/stage/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           # Name the archive by the fork version (e.g. 10.99.0-bp.1); kicad-cli --version
           # only reports the KiCad base version.
           version="${BACKPLANE_FORK_VERSION:-$(stage/bin/kicad-cli --version | head -n 1 | tr ' /' '__')}"
@@ -220,6 +227,10 @@ jobs:
           : > "$RUNNER_TEMP/copied-libraries.tsv"
           printf 'libngspice.so.0\t/usr/lib/x86_64-linux-gnu/libngspice.so.0\n' >> "$RUNNER_TEMP/copied-libraries.tsv"
           for cm in /usr/lib/x86_64-linux-gnu/ngspice/*.cm; do printf '%s\t%s\n' "$(basename "$cm")" "$cm" >> "$RUNNER_TEMP/copied-libraries.tsv"; done
+          # Install glycin-free libgdk_pixbuf-2.0.so.0, librsvg SVG loader, and relocatable loaders.cache
+          # before the ELF closure walk so lddtree pulls in librsvg-2.so.2 and skips libglycin-2.so.0.
+          bash scripts/backplane-linux-gdk-pixbuf.sh install \
+            "$RUNNER_TEMP/gdk-pixbuf-prefix" "release/${archive_root}" "$RUNNER_TEMP/copied-libraries.tsv"
           mapfile -d '' elf_files < <(find "release/${archive_root}" -type f \( -perm /111 -o -name '*.so*' -o -name '*.kiface' -o -name '*.cm' \) -print0)
           declare -A package_notices=()
           declare -A bundled_libraries=()
@@ -297,6 +308,7 @@ jobs:
               rm -f "$temporary_table"
             fi
           done
+          unset GDK_PIXBUF_MODULE_FILE GDK_PIXBUF_MODULEDIR
           program=$(basename "$0")
           exec "$root/lib/ld-linux-x86-64.so.2" --library-path "$root/lib" "$root/bin/$program.real" "$@"
           LAUNCHER
@@ -344,6 +356,7 @@ jobs:
           /usr/bin/python3 scripts/backplane-library-smoke.py "release/${archive_root}"
           /usr/bin/python3 scripts/backplane-library-package-check.py "release/${archive_root}" --with-3d
           /usr/bin/python3 scripts/backplane-ngspice-package-check.py "release/${archive_root}"
+          /usr/bin/python3 scripts/backplane-pixbuf-package-check.py "release/${archive_root}"
           du -sh "release/${archive_root}/share/kicad/3dmodels" "release/${archive_root}"
           (cd release && tar -czf "${archive_root}.tar.gz" "${archive_root}")
           for archive in release/*.tar.gz; do
