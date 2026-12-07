@@ -20,15 +20,28 @@
 
 #include "command_version.h"
 #include <api/backplane_capabilities.h>
+#include <backplane_build_version.h>
 #include <cli/exit_codes.h>
 #include <wx/crt.h>
 #include <build_version.h>
 
 #include <string_utils.h>
-#include <build_version.h>
 
 
 #define ARG_FORMAT "--format"
+
+namespace
+{
+wxString getPlainVersion()
+{
+    wxString forkVersion = From_UTF8( BACKPLANE_FORK_VERSION );
+
+    if( !forkVersion.IsEmpty() )
+        return forkVersion;
+
+    return GetMajorMinorPatchVersion();
+}
+}
 
 
 CLI::VERSION_COMMAND::VERSION_COMMAND() : COMMAND( "version" )
@@ -49,14 +62,14 @@ int CLI::VERSION_COMMAND::doPerform( KIWAY& aKiway )
         // m_argParser override for bool() returns false if we didnt parse any args normally
         // we need to exit here early because it'll exception in the later arg handling code
         // if we don't no arg provided also ends up here on the version command
-        wxPrintf( "%s\n", GetMajorMinorPatchVersion() );
+        wxPrintf( "%s\n", getPlainVersion() );
         return EXIT_CODES::OK;
     }
 
     wxString format = From_UTF8( m_argParser.get<std::string>( ARG_FORMAT ).c_str() );
     if( format == wxS( "plain" ) )
     {
-        wxPrintf( "%s\n", GetMajorMinorPatchVersion() );
+        wxPrintf( "%s\n", getPlainVersion() );
     }
     else if( format == wxS( "commit" ) )
     {

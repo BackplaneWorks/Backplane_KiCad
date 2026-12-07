@@ -31,6 +31,13 @@ def test_version():
     assert re.match("\\d+.\\d+.\\d+", stdout)
     assert stderr == ''
 
+def test_version_flag():
+    command = [utils.kicad_cli(), "--version"]
+    stdout, stderr, exitcode = utils.run_and_capture(command)
+    assert exitcode == 0
+    assert re.match("\\d+.\\d+.\\d+", stdout)
+    assert stderr == ''
+
 def test_version_plain():
     command = [utils.kicad_cli(), "version", "--format=plain"]
     stdout, stderr, exitcode = utils.run_and_capture(command)

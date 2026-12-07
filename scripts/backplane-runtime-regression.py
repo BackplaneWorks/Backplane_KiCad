@@ -64,6 +64,21 @@ def check_describe(cli, env):
     return manifest
 
 
+def check_version(cli, env, manifest):
+    expected = manifest["version"]
+    assert "-bp." in expected, manifest
+    for argv in (["version"], ["--version"], ["-v"], ["version", "--format", "plain"]):
+        result = subprocess.run([str(cli), *argv], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        assert result.returncode == 0, (argv, result.stderr)
+        assert result.stdout.strip() == expected, (argv, result.stdout, expected)
+    about = subprocess.run([str(cli), "version", "--format", "about"], env=env, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    assert about.returncode == 0, about.stderr
+    assert "Version:" in about.stdout and "Backplane capabilities:" in about.stdout, about.stdout
+    print(f"PASS version/--version: {expected}", flush=True)
+
+
 def check_capabilities(api, manifest):
     backplane = api.module("backplane.capabilities")
     reply = api.request(backplane.GetCapabilities(), backplane.GetCapabilitiesResponse)
@@ -227,6 +242,7 @@ def main():
     args = parser.parse_args()
     with IpcSession(args.kicad_cli) as api:
         manifest = check_describe(api.cli, api.env)
+        check_version(api.cli, api.env, manifest)
         check_capabilities(api, manifest)
         check_invalid_idle_exit(api.cli, api.env)
         check_idle_exit(api.cli)
