@@ -49,8 +49,9 @@ class OUTPUTFORMATTER;
 class SCH_WRITER_V9
 {
 public:
-    static constexpr int FORMAT_VERSION = 20250114;
-    static constexpr int SYMBOL_LIB_VERSION = 20241209;
+    static constexpr int         FORMAT_VERSION = 20250114;
+    static constexpr int         SYMBOL_LIB_VERSION = 20241209;
+    static constexpr const char* GENERATOR_VERSION = "9.0";
 
     SCH_WRITER_V9() :
             m_schematic( nullptr ),

@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <board_item.h>
+#include <footprint.h>
 #include <geometry/shape_poly_set.h>
 #include <pcb_shape.h>
 #include <pcb_text.h>
@@ -32,6 +33,33 @@ inline std::optional<bool> orderPoints( const VECTOR2I& aFirst, const VECTOR2I& 
 }
 
 
+/// For a footprint rectangle, RebakeFromLib normalizes board-space GetStart()/GetEnd() to the
+/// world bounding box, whereas KiCad 9/10 kept the rotated original start/end corners. Reconstruct
+/// those corners from library coordinates so the legacy comparator reproduces KiCad 9/10 ordering.
+inline VECTOR2I legacyShapeStart( const PCB_SHAPE* aShape )
+{
+    if( aShape->GetShape() == SHAPE_T::RECTANGLE )
+    {
+        if( const FOOTPRINT* fp = aShape->GetParentFootprint() )
+            return fp->GetTransform().Apply( aShape->GetLibraryStart() );
+    }
+
+    return aShape->GetStart();
+}
+
+
+inline VECTOR2I legacyShapeEnd( const PCB_SHAPE* aShape )
+{
+    if( aShape->GetShape() == SHAPE_T::RECTANGLE )
+    {
+        if( const FOOTPRINT* fp = aShape->GetParentFootprint() )
+            return fp->GetTransform().Apply( aShape->GetLibraryEnd() );
+    }
+
+    return aShape->GetEnd();
+}
+
+
 inline std::optional<bool> orderFpShapes( const PCB_SHAPE* aFirst, const PCB_SHAPE* aSecond )
 {
     if( aFirst->GetShape() != aSecond->GetShape() )
@@ -40,10 +68,10 @@ inline std::optional<bool> orderFpShapes( const PCB_SHAPE* aFirst, const PCB_SHA
     // Start and end have no meaning for a polygon, so they cannot order one.
     if( aFirst->GetShape() != SHAPE_T::POLY )
     {
-        if( std::optional<bool> cmp = orderPoints( aFirst->GetStart(), aSecond->GetStart() ) )
+        if( std::optional<bool> cmp = orderPoints( legacyShapeStart( aFirst ), legacyShapeStart( aSecond ) ) )
             return cmp;
 
-        if( std::optional<bool> cmp = orderPoints( aFirst->GetEnd(), aSecond->GetEnd() ) )
+        if( std::optional<bool> cmp = orderPoints( legacyShapeEnd( aFirst ), legacyShapeEnd( aSecond ) ) )
             return cmp;
     }
 

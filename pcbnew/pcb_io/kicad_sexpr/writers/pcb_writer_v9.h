@@ -74,7 +74,8 @@ private:
 class PCB_WRITER_V9
 {
 public:
-    static constexpr int FORMAT_VERSION = 20241229;
+    static constexpr int         FORMAT_VERSION = 20241229;
+    static constexpr const char* GENERATOR_VERSION = "9.0";
 
     PCB_WRITER_V9() :
             m_board( nullptr ),

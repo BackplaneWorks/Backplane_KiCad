@@ -1190,4 +1190,251 @@ BOOST_AUTO_TEST_CASE( HistoricalEmbeddedFilesRestoreCommittedWorksheetChecksums 
 }
 
 
+// Regression test for rotated/flipped/non-normalized fp_rect and fp_text_box corner preservation,
+// legacy board-coordinate ordering of rotated fp_rects, and target generator_version stamps.
+BOOST_AUTO_TEST_CASE( DowngradePreservesRotatedFpRectCornersOrderAndGeneratorVersion )
+{
+    SETTINGS_MANAGER         settingsManager;
+    KI_TEST::SCOPED_TEMP_DIR tmp( "kicad_qa_downgrade_fp_rect", "" );
+    const std::string        src = ( tmp.Path() / "input.kicad_pcb" ).string();
+    const std::string        upgraded = ( tmp.Path() / "upgraded.kicad_pcb" ).string();
+
+    {
+        std::ofstream out( src );
+        out << R"((kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(general (thickness 1.6) (legacy_teardrops no))
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(35 "F.Fab" user)
+		(33 "B.Fab" user)
+	)
+	(setup (pad_to_mask_clearance 0))
+	(net 0 "")
+	(footprint "Test:FP0"
+		(layer "F.Cu")
+		(uuid "00000000-0000-0000-0000-000000000001")
+		(at 10 10)
+		(fp_rect
+			(start -1 -2)
+			(end 3 4)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000101")
+		)
+		(fp_rect
+			(start 5 6)
+			(end 1 2)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000102")
+		)
+	)
+	(footprint "Test:FP45"
+		(layer "F.Cu")
+		(uuid "00000000-0000-0000-0000-000000000002")
+		(at 30 10 45)
+		(fp_rect
+			(start -1 -2)
+			(end 3 4)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000201")
+		)
+	)
+	(footprint "Test:FP90"
+		(layer "F.Cu")
+		(uuid "00000000-0000-0000-0000-000000000003")
+		(at 50 10 90)
+		(fp_rect
+			(start -1.45 -1.53)
+			(end 9.07 16.77)
+			(stroke (width 0.05) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000301")
+		)
+		(fp_text_box "Box90"
+			(start -2 -1)
+			(end 4 3)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000302")
+			(effects (font (size 1 1) (thickness 0.15)))
+		)
+	)
+	(footprint "Test:FP180"
+		(layer "F.Cu")
+		(uuid "00000000-0000-0000-0000-000000000004")
+		(at 70 10 180)
+		(fp_rect
+			(start -1.45 -3.5)
+			(end 26.45 3.5)
+			(stroke (width 0.05) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000401")
+		)
+		(fp_text_box "Box180"
+			(start -2 -1)
+			(end 4 3)
+			(layer "F.Fab")
+			(uuid "00000000-0000-0000-0000-000000000402")
+			(effects (font (size 1 1) (thickness 0.15)))
+		)
+	)
+	(footprint "Test:FPN90"
+		(layer "F.Cu")
+		(uuid "00000000-0000-0000-0000-000000000005")
+		(at 82.6 120.2 -90)
+		(fp_rect
+			(start -20.54 10.94)
+			(end -15.54 15.94)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "18a9d492-a486-4e57-8d18-7b074ebd6887")
+		)
+		(fp_rect
+			(start -13.69 10.94)
+			(end 2.61 17.11)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "F.Fab")
+			(uuid "5e36d969-7574-42b3-99e0-d9532e19f1fc")
+		)
+	)
+	(footprint "Test:FPB90"
+		(layer "B.Cu")
+		(uuid "00000000-0000-0000-0000-000000000006")
+		(at 90 10 90)
+		(fp_rect
+			(start -1 -2)
+			(end 3 4)
+			(stroke (width 0.1) (type solid))
+			(fill no)
+			(layer "B.Fab")
+			(uuid "00000000-0000-0000-0000-000000000601")
+		)
+	)
+)
+)";
+    }
+
+    // Round-trip through current format first, as happens on save + downgrade.
+    {
+        PCB_IO_KICAD_SEXPR     io;
+        std::unique_ptr<BOARD> board( io.LoadBoard( src ) );
+        BOOST_REQUIRE( board );
+        io.SaveBoard( upgraded, *board );
+    }
+
+    auto findNodeByUuid = []( const SEXPR::SEXPR& aNode, const std::string& aUuid ) -> const SEXPR::SEXPR*
+    {
+        auto search = [&]( auto& aSelf, const SEXPR::SEXPR& aCur ) -> const SEXPR::SEXPR*
+        {
+            if( !aCur.IsList() )
+                return nullptr;
+
+            if( const SEXPR::SEXPR* u = KI_TEST::FindGoldenChild( aCur, "uuid" ) )
+            {
+                if( u->GetNumberOfChildren() == 2 && u->GetChild( 1 )->IsString()
+                    && u->GetChild( 1 )->GetString() == aUuid )
+                {
+                    return &aCur;
+                }
+            }
+
+            for( const SEXPR::SEXPR* child : *aCur.GetChildren() )
+            {
+                if( const SEXPR::SEXPR* hit = aSelf( aSelf, *child ) )
+                    return hit;
+            }
+
+            return nullptr;
+        };
+
+        return search( search, aNode );
+    };
+
+    auto checkStartEnd = [&]( const SEXPR::SEXPR& aRoot, const std::string& aUuid, const std::string& aExpectedHead,
+                              double aSx, double aSy, double aEx, double aEy )
+    {
+        const SEXPR::SEXPR* item = findNodeByUuid( aRoot, aUuid );
+        BOOST_REQUIRE_MESSAGE( item != nullptr, "Missing item " + aUuid );
+        BOOST_CHECK_EQUAL( KI_TEST::GoldenNodeHead( *item ), aExpectedHead );
+
+        const SEXPR::SEXPR* start = KI_TEST::FindGoldenChild( *item, "start" );
+        const SEXPR::SEXPR* end = KI_TEST::FindGoldenChild( *item, "end" );
+        BOOST_REQUIRE( start && start->GetNumberOfChildren() == 3 );
+        BOOST_REQUIRE( end && end->GetNumberOfChildren() == 3 );
+
+        auto num = []( const SEXPR::SEXPR* aAtom ) -> double
+        {
+            return aAtom->IsInteger() ? static_cast<double>( aAtom->GetLongInteger() ) : aAtom->GetDouble();
+        };
+
+        BOOST_CHECK_CLOSE( num( start->GetChild( 1 ) ), aSx, 1e-4 );
+        BOOST_CHECK_CLOSE( num( start->GetChild( 2 ) ), aSy, 1e-4 );
+        BOOST_CHECK_CLOSE( num( end->GetChild( 1 ) ), aEx, 1e-4 );
+        BOOST_CHECK_CLOSE( num( end->GetChild( 2 ) ), aEy, 1e-4 );
+    };
+
+    for( const auto& [target, expectedGenVer] :
+         std::vector<std::pair<const DOWNGRADE_TARGET*, std::string>>{ { &kicad10, "10.0" }, { &kicad9, "9.0" } } )
+    {
+        const std::string    dest = ( tmp.Path() / ( "down_" + expectedGenVer + ".kicad_pcb" ) ).string();
+        COMPATIBILITY_REPORT report;
+        BOOST_REQUIRE( ExportBoardToOlderVersion( upgraded, dest, *target, report ) );
+
+        const std::string content = KI_TEST::ReadGoldenText( dest );
+        BOOST_CHECK_MESSAGE( content.find( "(generator_version \"" + expectedGenVer + "\")" ) != std::string::npos,
+                             "Expected generator_version " + expectedGenVer );
+        BOOST_CHECK( content.find( "(generator_version \"10.99\")" ) == std::string::npos );
+
+        SEXPR::PARSER parser;
+        auto          root = parser.Parse( content );
+        BOOST_REQUIRE( root );
+
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000101", "fp_rect", -1.0, -2.0, 3.0, 4.0 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000102", "fp_rect", 5.0, 6.0, 1.0, 2.0 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000301", "fp_rect", -1.45, -1.53, 9.07, 16.77 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000302", "fp_text_box", -2.0, -1.0, 4.0, 3.0 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000401", "fp_rect", -1.45, -3.5, 26.45, 3.5 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000402", "fp_text_box", -2.0, -1.0, 4.0, 3.0 );
+        checkStartEnd( *root, "18a9d492-a486-4e57-8d18-7b074ebd6887", "fp_rect", -20.54, 10.94, -15.54, 15.94 );
+        checkStartEnd( *root, "5e36d969-7574-42b3-99e0-d9532e19f1fc", "fp_rect", -13.69, 10.94, 2.61, 17.11 );
+        checkStartEnd( *root, "00000000-0000-0000-0000-000000000601", "fp_rect", -1.0, -2.0, 3.0, 4.0 );
+
+        // 45-degree rotated fp_rect still lowers to fp_poly, matching KiCad 9/10.
+        const SEXPR::SEXPR* fp45Rect = findNodeByUuid( *root, "00000000-0000-0000-0000-000000000201" );
+        BOOST_REQUIRE( fp45Rect != nullptr );
+        BOOST_CHECK_EQUAL( KI_TEST::GoldenNodeHead( *fp45Rect ), "fp_poly" );
+
+        // Adjacent fp_rects on the -90-degree footprint keep their KiCad 9/10 order.
+        const size_t posFirst = content.find( "18a9d492-a486-4e57-8d18-7b074ebd6887" );
+        const size_t posSecond = content.find( "5e36d969-7574-42b3-99e0-d9532e19f1fc" );
+        BOOST_REQUIRE( posFirst != std::string::npos );
+        BOOST_REQUIRE( posSecond != std::string::npos );
+        BOOST_CHECK_LT( posFirst, posSecond );
+
+        // Standalone footprint downgrade also stamps target generator_version.
+        const std::string fpFixture =
+                KI_TEST::GetPcbnewTestDataDir() + "../downgrade/golden/current/metadata.pretty/metadata.kicad_mod";
+        const wxString fpDest = ( tmp.Path() / ( "meta_" + expectedGenVer + ".kicad_mod" ) ).wstring();
+        BOOST_REQUIRE( DowngradeFootprintFileToTemp( wxString::FromUTF8( fpFixture ), fpDest, *target, false )
+                       == DOWNGRADE_FILE_RESULT::CONVERTED );
+        const std::string fpContent = KI_TEST::ReadGoldenText( fpDest.ToStdString() );
+        BOOST_CHECK( fpContent.find( "(generator_version \"" + expectedGenVer + "\")" ) != std::string::npos );
+        BOOST_CHECK( fpContent.find( "(generator_version \"10.99\")" ) == std::string::npos );
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

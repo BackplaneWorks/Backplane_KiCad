@@ -57,7 +57,6 @@
 #include <pcb_track.h>
 #include <string_utils.h>
 #include <zone.h>
-#include <build_version.h>
 #include <ctl_flags.h>
 #include <board_stackup_manager/board_stackup.h>
 #include <board_stackup_manager/stackup_predefined_prms.h>
@@ -232,8 +231,8 @@ void PCB_WRITER_V9::SaveBoard( const wxString& aFileName, BOARD* aBoard )
 
     m_out = &formatter;
 
-    m_out->Print( "(kicad_pcb (version %d) (generator \"pcbnew\") (generator_version %s)",
-                  PCB_WRITER_V9::FORMAT_VERSION, m_out->Quotew( GetMajorMinorVersion() ).c_str() );
+    m_out->Print( "(kicad_pcb (version %d) (generator \"pcbnew\") (generator_version \"%s\")",
+                  PCB_WRITER_V9::FORMAT_VERSION, PCB_WRITER_V9::GENERATOR_VERSION );
 
     Format( aBoard );
 
@@ -753,10 +752,17 @@ void PCB_WRITER_V9::format( const PCB_SHAPE* aShape ) const
         break;
 
     case SHAPE_T::RECTANGLE:
-        m_out->Print( "(%s_rect (start %s) (end %s)", prefix.c_str(),
-                      formatInternalUnits( aShape->GetStart(), parentFP ).c_str(),
-                      formatInternalUnits( aShape->GetEnd(), parentFP ).c_str() );
+    {
+        // RebakeFromLib normalizes board-space rectangle corners to the world bounding box, so
+        // inverse-rotating GetStart()/GetEnd() rewrites corners on rotated footprints. Write the
+        // preserved footprint-local corners directly to match KiCad 9.0.
+        const std::string start = parentFP ? formatInternalUnits( aShape->GetLibraryStart() )
+                                           : formatInternalUnits( aShape->GetStart() );
+        const std::string end = parentFP ? formatInternalUnits( aShape->GetLibraryEnd() )
+                                         : formatInternalUnits( aShape->GetEnd() );
+        m_out->Print( "(%s_rect (start %s) (end %s)", prefix.c_str(), start.c_str(), end.c_str() );
         break;
+    }
 
     case SHAPE_T::CIRCLE:
         m_out->Print( "(%s_circle (center %s) (end %s)", prefix.c_str(),
@@ -902,8 +908,8 @@ void PCB_WRITER_V9::format( const FOOTPRINT* aFootprint ) const
 
     if( !( m_ctl & CTL_OMIT_FOOTPRINT_VERSION ) )
     {
-        m_out->Print( "(version %d) (generator \"pcbnew\") (generator_version %s)", PCB_WRITER_V9::FORMAT_VERSION,
-                      m_out->Quotew( GetMajorMinorVersion() ).c_str() );
+        m_out->Print( "(version %d) (generator \"pcbnew\") (generator_version \"%s\")",
+                      PCB_WRITER_V9::FORMAT_VERSION, PCB_WRITER_V9::GENERATOR_VERSION );
     }
 
     if( aFootprint->IsLocked() )
@@ -1770,8 +1776,11 @@ void PCB_WRITER_V9::format( const PCB_TEXTBOX* aTextBox ) const
 
     if( aTextBox->GetShape() == SHAPE_T::RECTANGLE )
     {
-        m_out->Print( "(start %s) (end %s)", formatInternalUnits( aTextBox->GetStart(), parentFP ).c_str(),
-                      formatInternalUnits( aTextBox->GetEnd(), parentFP ).c_str() );
+        const std::string start = parentFP ? formatInternalUnits( aTextBox->GetLibraryStart() )
+                                           : formatInternalUnits( aTextBox->GetStart() );
+        const std::string end = parentFP ? formatInternalUnits( aTextBox->GetLibraryEnd() )
+                                         : formatInternalUnits( aTextBox->GetEnd() );
+        m_out->Print( "(start %s) (end %s)", start.c_str(), end.c_str() );
     }
     else if( aTextBox->GetShape() == SHAPE_T::POLY )
     {
