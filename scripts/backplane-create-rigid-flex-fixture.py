@@ -320,7 +320,11 @@ def make(out: Path):
     filename = out / "rigid_flex_fixture.kicad_pcb"
     pcb.SaveBoard(str(filename), board)
     filename.with_suffix(".kicad_pro").write_text(json.dumps(
-        {"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3}}},
+        # ZIF fingers end at the board edge and the intentional DRC test stubs end
+        # in open space by design; keep the DRC list focused on the flex checks.
+        {"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3},
+                                       "rule_severities": {"track_dangling": "ignore",
+                                                           "via_dangling": "ignore"}}},
          "meta": {"filename": filename.with_suffix(".kicad_pro").name, "version": 3}}, indent=2) + "\n")
     structure = {"schema_version": 1, "stacks": STACKS, "regions": REGIONS, "boundaries": [],
                  "region_seeds": [], "stiffeners": STIFFENERS, "coverlays": COVERLAYS, "bends": BENDS,

@@ -107,7 +107,8 @@ void drawHatch( KIGFX::GAL* aGal, const std::vector<VECTOR2I>& aRing, const KIGF
 }
 
 void drawLabel( KIGFX::GAL* aGal, KIGFX::VIEW* aView, const wxString& aText, const VECTOR2I& aPos,
-                const KIGFX::COLOR4D& aColor, double aPixels = 10.0 )
+                const KIGFX::COLOR4D& aColor, double aPixels = 10.0,
+                GR_TEXT_H_ALIGN_T aJustify = GR_TEXT_H_ALIGN_LEFT )
 {
     aGal->AdvanceDepth();
     aGal->SetIsFill( false );
@@ -116,7 +117,7 @@ void drawLabel( KIGFX::GAL* aGal, KIGFX::VIEW* aView, const wxString& aText, con
     const int size = std::max( 450000, static_cast<int>( aView->ToWorld( aPixels ) ) );
     aGal->SetGlyphSize( VECTOR2I( size, size ) );
     aGal->SetLineWidth( 80000 );
-    aGal->SetHorizontalJustify( GR_TEXT_H_ALIGN_LEFT );
+    aGal->SetHorizontalJustify( aJustify );
     aGal->SetVerticalJustify( GR_TEXT_V_ALIGN_CENTER );
     aGal->BitmapText( aText, aPos, ANGLE_HORIZONTAL );
 }
@@ -189,7 +190,11 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         gal->SetLineWidth( 40000 );
         gal->DrawLine( VECTOR2D( anchor ), VECTOR2D( label.x, label.y - glyph * 0.6 ) );
         gal->DrawCircle( VECTOR2D( anchor ), 120000 );
-        drawLabel( gal, aView, aText, label + VECTOR2I( KiROUND( glyph * 0.3 ), 0 ), aColor, calloutPixels );
+        // Items in the right half of their region read leftwards so the label
+        // stays over the board instead of running off its far edge.
+        const bool rightHalf = anchor.x > parent.Centre().x;
+        drawLabel( gal, aView, aText, label + VECTOR2I( KiROUND( glyph * ( rightHalf ? -0.3 : 0.3 ) ), 0 ), aColor,
+                   calloutPixels, rightHalf ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
     };
 
     for( const auto& region : structure.regions )
@@ -346,7 +351,7 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 
         // Label beyond the start of the bend line, clear of the routed area.
         const wxString bendLabel = wxString::FromUTF8( item.id )
-                                  + wxString::Format( wxT( " %+.0f deg R%.2f #%d" ),
+                                  + wxString::Format( wxT( " %+.0fdeg R%.1f #%d" ),
                                                       item.angle_degrees, item.inner_radius_mm, item.sequence );
         // Same row as the first callout row below the region (row 0).
         const double   calloutGlyph = std::max( 450000.0, aView->ToWorld( 9 ) );
