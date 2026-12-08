@@ -258,6 +258,16 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
                     ID_COMPARE_PROJECT_BRANCHES,
                     BITMAPS::change_entry_orient );
 
+    toolsMenu->AppendSeparator();
+    toolsMenu->Add( _( "Multi-Board Schematic Editor..." ),
+                    _( "Open Altium-style Multi-Board System Schematic & Connection Manager" ),
+                    ID_MULTIBOARD_SCHEMATIC,
+                    BITMAPS::icon_eeschema_24 );
+    toolsMenu->Add( _( "Multi-Board 3D Assembly..." ),
+                    _( "Open Multi-Board 3D Assembly, Connector Mating & STEP Exporter" ),
+                    ID_MULTIBOARD_ASSEMBLY,
+                    BITMAPS::icon_pcbnew_24 );
+
     toolsMenu->Add( _( "Edit Local File..." ),
                     _( "Edit local file in text editor" ),
                     ID_EDIT_LOCAL_FILE_IN_TEXT_EDITOR,

@@ -562,7 +562,21 @@ bool PGM_KICAD::OnPgmInit()
         {
             wxFileName tmp = parser.GetParam( 0 );
 
-            if( tmp.GetExt() != FILEEXT::ProjectFileExtension && tmp.GetExt() != FILEEXT::LegacyProjectFileExtension )
+            if( tmp.GetExt() == wxT( "kicad_mbsch" ) )
+            {
+                tmp.MakeAbsolute();
+                managerFrame->Show( true );
+                managerFrame->OpenMultiBoardSchematic( tmp.GetFullPath() );
+                return true;
+            }
+            else if( tmp.GetExt() == wxT( "kicad_mbasm" ) )
+            {
+                tmp.MakeAbsolute();
+                managerFrame->Show( true );
+                managerFrame->OpenMultiBoardAssembly( tmp.GetFullPath() );
+                return true;
+            }
+            else if( tmp.GetExt() != FILEEXT::ProjectFileExtension && tmp.GetExt() != FILEEXT::LegacyProjectFileExtension )
             {
                 DisplayErrorMessage( nullptr, wxString::Format( _( "File '%s'\n"
                                                                    "does not appear to be a KiCad project file." ),

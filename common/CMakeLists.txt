@@ -204,6 +204,11 @@ set( KICOMMON_SRCS
     jobs/job_special_execute.cpp
     jobs/job_unknown.cpp
     jobs/jobset.cpp
+    multiboard/mb_types.cpp
+    multiboard/mb_discovery.cpp
+    multiboard/mb_erc.cpp
+    multiboard/mb_eco.cpp
+    multiboard/mb_assembly_solver.cpp
     jobs/job_fp_export_svg.cpp
     jobs/job_fp_upgrade.cpp
     jobs/job_fp_downgrade.cpp

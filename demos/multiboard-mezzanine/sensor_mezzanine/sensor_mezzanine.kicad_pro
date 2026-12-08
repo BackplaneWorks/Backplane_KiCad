@@ -1,0 +1,5 @@
+{
+  "board": { "design_settings": { "defaults": { "board_outline_line_width": 0.1 } } },
+  "meta": { "filename": "sensor_mezzanine.kicad_pro", "version": 3 },
+  "schematic": { "legacy_lib_dir": "", "legacy_lib_list": [] }
+}
