@@ -110,11 +110,27 @@ void drawLabel( KIGFX::GAL* aGal, KIGFX::VIEW* aView, const wxString& aText, con
                 const KIGFX::COLOR4D& aColor, double aPixels = 10.0,
                 GR_TEXT_H_ALIGN_T aJustify = GR_TEXT_H_ALIGN_LEFT )
 {
+    const int size = std::max( 450000, static_cast<int>( aView->ToWorld( aPixels ) ) );
+
+    // Dark plate behind the text so leaders, tracks and outlines never strike
+    // through a label.
+    const double width = aText.length() * size * 0.62 + size * 0.5;
+    const double height = size * 1.45;
+    double       left = aPos.x - size * 0.25;
+    if( aJustify == GR_TEXT_H_ALIGN_RIGHT )
+        left = aPos.x - width + size * 0.25;
+    else if( aJustify == GR_TEXT_H_ALIGN_CENTER )
+        left = aPos.x - width / 2;
+    aGal->AdvanceDepth();
+    aGal->SetIsFill( true );
+    aGal->SetIsStroke( false );
+    aGal->SetFillColor( KIGFX::COLOR4D( 0.08, 0.08, 0.10, 0.82 ) );
+    aGal->DrawRectangle( VECTOR2D( left, aPos.y - height / 2 ), VECTOR2D( left + width, aPos.y + height / 2 ) );
+
     aGal->AdvanceDepth();
     aGal->SetIsFill( false );
     aGal->SetIsStroke( true );
     aGal->SetStrokeColor( aColor );
-    const int size = std::max( 450000, static_cast<int>( aView->ToWorld( aPixels ) ) );
     aGal->SetGlyphSize( VECTOR2I( size, size ) );
     aGal->SetLineWidth( 80000 );
     aGal->SetHorizontalJustify( aJustify );
@@ -160,6 +176,16 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
     // Callout labels for construction features are stacked below their
     // parent region with a leader line, so they never overprint artwork.
     std::map<std::string, int> calloutSlots;
+    struct CALLOUT
+    {
+        VECTOR2I          anchor;
+        VECTOR2I          label;
+        double            glyph;
+        wxString          text;
+        KIGFX::COLOR4D    color;
+        GR_TEXT_H_ALIGN_T justify;
+    };
+    std::vector<CALLOUT> callouts;
     const int calloutPixels = 9;
     auto regionBox = [&]( const std::string& aRegionId, const BOARD_STRUCTURE_POLYGON& aFallback )
     {
@@ -184,17 +210,29 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         const int      slot = calloutSlots[aRegionId]++ + ( hasBend ? 1 : 0 );
         const VECTOR2I anchor( item.Centre().x, item.GetBottom() );
         const VECTOR2I label( anchor.x, parent.GetBottom() + KiROUND( glyph * ( 1.8 + 1.7 * slot ) ) );
-        gal->AdvanceDepth();
-        gal->SetIsStroke( true );
-        gal->SetStrokeColor( aColor.WithAlpha( 0.8 ) );
-        gal->SetLineWidth( 40000 );
-        gal->DrawLine( VECTOR2D( anchor ), VECTOR2D( label.x, label.y - glyph * 0.6 ) );
-        gal->DrawCircle( VECTOR2D( anchor ), 120000 );
         // Items in the right half of their region read leftwards so the label
         // stays over the board instead of running off its far edge.
         const bool rightHalf = anchor.x > parent.Centre().x;
-        drawLabel( gal, aView, aText, label + VECTOR2I( KiROUND( glyph * ( rightHalf ? -0.3 : 0.3 ) ), 0 ), aColor,
-                   calloutPixels, rightHalf ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
+        callouts.push_back( { anchor, label + VECTOR2I( KiROUND( glyph * ( rightHalf ? -0.3 : 0.3 ) ), 0 ), glyph,
+                              aText, aColor, rightHalf ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT } );
+    };
+
+    // All leaders first, then all labels on their plates, so no leader can
+    // cross a label drawn before it.
+    auto flushCallouts = [&]()
+    {
+        for( const CALLOUT& c : callouts )
+        {
+            gal->AdvanceDepth();
+            gal->SetIsStroke( true );
+            gal->SetStrokeColor( c.color.WithAlpha( 0.8 ) );
+            gal->SetLineWidth( 40000 );
+            gal->DrawLine( VECTOR2D( c.anchor ), VECTOR2D( c.anchor.x, c.label.y ) );
+            gal->DrawCircle( VECTOR2D( c.anchor ), 120000 );
+        }
+        for( const CALLOUT& c : callouts )
+            drawLabel( gal, aView, c.text, c.label, c.color, calloutPixels, c.justify );
+        callouts.clear();
     };
 
     for( const auto& region : structure.regions )
@@ -211,23 +249,28 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
                 const int   labelSize = std::max( 700000, static_cast<int>( aView->ToWorld( 11.0 ) ) );
                 // Rigid titles sit inside the island; narrow flex regions get
                 // their title just above the region so the routing stays clear.
-                const VECTOR2I labelPos = isFlex ? VECTOR2I( box.GetX() + 300000, box.GetY() - labelSize )
-                                                 : VECTOR2I( box.GetX() + 900000, box.GetY() + 900000 );
-                const wxString kind = isFlex ? wxT( "FLEX" ) : wxT( "RIGID" );
-                wxString label = wxString::FromUTF8( region.name ) + wxT( " [" ) + kind;
+                const KIGFX::COLOR4D color = ( isFlex ? flex : rigid ).WithAlpha( 0.95 );
+                const wxString       kind = isFlex ? wxT( "FLEX" ) : wxT( "RIGID" );
+                wxString             spec = wxT( "[" ) + kind;
                 if( stack )
-                    label += wxString::Format( wxT( " %s %.3f mm" ), wxString::FromUTF8( stack->name ),
-                                               BOARD_STRUCTURE::StackThicknessMm( *stack ) );
-                label += wxT( "]" );
-                gal->SetIsFill( false );
-                gal->SetIsStroke( true );
-                gal->SetStrokeColor( ( isFlex ? flex : rigid ).WithAlpha( 0.95 ) );
-                gal->AdvanceDepth();
-                gal->SetGlyphSize( VECTOR2I( labelSize, labelSize ) );
-                gal->SetLineWidth( 90000 );
-                gal->SetHorizontalJustify( GR_TEXT_H_ALIGN_LEFT );
-                gal->SetVerticalJustify( GR_TEXT_V_ALIGN_CENTER );
-                gal->BitmapText( label, labelPos, ANGLE_HORIZONTAL );
+                    spec += wxString::Format( wxT( " %s %.3f mm" ), wxString::FromUTF8( stack->name ),
+                                              BOARD_STRUCTURE::StackThicknessMm( *stack ) );
+                spec += wxT( "]" );
+
+                if( isFlex )
+                {
+                    // Narrow flex regions: one line just above the region so
+                    // the routing and bend zones stay readable.
+                    drawLabel( gal, aView, wxString::FromUTF8( region.name ) + wxT( " " ) + spec,
+                               VECTOR2I( box.GetX() + 300000, box.GetY() - labelSize ), color, 11.0 );
+                }
+                else
+                {
+                    // Rigid islands: name and stack on two lines inside the island.
+                    const VECTOR2I first( box.GetX() + 900000, box.GetY() + 900000 );
+                    drawLabel( gal, aView, wxString::FromUTF8( region.name ), first, color, 11.0 );
+                    drawLabel( gal, aView, spec, first + VECTOR2I( 0, KiROUND( labelSize * 1.5 ) ), color, 11.0 );
+                }
             }
         }
     }
@@ -276,6 +319,8 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
                                            item.top ? wxT( "top" ) : wxT( "bottom" ) ),
                          color );
             }
+
+    flushCallouts();
 
     if( m_visible[BOUNDARY] )
     {
@@ -356,12 +401,7 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         // Same row as the first callout row below the region (row 0).
         const double   calloutGlyph = std::max( 450000.0, aView->ToWorld( 9 ) );
         const VECTOR2D labelAnchor = VECTOR2D( item.start ) - unit * ( calloutGlyph * 1.8 );
-        gal->AdvanceDepth();
-        const int labelSize = std::max( 500000, static_cast<int>( aView->ToWorld( 10.0 ) ) );
-        gal->SetGlyphSize( VECTOR2I( labelSize, labelSize ) );
-        gal->SetHorizontalJustify( GR_TEXT_H_ALIGN_CENTER );
-        gal->SetVerticalJustify( GR_TEXT_V_ALIGN_CENTER );
-        gal->BitmapText( bendLabel, VECTOR2I( labelAnchor ), ANGLE_HORIZONTAL );
+        drawLabel( gal, aView, bendLabel, VECTOR2I( labelAnchor ), bendColor, 10.0, GR_TEXT_H_ALIGN_CENTER );
     }
 }
 

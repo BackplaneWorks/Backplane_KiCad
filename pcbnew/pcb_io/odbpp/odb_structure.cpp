@@ -20,6 +20,7 @@
 
 #include <board.h>
 #include <board_structure.h>
+#include <board_stackup_manager/board_stackup.h>
 #include <geometry/shape_poly_set.h>
 
 #include <algorithm>
@@ -247,12 +248,40 @@ void ODB_STEP_ENTITY::GenerateZonesFile( ODB_TREE_WRITER& writer )
     std::map<PCB_LAYER_ID, uint32_t> copperUids;
     std::map<std::string, uint32_t>  structureUids;
 
+    // Dielectric matrix rows with the copper layers directly above and below
+    // them, so a zone can list the dielectrics between its own copper layers
+    // (LYR takes matrix layer UIDs, dielectrics included).
+    struct DIELECTRIC_ROW
+    {
+        uint32_t     uid;
+        PCB_LAYER_ID above;
+        PCB_LAYER_ID below;
+    };
+    std::vector<DIELECTRIC_ROW> dielectrics;
+    PCB_LAYER_ID                lastCopper = UNDEFINED_LAYER;
+
     for( const ODB_LAYER_NAME& layer : m_plugin->GetLayerNameList() )
     {
         if( layer.m_role == ODB_LAYER_ROLE::STRUCTURE )
+        {
             structureUids[layer.m_structureKey] = layer.m_uid;
+        }
         else if( layer.m_role == ODB_LAYER_ROLE::BOARD_LAYER && IsCopperLayer( layer.m_layer ) )
+        {
             copperUids[layer.m_layer] = layer.m_uid;
+
+            for( DIELECTRIC_ROW& row : dielectrics )
+            {
+                if( row.below == UNDEFINED_LAYER )
+                    row.below = layer.m_layer;
+            }
+
+            lastCopper = layer.m_layer;
+        }
+        else if( layer.m_stackupItem && layer.m_stackupItem->GetType() == BS_ITEM_TYPE_DIELECTRIC )
+        {
+            dielectrics.push_back( { layer.m_uid, lastCopper, UNDEFINED_LAYER } );
+        }
     }
 
     const ODB_FORMAT& format = m_plugin->GetFormat();
@@ -282,6 +311,14 @@ void ODB_STEP_ENTITY::GenerateZonesFile( ODB_TREE_WRITER& writer )
         {
             if( auto it = copperUids.find( static_cast<PCB_LAYER_ID>( cu ) ); it != copperUids.end() )
                 uids.push_back( it->second );
+        }
+
+        const std::set<int> regionCopper( stack->copper_layers.begin(), stack->copper_layers.end() );
+
+        for( const DIELECTRIC_ROW& row : dielectrics )
+        {
+            if( regionCopper.count( row.above ) && regionCopper.count( row.below ) )
+                uids.push_back( row.uid );
         }
 
         for( bool top : { true, false } )

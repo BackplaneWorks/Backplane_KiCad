@@ -653,13 +653,28 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
                        // Construction key: stiffeners (dashed), coverlay windows
                        // (hatched outline) and bend lines dimensioned from the
                        // board's left datum.
+                       // Key labels sit above the board on leader lines, one row
+                       // each, so none overprints an outline.
+                       int keyRow = 0;
+                       auto keyLabel = [&]( const VECTOR2I& aAnchor, const wxString& aText )
+                       {
+                           const int labelY = bbox.GetTop() - pcbIUScale.mmToIU( 2.0 + 1.6 * keyRow++ );
+                           p.ThickSegment( aAnchor, VECTOR2I( aAnchor.x, labelY + pcbIUScale.mmToIU( 0.6 ) ), thin,
+                                           nullptr );
+                           PlotLabel( p, VECTOR2I( aAnchor.x + pcbIUScale.mmToIU( 0.4 ), labelY ), aText, 0.8 );
+                       };
                        for( const auto& stiffener : structure.stiffeners )
                        {
                            const auto& ring = stiffener.shape.outline;
                            for( size_t k = 0; k < ring.size(); ++k )
                                PlotDashed( p, ring[k], ring[( k + 1 ) % ring.size()], thin );
-                           PlotLabel( p, Centroid( ring ) + VECTOR2I( 0, pcbIUScale.mmToIU( 1.6 ) ),
-                                      wxString::FromUTF8( stiffener.id ), 0.8, GR_TEXT_H_ALIGN_CENTER );
+                           BOX2I box( ring.front(), VECTOR2I( 0, 0 ) );
+                           for( const VECTOR2I& pt : ring )
+                               box.Merge( pt );
+                           keyLabel( VECTOR2I( box.Centre().x, box.GetTop() ),
+                                     wxString::Format( wxS( "%s (%s %s)" ), wxString::FromUTF8( stiffener.id ),
+                                                       wxString::FromUTF8( stiffener.material ),
+                                                       stiffener.top ? wxS( "TOP" ) : wxS( "BOT" ) ) );
                        }
                        for( const auto& coverlay : structure.coverlays )
                        {
@@ -672,9 +687,9 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
                                for( int x = box.GetLeft(); x < box.GetRight(); x += pcbIUScale.mmToIU( 0.8 ) )
                                    p.ThickSegment( VECTOR2I( x, box.GetTop() ), VECTOR2I( x, box.GetBottom() ),
                                                    pcbIUScale.mmToIU( 0.05 ), nullptr );
-                               PlotLabel( p, VECTOR2I( box.Centre().x, box.GetTop() - pcbIUScale.mmToIU( 1.0 ) ),
-                                          wxString::Format( wxS( "CVL WINDOW %s" ), coverlay.top ? wxS( "TOP" ) : wxS( "BOT" ) ),
-                                          0.8, GR_TEXT_H_ALIGN_CENTER );
+                               keyLabel( VECTOR2I( box.Centre().x, box.GetTop() ),
+                                         wxString::Format( wxS( "%s WINDOW (%s)" ), wxString::FromUTF8( coverlay.id ),
+                                                           coverlay.top ? wxS( "TOP" ) : wxS( "BOT" ) ) );
                            }
                        }
                        const int datumX = bbox.GetLeft();

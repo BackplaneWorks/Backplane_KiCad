@@ -483,7 +483,8 @@ PANEL_SETUP_RIGID_FLEX::PANEL_SETUP_RIGID_FLEX( wxWindow* aParent, PCB_EDIT_FRAM
     BuildRecordPage( m_book, _( "Coverlay" ), m_coverlays,
                      { _( "ID (read-only)" ), _( "Side" ), _( "Material" ), _( "Coverage / openings" ), _( "Adhesive, thickness, registration" ) } );
     BuildRecordPage( m_book, _( "Bends" ), m_bends,
-                     { _( "Name" ), _( "Region" ), _( "Angle" ), _( "Radius" ), _( "Fold order / axis" ) } );
+                     { _( "Name" ), _( "Region" ), _( "Angle" ), _( "Inner radius" ), _( "Fold order" ),
+                       _( "Axis start -> end (mm)" ), _( "Moving side" ), _( "Neutral axis (mm)" ) } );
     root->Add( m_book, 1, wxEXPAND | wxLEFT | wxRIGHT, 6 );
 
     wxBoxSizer* buttons = new wxBoxSizer( wxHORIZONTAL );
@@ -616,7 +617,7 @@ void PANEL_SETUP_RIGID_FLEX::BuildRecordPage( wxNotebook* aBook, const wxString&
     }
     else if( aTitle == _( "Bends" ) )
     {
-        const int bendWidths[] = { 170, 170, 120, 120, 470 };
+        const int bendWidths[] = { 110, 150, 110, 120, 100, 300, 120, 150 };
         for( unsigned i = 0; i < aColumns.size(); ++i )
             aGrid->SetColSize( i, bendWidths[i] );
     }
@@ -780,6 +781,13 @@ void PANEL_SETUP_RIGID_FLEX::OnAdd( wxCommandEvent& )
         // no separate name field to persist in BOARD_STRUCTURE_STIFFENER.
         grid->SetReadOnly( newRow, 0 );
     }
+    else if( m_book->GetSelection() == 4 && grid->GetNumberCols() >= 8 )
+    {
+        grid->SetCellValue( newRow, 4, wxS( "0" ) );
+        grid->SetCellValue( newRow, 5, wxS( "0.0000,0.0000 -> 1.0000,0.0000" ) );
+        grid->SetCellValue( newRow, 6, wxS( "left" ) );
+        grid->SetCellValue( newRow, 7, _( "auto (t/2)" ) );
+    }
     MarkChanged();
 }
 
@@ -815,7 +823,21 @@ void PANEL_SETUP_RIGID_FLEX::OnCellChanged( wxGridEvent& aEvent )
     { BOARD_STRUCTURE_POLYGON p; if( parsePolygon( record.geometry.AfterFirst( '|' ), p ) ) m_stagedStructure.stiffeners[aEvent.GetRow()].shape.outline = p.outline; }
     if( m_book->GetSelection() == 3 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.coverlays.size() )
     { BOARD_STRUCTURE_POLYGON p; if( parsePolygon( record.geometry.AfterFirst( '|' ), p ) ) m_stagedStructure.coverlays[aEvent.GetRow()].coverage.outline = p.outline; }
-    if( m_book->GetSelection() == 4 && aEvent.GetCol() == 4 && aEvent.GetRow() < (int) m_stagedStructure.bends.size() )
+    if( m_book->GetSelection() == 4 && aEvent.GetCol() >= 4 )
+    {
+        // Fold order, axis, moving side and neutral axis are edited in their
+        // own columns and kept in the record's compact details form.
+        wxGrid*        grid = CurrentGrid();
+        const int      row = aEvent.GetRow();
+        const wxString neutral = grid->GetCellValue( row, 7 ).Lower().StartsWith( wxS( "auto" ) )
+                                         ? wxString( wxS( "-1" ) )
+                                         : grid->GetCellValue( row, 7 );
+        record.details = wxString::Format( wxS( "sequence %s; axis %s; side %s; neutral %s" ),
+                                           grid->GetCellValue( row, 4 ), grid->GetCellValue( row, 5 ),
+                                           grid->GetCellValue( row, 6 ).Lower(), neutral );
+        record.extra.clear();
+    }
+    if( m_book->GetSelection() == 4 && aEvent.GetCol() >= 4 && aEvent.GetRow() < (int) m_stagedStructure.bends.size() )
     { double x1=0,y1=0,x2=0,y2=0; if( sscanf( record.details.ToUTF8().data(), "sequence %*d; axis %lf,%lf -> %lf,%lf", &x1,&y1,&x2,&y2 ) == 4 ) { m_stagedStructure.bends[aEvent.GetRow()].start = VECTOR2I( KiROUND(x1*1e6),KiROUND(y1*1e6) ); m_stagedStructure.bends[aEvent.GetRow()].end = VECTOR2I( KiROUND(x2*1e6),KiROUND(y2*1e6) ); } }
     MarkChanged();
     aEvent.Skip();
@@ -1299,13 +1321,34 @@ void PANEL_SETUP_RIGID_FLEX::LoadRecords( const std::vector<RIGID_FLEX_UI_RECORD
         m_coverlays->SetReadOnly( row, 0 );
         m_coverlays->SetReadOnly( row, 3 );
     }
+    wxArrayString sides;
+    sides.Add( wxS( "left" ) );
+    sides.Add( wxS( "right" ) );
     for( int row = 0; row < m_bends->GetNumberRows() && row < (int) m_stagedStructure.bends.size(); ++row )
-        m_bends->SetCellValue( row, 1, regionName( m_stagedStructure.bends[row].region_id ) );
+    {
+        const BOARD_STRUCTURE_BEND& bend = m_stagedStructure.bends[row];
+        m_bends->SetCellValue( row, 1, regionName( bend.region_id ) );
+        m_bends->SetCellValue( row, 4, wxString::Format( wxS( "%d" ), bend.sequence ) );
+        m_bends->SetCellValue( row, 5, wxString::Format( wxS( "%.4f,%.4f -> %.4f,%.4f" ), bend.start.x / 1e6,
+                                                         bend.start.y / 1e6, bend.end.x / 1e6, bend.end.y / 1e6 ) );
+        m_bends->SetCellValue( row, 6, bend.moving_side_left ? wxS( "left" ) : wxS( "right" ) );
+        m_bends->SetCellEditor( row, 6, new wxGridCellChoiceEditor( sides ) );
+        m_bends->SetCellValue( row, 7, bend.neutral_axis_offset_mm < 0
+                                               ? _( "auto (t/2)" )
+                                               : wxString::Format( wxS( "%.4f" ), bend.neutral_axis_offset_mm ) );
+    }
     for( wxGrid* grid : { m_regions, m_stacks, m_stiffeners, m_coverlays, m_bends } )
     {
         grid->AutoSizeColumns( false );
         for( int col = 0; col < grid->GetNumberCols(); ++col )
             grid->SetColSize( col, std::max( grid->GetColSize( col ) + 16, 90 ) );
+    }
+
+    // Long material names wrap rather than pushing the last column off the page.
+    for( wxGrid* grid : { m_stiffeners, m_coverlays } )
+    {
+        grid->SetColSize( 2, std::min( grid->GetColSize( 2 ), 230 ) );
+        grid->SetDefaultCellOverflow( false );
     }
 }
 

@@ -566,6 +566,27 @@ BOOST_AUTO_TEST_CASE( OdbppRigidFlexMatrixAndZones )
     BOOST_CHECK( zoneText.find( "\nLYR " ) != std::string::npos );
     BOOST_CHECK( zoneText.find( "\nSE" ) != std::string::npos );
 
+    // The 4-layer rigid zone lists its dielectrics too: 4 copper + 3
+    // dielectric matrix UIDs after the LYR keyword.
+    size_t maxLyrTokens = 0;
+    std::istringstream zoneLines( zoneText );
+
+    for( std::string line; std::getline( zoneLines, line ); )
+    {
+        if( line.rfind( "LYR ", 0 ) != 0 )
+            continue;
+
+        std::istringstream tokens( line );
+        size_t             count = 0;
+
+        for( std::string tok; tokens >> tok; )
+            ++count;
+
+        maxLyrTokens = std::max( maxLyrTokens, count );
+    }
+
+    BOOST_CHECK_GE( maxLyrTokens, 8u );
+
     // Coverlay layer features are the openings (solder-mask semantics):
     // one surface for the ZIF window.
     fs::path coverlayFeatures;
