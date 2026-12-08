@@ -126,6 +126,15 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::editPCB( TOOL_ACTION_ARGS()
         .Flags( AF_NONE )
         .Parameter( FRAME_PCB_EDITOR ) );
 
+TOOL_ACTION KICAD_MANAGER_ACTIONS::editMultiboard( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.editMultiboard" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_CTRL + MD_SHIFT + 'B' )
+        .FriendlyName( _( "Multi-Board Design" ) )
+        .Tooltip( _( "Connect child board projects on a system schematic and mate them in 3D" ) )
+        .Icon( BITMAPS::add_hierarchical_subsheet )
+        .Flags( AF_NONE ) );
+
 TOOL_ACTION KICAD_MANAGER_ACTIONS::editFootprints( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.editFootprints" )
         .Scope( AS_GLOBAL )

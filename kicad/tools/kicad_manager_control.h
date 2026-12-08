@@ -69,6 +69,7 @@ public:
     int UpdateMenu( const TOOL_EVENT& aEvent );
 
     int ShowPlayer( const TOOL_EVENT& aEvent );
+    int EditMultiboard( const TOOL_EVENT& aEvent );
     int Execute( const TOOL_EVENT& aEvent );
 
     int ShowDesignBlockLibTable( const TOOL_EVENT& aEvent );

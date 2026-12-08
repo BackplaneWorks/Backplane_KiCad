@@ -237,6 +237,7 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::editSymbols );
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::editPCB );
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::editFootprints );
+    toolsMenu->Add( KICAD_MANAGER_ACTIONS::editMultiboard );
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::viewGerbers );

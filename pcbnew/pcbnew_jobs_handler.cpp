@@ -78,6 +78,7 @@
 #include <jobs/job_export_pcb_svg.h>
 #include <jobs/job_export_pcb_3d.h>
 #include <jobs/job_pcb_assembly.h>
+#include <jobs/job_multiboard.h>
 #include <jobs/job_pcb_render.h>
 #include <jobs/job_pcb_drc.h>
 #include <jobs/job_pcb_import.h>
@@ -96,6 +97,7 @@
 #include <exporters/step/exporter_step.h>
 #include <assembly/assembly_exporter.h>
 #include <assembly/assembly_model.h>
+#include <multiboard/multiboard_reports.h>
 #include <plotters/plotter_dxf.h>
 #include <plotters/plotter_gerber.h>
 #include <plotters/plotters_pslike.h>
@@ -185,6 +187,10 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
         m_cliBoard( nullptr ),
         m_toolManager( nullptr )
 {
+    Register( "multiboard", std::bind( &PCBNEW_JOBS_HANDLER::JobMultiboard, this,
+                                         std::placeholders::_1 ),
+              []( JOB*, wxWindow* ) { return true; } );
+
     Register( "pcb_assembly", std::bind( &PCBNEW_JOBS_HANDLER::JobBoardAssembly, this,
                                            std::placeholders::_1 ),
               []( JOB*, wxWindow* ) { return true; } );
@@ -1175,6 +1181,17 @@ int PCBNEW_JOBS_HANDLER::JobExportBom( JOB* aJob )
     }
 
     return CLI::EXIT_CODES::OK;
+}
+
+
+int PCBNEW_JOBS_HANDLER::JobMultiboard( JOB* aJob )
+{
+    auto* job = dynamic_cast<JOB_MULTIBOARD*>( aJob );
+
+    if( !job )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    return MbRunJob( *job, *m_reporter );
 }
 
 

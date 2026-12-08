@@ -41,6 +41,7 @@ public:
     static TOOL_ACTION editSymbols;
     static TOOL_ACTION editPCB;
     static TOOL_ACTION editFootprints;
+    static TOOL_ACTION editMultiboard;
     static TOOL_ACTION viewGerbers;
     static TOOL_ACTION showCalculator;
     static TOOL_ACTION editDrawingSheet;

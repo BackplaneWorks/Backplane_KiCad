@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <multiboard_kiface.h>
 #include <stack>
 #include <dialogs/git/git_status_entries.h>
 #include <dialogs/git/git_transfer.h>
@@ -252,6 +253,8 @@ static const wxChar* s_allowedExtensionsToList[] =
     wxT( "^.*\\.ps$" ),            // PostScript plot files
     wxT( "^.*\\.zip$" ),           // Zip archive files
     wxT( "^.*\\.kicad_jobset" ),   // KiCad jobs file
+    wxT( "^.*\\.kicad_mbsch$" ),   // Multi-board system schematic
+    wxT( "^.*\\.kicad_mbasm$" ),   // Multi-board 3D assembly
     nullptr                        // end of list
 };
 
@@ -510,6 +513,8 @@ wxString PROJECT_TREE_PANE::GetFileExt( TREE_FILE_TYPE type )
     case TREE_FILE_TYPE::DESIGN_RULES:          return FILEEXT::DesignRulesFileExtension;
     case TREE_FILE_TYPE::ZIP_ARCHIVE:           return FILEEXT::ArchiveFileExtension;
     case TREE_FILE_TYPE::JOBSET_FILE:           return FILEEXT::KiCadJobSetFileExtension;
+    case TREE_FILE_TYPE::MULTIBOARD_SCH:        return FILEEXT_MULTIBOARD_SCH;
+    case TREE_FILE_TYPE::MULTIBOARD_ASM:        return FILEEXT_MULTIBOARD_ASM;
 
     case TREE_FILE_TYPE::ROOT:
     case TREE_FILE_TYPE::UNKNOWN:

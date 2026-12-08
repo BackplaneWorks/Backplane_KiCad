@@ -19,6 +19,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <multiboard_kiface.h>
+#include <multiboard/multiboard_frame.h>
+#include <wx/filename.h>
 #include <backplane_embed.h>
 #include <optional>
 #include <pgm_base.h>
@@ -365,6 +368,22 @@ pcbnewAttachDiffCanvasesExport( int aKind, const wxString& aFileA, const wxStrin
                                 WIDGET_DIFF_CANVAS* aAfter, KICAD_DIFF::DOCUMENT_DIFF* aDiff, REPORTER* aReporter );
 
 
+static bool multiboardOpenExport( wxWindow* aParent, KIWAY* aKiway, const wxString& aPath,
+                                  bool aCreate )
+{
+    MULTIBOARD_FRAME* frame = MULTIBOARD_FRAME::Find();
+
+    if( !frame )
+        frame = new MULTIBOARD_FRAME( aParent, aKiway );
+
+    const bool ok = aCreate && !wxFileName::FileExists( aPath ) ? frame->NewFile( aPath )
+                                                                : frame->OpenFile( aPath );
+    frame->Show( true );
+    frame->Raise();
+    return ok;
+}
+
+
 static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 {
     // Of course all are virtual overloads, implementations of the KIFACE.
@@ -402,6 +421,12 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 
         case FRAME_FOOTPRINT_EDITOR:
             return new FOOTPRINT_EDIT_FRAME( aKiway, aParent );
+
+        case KIFACE_MULTIBOARD_FRAME:
+        {
+            MULTIBOARD_FRAME* frame = MULTIBOARD_FRAME::Find();
+            return frame ? frame : new MULTIBOARD_FRAME( aParent, aKiway );
+        }
 
         case FRAME_FOOTPRINT_VIEWER:
             return new FOOTPRINT_VIEWER_FRAME( aKiway, aParent );
@@ -706,6 +731,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 
         case KIFACE_COLLECT_PLACED_PARTS:
             return KifaceServiceAddress<KIFACE_COLLECT_PLACED_PARTS_SERVICE>( &PcbCollectPlacedParts );
+
+        case KIFACE_MULTIBOARD_OPEN:
+            return reinterpret_cast<void*>( static_cast<KIFACE_MULTIBOARD_OPEN_FN>( &multiboardOpenExport ) );
 
         default:
             return nullptr;

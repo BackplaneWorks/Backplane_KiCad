@@ -18,6 +18,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <multiboard_kiface.h>
+#include <wx/dir.h>
 #include <backplane_embed.h>
 #include <wildcards_and_files_ext.h>
 #include <common.h>
@@ -966,6 +968,35 @@ int KICAD_MANAGER_CONTROL::UpdateMenu( const TOOL_EVENT& aEvent )
 }
 
 
+int KICAD_MANAGER_CONTROL::EditMultiboard( const TOOL_EVENT& aEvent )
+{
+    if( !m_frame->IsProjectActive() )
+    {
+        DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit a multi-board design." ),
+                            wxEmptyString );
+        return -1;
+    }
+
+    // The project's own <project>.kicad_mbsch, else the first one in the project folder, else a
+    // new one named after the project.
+    wxFileName fn( m_frame->GetProjectFileName() );
+    fn.SetExt( FILEEXT_MULTIBOARD_SCH );
+
+    if( !fn.FileExists() )
+    {
+        wxArrayString found;
+        wxDir::GetAllFiles( fn.GetPath(), &found, wxT( "*." ) + wxString( FILEEXT_MULTIBOARD_SCH ),
+                            wxDIR_FILES );
+
+        if( !found.IsEmpty() )
+            fn.Assign( found[0] );
+    }
+
+    m_frame->OpenMultiboard( fn.GetFullPath(), true );
+    return 0;
+}
+
+
 int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
 {
     FRAME_T       playerType = aEvent.Parameter<FRAME_T>();
@@ -1184,6 +1215,7 @@ void KICAD_MANAGER_CONTROL::setTransitions()
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editSymbols.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editPCB.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editFootprints.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::EditMultiboard,     KICAD_MANAGER_ACTIONS::editMultiboard.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute, KICAD_MANAGER_ACTIONS::viewGerbers.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::showCalculator.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::editDrawingSheet.MakeEvent() );

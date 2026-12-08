@@ -31,6 +31,10 @@ include_directories(
 
 set( PCBNEW_DIALOGS
     assembly/dialog_assembly.cpp
+    multiboard/multiboard_assembly_panel.cpp
+    multiboard/multiboard_canvas.cpp
+    multiboard/multiboard_dialogs.cpp
+    multiboard/multiboard_frame.cpp
     dialogs/dialog_constraint_value.cpp
     dialogs/dialog_constraint_value_base.cpp
     dialogs/dialog_constraint_list.cpp
@@ -298,6 +302,12 @@ set( PCBNEW_EXPORTERS
     assembly/assembly_exporter.cpp
     assembly/assembly_model.cpp
     assembly/assembly_board_ops.cpp
+    multiboard/multiboard_model.cpp
+    multiboard/multiboard_erc.cpp
+    multiboard/multiboard_board.cpp
+    multiboard/multiboard_assembly.cpp
+    multiboard/multiboard_render.cpp
+    multiboard/multiboard_reports.cpp
     exporters/export_hyperlynx.cpp
     exporters/export_d356.cpp
     exporters/export_footprint_associations.cpp

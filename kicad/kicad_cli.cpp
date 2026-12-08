@@ -53,6 +53,7 @@
 #include "cli/command_pcb.h"
 #include "cli/command_pcb_structure.h"
 #include "cli/command_pcb_assembly.h"
+#include "cli/command_multiboard.h"
 #include "cli/command_pcb_export.h"
 #include "cli/command_export_bom.h"
 #include "cli/command_fp_diff.h"
@@ -155,6 +156,24 @@ static CLI::JOBSET_COMMAND               jobsetCmd{};
 static CLI::JOBSET_RUN_COMMAND           jobsetRunCmd{};
 static CLI::PCB_COMMAND                  pcbCmd{};
 static CLI::PCB_ASSEMBLY_COMMAND         pcbAssemblyCmd{};
+static CLI::MULTIBOARD_COMMAND           multiboardCmd{};
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardErcCmd{ "erc",
+        UTF8STDSTR( _( "Run the cross-board ERC on a multi-board design (and the 3D interference check for an assembly)" ) ),
+        JOB_MULTIBOARD::ACTION::ERC };
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardNetlistCmd{ "netlist",
+        UTF8STDSTR( _( "Export the cross-board system netlist" ) ), JOB_MULTIBOARD::ACTION::NETLIST };
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardBomCmd{ "bom",
+        UTF8STDSTR( _( "Export the connection BOM (connectors, cables, harnesses) as CSV" ) ),
+        JOB_MULTIBOARD::ACTION::BOM };
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardEcoCmd{ "eco",
+        UTF8STDSTR( _( "Preview or apply Import Changes / Update Child Boards" ) ),
+        JOB_MULTIBOARD::ACTION::ECO };
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardStepCmd{ "export-step",
+        UTF8STDSTR( _( "Export the mated multi-board assembly as one STEP file" ) ),
+        JOB_MULTIBOARD::ACTION::STEP };
+static CLI::MULTIBOARD_ACTION_COMMAND    multiboardRenderCmd{ "render",
+        UTF8STDSTR( _( "Render the mated multi-board assembly to PNG" ) ),
+        JOB_MULTIBOARD::ACTION::RENDER };
 static CLI::PCB_DIFF_COMMAND             pcbDiffCmd{};
 static CLI::PCB_STRUCTURE_COMMAND        pcbStructureCmd{};
 static CLI::PCB_DRC_COMMAND              pcbDrcCmd{};
@@ -277,6 +296,17 @@ static std::vector<COMMAND_ENTRY> commandStack = {
             {
                 &fpDowngradeCmd
             }
+        }
+    },
+    {
+        &multiboardCmd,
+        {
+            { &multiboardErcCmd },
+            { &multiboardNetlistCmd },
+            { &multiboardBomCmd },
+            { &multiboardEcoCmd },
+            { &multiboardStepCmd },
+            { &multiboardRenderCmd }
         }
     },
     {

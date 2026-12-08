@@ -56,6 +56,7 @@ public:
     int JobExportStep( JOB* aJob );
     int JobBoardStructure( JOB* aJob );
     int JobBoardAssembly( JOB* aJob );
+    int JobMultiboard( JOB* aJob );
     int JobExportRender( JOB* aJob );
     int JobExportSvg( JOB* aJob );
     int JobExportDxf( JOB* aJob );

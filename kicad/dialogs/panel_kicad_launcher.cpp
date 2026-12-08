@@ -168,6 +168,9 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
     addLauncher( KICAD_MANAGER_ACTIONS::editFootprints, BITMAPS::icon_modedit,
                  _( "Edit global and/or project PCB footprint libraries" ) );
 
+    addLauncher( KICAD_MANAGER_ACTIONS::editMultiboard, BITMAPS::icon_pcbnew,
+                 _( "Connect child boards on a system schematic and mate them in 3D" ) );
+
     addLauncher( KICAD_MANAGER_ACTIONS::viewGerbers, BITMAPS::icon_gerbview,
                  _( "Preview Gerber files" ) );
 

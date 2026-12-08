@@ -128,6 +128,7 @@ set( QA_PCBNEW_SRCS
     test_pns_sketch_router.cpp
     test_assembly_model.cpp
     test_assembly_board_ops.cpp
+    test_multiboard.cpp
     test_pad_check.cpp
     test_pad_flashing.cpp
     test_pad_numbering.cpp

@@ -76,6 +76,12 @@ public:
     /// Open aPath, of type aType, as activating its tree item does, for any type but a project or directory
     void OpenProjectTreeFile( const wxString& aPath, TREE_FILE_TYPE aType );
 
+    /**
+     * Open a multi-board design (.kicad_mbsch or .kicad_mbasm) in the PCB kiface's Multi-Board
+     * Design window; with aCreate a missing .kicad_mbsch is created empty first.
+     */
+    bool OpenMultiboard( const wxString& aPath, bool aCreate );
+
     /// Open the advanced Git window on its History page, run through the docked panel.
     void ShowGitHistory();
 

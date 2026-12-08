@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <multiboard_kiface.h>
 #include "kicad_id.h"
 #include "pcm.h"
 #include "pgm_kicad.h"
@@ -2039,6 +2040,11 @@ void KICAD_MANAGER_FRAME::OpenProjectTreeFile( const wxString& aPath, TREE_FILE_
         OpenPDF( fullFileName );
         break;
 
+    case TREE_FILE_TYPE::MULTIBOARD_SCH:
+    case TREE_FILE_TYPE::MULTIBOARD_ASM:
+        OpenMultiboard( fullFileName, false );
+        break;
+
     case TREE_FILE_TYPE::NET:
     case TREE_FILE_TYPE::TXT:
     case TREE_FILE_TYPE::MD:
@@ -2078,4 +2084,18 @@ void KICAD_MANAGER_FRAME::ShowGitHistory()
         m_gitCommitPane->RefreshFileList();
         m_gitCommitPane->ShowHistory();
     }
+}
+
+
+bool KICAD_MANAGER_FRAME::OpenMultiboard( const wxString& aPath, bool aCreate )
+{
+    KIFACE* kiface = Kiway().KiFACE( KIWAY::FACE_PCB );
+
+    if( !kiface )
+        return false;
+
+    auto open = reinterpret_cast<KIFACE_MULTIBOARD_OPEN_FN>(
+            kiface->IfaceOrAddress( KIFACE_MULTIBOARD_OPEN ) );
+
+    return open && open( this, &Kiway(), aPath, aCreate );
 }
