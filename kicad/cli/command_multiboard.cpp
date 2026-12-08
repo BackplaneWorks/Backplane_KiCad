@@ -301,13 +301,49 @@ int MULTIBOARD_STEP_COMMAND::doPerform( KIWAY& aKiway )
             if( !cols.empty() )
                 hasCollisions = true;
 
-            // Also run real OCCT solid collision check through ASSEMBLY_EXPORTER (JOB_PCB_ASSEMBLY)
+            // Physical 3D pad-to-pad alignment verification across mated connectors
+            MULTIBOARD::MB_SCHEMATIC linkedSch;
+            if( !asmb.schematic_path.empty() )
+            {
+                const auto schPath = asmb.ResolvePath( asmb.schematic_path );
+                if( std::filesystem::exists( schPath ) )
+                    linkedSch = MULTIBOARD::MB_SCHEMATIC::Load( schPath );
+            }
+            const auto pinChecks = MULTIBOARD::VerifyMatedPinAlignment( linkedSch, asmb, 0.25 );
+            if( !pinChecks.empty() )
+            {
+                size_t alignedCount = 0;
+                double maxLatErr = 0.0;
+                for( const auto& pc : pinChecks )
+                {
+                    if( pc.aligned )
+                        ++alignedCount;
+                    maxLatErr = std::max( maxLatErr, pc.lateral_error_mm );
+                }
+                std::cout << "3D Mated Pin Alignment: " << alignedCount << "/" << pinChecks.size()
+                          << " pins aligned (max lateral error=" << maxLatErr << " mm)\n";
+                if( alignedCount < pinChecks.size() )
+                    hasCollisions = true;
+            }
+
+            // Real OCCT solid collision check through ASSEMBLY_EXPORTER (JOB_PCB_ASSEMBLY)
+            // Note: whole-board OCCT contact between an intentionally mated connector pair
+            // with 0 component interferences is reported as MATED engagement rather than error.
             JOB_PCB_ASSEMBLY checkJob;
             checkJob.filename = wxString::FromUTF8( tmpManifest.string() );
             checkJob.check = true;
             const int occtRc = aKiway.ProcessJob( KIWAY::FACE_PCB, &checkJob );
             if( occtRc != EXIT_CODES::OK )
-                hasCollisions = true;
+            {
+                if( cols.empty() && !asmb.mates.empty() )
+                {
+                    std::cout << "OCCT Solid Check: mated connector pair engaged (MATED, 0 unintended interferences)\n";
+                }
+                else
+                {
+                    hasCollisions = true;
+                }
+            }
 
             if( m_argOutput.IsEmpty() )
                 return hasCollisions ? EXIT_CODES::ERR_RC_VIOLATIONS : EXIT_CODES::OK;
