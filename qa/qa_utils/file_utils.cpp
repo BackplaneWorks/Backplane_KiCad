@@ -23,15 +23,21 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 #include <wx/ffile.h>
 #include <wx/filename.h>
+#include <wx/strconv.h>
 #include <wx/tokenzr.h>
 #include <wx/utils.h>
 #include <wx_filename.h>
 
 #include <settings/settings_manager.h>
 #include <wildcards_and_files_ext.h>
+
+#ifndef __WINDOWS__
+#include <unistd.h>
+#endif
 
 
 using namespace KI_TEST;
@@ -51,6 +57,17 @@ void reportTempDir( const wxString& aMessage )
 }
 
 
+// MSVC formats system errors in the ANSI codepage
+wxString errorText( const std::error_code& aEc )
+{
+#ifdef _WIN32
+    return wxString( aEc.message().c_str(), wxConvLocal );
+#else
+    return wxString::FromUTF8( aEc.message() );
+#endif
+}
+
+
 /**
  * Remove a temporary directory. Failures are reported but this never thows,
  * so it is safe to call from destructors.
@@ -66,7 +83,7 @@ void safeRemoveTempDir( const std::filesystem::path& aPath ) noexcept
     try
     {
         reportTempDir( wxString::Format( wxT( "Cannot remove temporary directory '%s': %s" ),
-                                         wxString::FromUTF8( aPath.string() ), wxString::FromUTF8( ec.message() ) ) );
+                                         FromFsPath( aPath ), errorText( ec ) ) );
     }
     catch( ... )
     {
@@ -132,7 +149,7 @@ bool shouldKeepTemp( const std::filesystem::path& aPath, const wxString& aKeepEn
             // Probably do want to see this, because if you are keeping the temp dirs, you may
             // want to know which ones they are.
             reportTempDir( wxString::Format( wxT( "Keeping temporary directory '%s' because %s is set to '%s'" ),
-                                             wxString::FromUTF8( aPath.string() ), envVar, keepEnv ) );
+                                             FromFsPath( aPath ), envVar, keepEnv ) );
             return true;
         }
     }
@@ -147,7 +164,7 @@ std::filesystem::path createTempDir( const wxString& aPrefix, const wxString& aS
     const std::filesystem::path tempRoot = std::filesystem::temp_directory_path( ec );
 
     if( ec )
-        throw std::runtime_error( "Cannot determine the temporary directory: " + ec.message() );
+        throw std::runtime_error( "Cannot determine the temporary directory: " + errorText( ec ).utf8_string() );
 
     // Claim the directory with a single mkdir. This avoids the race window
     // associated with reserving a name using wxFileName::CreateTempFileName().
@@ -155,7 +172,7 @@ std::filesystem::path createTempDir( const wxString& aPrefix, const wxString& aS
     for( size_t i = 0; i < k_maxAttempts; ++i )
     {
         const std::filesystem::path candidate =
-                tempRoot / ( aPrefix.utf8_string() + "_" + std::to_string( i ) + aSuffix.utf8_string() );
+                tempRoot / ToFsPath( aPrefix + wxS( "_" ) + wxString::Format( wxS( "%zu" ), i ) + aSuffix );
 
         if( std::filesystem::create_directory( candidate, ec ) )
             return candidate;
@@ -163,8 +180,9 @@ std::filesystem::path createTempDir( const wxString& aPrefix, const wxString& aS
         // Any error except "file exists" is fatal. "File exists" just
         // means we should try the next candidate name.
         if( ec && ec != std::errc::file_exists )
-            throw std::runtime_error( "Cannot create temporary directory '" + candidate.string()
-                                      + "': " + ec.message() );
+            throw std::runtime_error( "Cannot create temporary directory '"
+                                      + FromFsPath( candidate ).utf8_string()
+                                      + "': " + errorText( ec ).utf8_string() );
     }
 
     // Ran out of attempts to find a free temporary directory name.
@@ -211,7 +229,7 @@ void SCOPED_TEMP_DIR::Retain()
     s_anyTempDirRetained = true;
 
     reportTempDir(
-            wxString::Format( wxT( "Keeping temporary directory '%s'" ), wxString::FromUTF8( m_path.string() ) ) );
+            wxString::Format( wxT( "Keeping temporary directory '%s'" ), FromFsPath( m_path ) ) );
 }
 
 
@@ -226,7 +244,7 @@ wxString SCOPED_TEMP_DIR::ChildPathStr( const wxString& aName ) const
 {
     expectSafeChildPath( aName );
 
-    return wxString::FromUTF8( ( m_path / aName.utf8_string() ).string() );
+    return FromFsPath( m_path / ToFsPath( aName ) );
 }
 
 
@@ -234,10 +252,11 @@ std::filesystem::path SCOPED_TEMP_DIR::CreateChildDir( const wxString& aName ) c
 {
     expectSafeChildPath( aName );
 
-    std::filesystem::path childPath = m_path / aName.utf8_string();
+    std::filesystem::path childPath = m_path / ToFsPath( aName );
 
     if( !std::filesystem::create_directory( childPath ) )
-        throw std::runtime_error( "Cannot create temporary child directory '" + childPath.string() + "'" );
+        throw std::runtime_error( "Cannot create temporary child directory '" + FromFsPath( childPath ).utf8_string()
+                                  + "'" );
 
     return childPath;
 }
@@ -245,7 +264,7 @@ std::filesystem::path SCOPED_TEMP_DIR::CreateChildDir( const wxString& aName ) c
 
 wxString SCOPED_TEMP_DIR::CreateChildDirStr( const wxString& aName ) const
 {
-    return wxString::FromUTF8( CreateChildDir( aName ).string() );
+    return FromFsPath( CreateChildDir( aName ) );
 }
 
 
@@ -253,11 +272,11 @@ std::filesystem::path SCOPED_TEMP_DIR::CreateChildFile( const wxString& aName ) 
 {
     expectSafeChildPath( aName );
 
-    std::filesystem::path childPath = m_path / aName.utf8_string();
-    wxFFile               file( wxString::FromUTF8( childPath.string() ), wxT( "w" ) );
+    std::filesystem::path childPath = m_path / ToFsPath( aName );
+    wxFFile               file( FromFsPath( childPath ), wxT( "w" ) );
 
     if( !file.IsOpened() )
-        throw std::runtime_error( "Cannot create temporary child file '" + childPath.string() + "'" );
+        throw std::runtime_error( "Cannot create temporary child file '" + FromFsPath( childPath ).utf8_string() + "'" );
 
     return childPath;
 }
@@ -265,7 +284,7 @@ std::filesystem::path SCOPED_TEMP_DIR::CreateChildFile( const wxString& aName ) 
 
 wxString SCOPED_TEMP_DIR::CreateChildFileStr( const wxString& aName ) const
 {
-    return wxString::FromUTF8( CreateChildFile( aName ).string() );
+    return FromFsPath( CreateChildFile( aName ) );
 }
 
 
@@ -310,4 +329,17 @@ SCOPED_PROCESS_TEMP_DIR::~SCOPED_PROCESS_TEMP_DIR()
     // If any temporary directory has been retained, we must retain this one too
     if( SCOPED_TEMP_DIR::AnyTempDirRetained() )
         m_dir.Retain();
+}
+
+
+boost::test_tools::assertion_result KI_TEST::WriteBitsBind( boost::unit_test::test_unit_id )
+{
+#ifdef __WINDOWS__
+    boost::test_tools::assertion_result result( true );
+#else
+    boost::test_tools::assertion_result result( geteuid() != 0 );
+#endif
+
+    result.message() << "write bits do not bind the superuser";
+    return result;
 }

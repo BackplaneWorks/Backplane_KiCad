@@ -982,6 +982,34 @@ BOOST_AUTO_TEST_CASE( CloneSharesData )
 }
 
 
+BOOST_AUTO_TEST_CASE( EarlyTermination )
+{
+    COW_RTREE<intptr_t, int, 2> tree;
+
+    // Span several leaves so the stop must unwind past sibling subtrees
+    for( int i = 0; i < 100; ++i )
+    {
+        int min[2] = { 0, 0 };
+        int max[2] = { 100, 100 };
+        tree.Insert( min, max, static_cast<intptr_t>( i ) );
+    }
+
+    int count = 0;
+
+    auto stopAfter5 = [&count]( intptr_t )
+    {
+        count++;
+        return count < 5;
+    };
+
+    int sMin[2] = { 0, 0 };
+    int sMax[2] = { 100, 100 };
+    tree.Search( sMin, sMax, stopAfter5 );
+
+    BOOST_CHECK_EQUAL( count, 5 );
+}
+
+
 BOOST_AUTO_TEST_CASE( CloneMutateInsert )
 {
     COW_RTREE<intptr_t, int, 2> tree;
@@ -1129,6 +1157,10 @@ BOOST_AUTO_TEST_CASE( CloneIterator )
         cloneItems.insert( val );
 
     BOOST_CHECK_EQUAL( cloneItems.size(), 50 );
+
+    auto second = clone.begin();
+    ++second;
+    BOOST_CHECK( clone.begin() != second );
 }
 
 
@@ -1151,6 +1183,81 @@ BOOST_AUTO_TEST_CASE( MoveSemantics )
 
     // Original tree should be unaffected
     BOOST_CHECK_EQUAL( tree.size(), 30 );
+
+    int min[2] = { 100, 100 };
+    int max[2] = { 101, 101 };
+    clone.Insert( min, max, 100 );
+    BOOST_CHECK_EQUAL( clone.size(), 1 );
+}
+
+
+// Inserts beyond a bulk-loaded extent must stay reachable without deepening the tree
+BOOST_AUTO_TEST_CASE( InsertAfterBulkLoadStaysBalancedAndReachable )
+{
+    COW_RTREE<intptr_t, int, 2>                          tree;
+    std::vector<COW_RTREE<intptr_t, int, 2>::BULK_ENTRY> entries;
+
+    for( intptr_t i = 0; i < 4096; ++i )
+    {
+        int x = static_cast<int>( i % 64 ) * 100;
+        int y = static_cast<int>( i / 64 ) * 100;
+        entries.push_back( { { x, y }, { x + 50, y + 50 }, i } );
+    }
+
+    tree.BulkLoad( entries );
+
+    // Marching left keeps each new item in the retained half of its split
+    for( intptr_t i = 0; i < 1000; ++i )
+    {
+        int min[2] = { -100 - static_cast<int>( i ) * 100, 0 };
+        int max[2] = { min[0] + 50, 50 };
+        tree.Insert( min, max, 4096 + i );
+
+        int  hits = 0;
+        auto own = [&]( intptr_t aVal )
+        {
+            hits += ( aVal == 4096 + i );
+            return true;
+        };
+
+        tree.Search( min, max, own );
+        BOOST_REQUIRE_EQUAL( hits, 1 );
+    }
+
+    BOOST_CHECK_LE( tree.Height(), 5 );
+}
+
+
+// Remove must find an item by identity when its box has changed
+BOOST_AUTO_TEST_CASE( RemoveFindsItemOutsideGivenBox )
+{
+    COW_RTREE<intptr_t, int, 2> tree;
+
+    for( intptr_t i = 0; i < 100; ++i )
+    {
+        int min[2] = { static_cast<int>( i ) * 10, 0 };
+        int max[2] = { min[0] + 5, 5 };
+        tree.Insert( min, max, i );
+    }
+
+    auto clone = tree.Clone();
+
+    int movedMin[2] = { 5000, 5000 };
+    int movedMax[2] = { 5005, 5005 };
+    BOOST_CHECK( clone.Remove( movedMin, movedMax, 42 ) );
+    BOOST_CHECK_EQUAL( clone.size(), 99 );
+
+    std::set<intptr_t> parentItems;
+    std::set<intptr_t> cloneItems;
+
+    for( intptr_t val : tree )
+        parentItems.insert( val );
+
+    for( intptr_t val : clone )
+        cloneItems.insert( val );
+
+    BOOST_CHECK( !cloneItems.count( 42 ) );
+    BOOST_CHECK( parentItems.count( 42 ) );
 }
 
 

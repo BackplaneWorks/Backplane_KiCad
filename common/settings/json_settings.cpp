@@ -84,6 +84,7 @@ JSON_SETTINGS::JSON_SETTINGS( const wxString& aFilename, SETTINGS_LOC aLocation,
         m_fileSynced( false ),
         m_lastSaveFailed( false ),
         m_deleteLegacyAfterMigration( true ),
+        m_writeImplicitly( true ),
         m_resetParamsIfMissing( true ),
         m_schemaVersion( aSchemaVersion ),
         m_isFutureFormat( false ),
@@ -331,13 +332,17 @@ bool JSON_SETTINGS::LoadFromFile( const wxString& aDirectory )
 
     wxLogTrace( traceSettings, wxT( "Loaded <%s> with schema %d" ), GetFullFilename(), m_schemaVersion );
 
+    // Settle migration and default fill in the store so that only a later change is a modification
+    if( !m_writeImplicitly )
+        Store();
+
     m_modified = false;
 
     // A missing backing file leaves the store empty, which must not count as synchronized
     m_fileSynced = success;
 
     // Skip writeback when running QA tests
-    bool doWrite = m_writeFile && !wxGetEnv( wxT( "KICAD_INHIBIT_SETTINGS_WRITES" ), nullptr );
+    bool doWrite = m_writeFile && m_writeImplicitly && !wxGetEnv( wxT( "KICAD_INHIBIT_SETTINGS_WRITES" ), nullptr );
 
     // If we migrated, clean up the legacy file (with no extension). Save the migrated
     // contents FIRST so that if the save fails we still have the legacy file on disk to
@@ -398,9 +403,16 @@ bool JSON_SETTINGS::parseAndMigrate( const std::function<bool( nlohmann::json& )
                         filever, m_schemaVersion );
 
             if( Migrate() )
+            {
                 aMigrated = true;
+
+                // A save must not bring back keys the migration renamed or removed
+                m_internals->m_original = doc;
+            }
             else
+            {
                 wxLogTrace( traceSettings, wxT( "%s: migration failed!" ), GetFullFilename() );
+            }
         }
         else if( filever > m_schemaVersion )
         {
@@ -932,6 +944,19 @@ bool JSON_SETTINGS::flushToStore()
 const nlohmann::json& JSON_SETTINGS::originalJson() const
 {
     return m_internals->m_original;
+}
+
+
+void JSON_SETTINGS::eraseKey( const std::string& aPath )
+{
+    const nlohmann::json::json_pointer key = JSON_SETTINGS_INTERNALS::PointerFromString( aPath );
+
+    // A save merges memory over the file as loaded, so the key has to leave both
+    for( nlohmann::json* json : { static_cast<nlohmann::json*>( m_internals.get() ), &m_internals->m_original } )
+    {
+        if( json->contains( key ) )
+            json->at( key.parent_pointer() ).erase( key.back() );
+    }
 }
 
 

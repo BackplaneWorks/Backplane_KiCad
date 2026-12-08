@@ -137,16 +137,7 @@ BOARD_ITEM* PCB_TABLE::Duplicate( bool addToParentGroup, BOARD_COMMIT* aCommit )
                    },
                    RECURSE_MODE::NO_RECURSE );
 
-    if( addToParentGroup )
-    {
-        wxCHECK_MSG( aCommit, dupe, "Must supply a commit to update parent group" );
-
-        if( EDA_GROUP* group = dupe->GetParentGroup() )
-        {
-            aCommit->Modify( group->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
-            group->AddItem( dupe );
-        }
-    }
+    SetDuplicateGroup( dupe, addToParentGroup, aCommit );
 
     return dupe;
 }
@@ -187,7 +178,9 @@ void PCB_TABLE::Serialize( google::protobuf::Any& aContainer ) const
         table.mutable_parent()->set_value( board->m_Uuid.AsStdString() );
 
     kiapi::common::PackCustomProperties( table.mutable_custom_properties(), *this );
-    aContainer.PackFrom( table );
+
+    if( !aContainer.PackFrom( table ) )
+        wxFAIL_MSG( wxT( "Failed to pack PCB_TABLE" ) );
 }
 
 
@@ -541,6 +534,27 @@ void PCB_TABLE::OnFootprintRescaled( double aRatioX, double aRatioY, double aLin
 }
 
 
+static void mirrorCellColumns( std::vector<PCB_TABLECELL*>& aCells, int aRowCount, int aColCount )
+{
+    const std::vector<PCB_TABLECELL*> oldCells = aCells;
+
+    for( int row = 0; row < aRowCount; ++row )
+    {
+        const int rowOffset = row * aColCount;
+
+        for( int col = 0; col < aColCount; )
+        {
+            const int span = std::clamp( oldCells[rowOffset + col]->GetColSpan(), 1, aColCount - col );
+
+            for( int ii = 0; ii < span; ++ii )
+                aCells[rowOffset + aColCount - col - span + ii] = oldCells[rowOffset + col + ii];
+
+            col += span;
+        }
+    }
+}
+
+
 void PCB_TABLE::Flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection )
 {
     // FP-child path keeps cells in lib frame, the standalone path below
@@ -552,16 +566,7 @@ void PCB_TABLE::Flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection )
 
         // Flipping a cell also turns its text 180 degrees, so in the frame the table reads in
         // it always comes out mirrored left to right.
-        std::vector<PCB_TABLECELL*> oldCells = m_cells;
-        int                         rowOffset = 0;
-
-        for( int row = 0; row < GetRowCount(); ++row )
-        {
-            for( int col = 0; col < GetColCount(); ++col )
-                m_cells[rowOffset + col] = oldCells[rowOffset + GetColCount() - 1 - col];
-
-            rowOffset += GetColCount();
-        }
+        mirrorCellColumns( m_cells, GetRowCount(), GetColCount() );
 
         std::map<int, int> newColWidths;
 
@@ -601,16 +606,7 @@ void PCB_TABLE::Flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection )
 
     // Flipping a cell turns its text 180 degrees and the grid is laid out in the frame the
     // cells read in, so that turn reverses the rows already. Only the columns are left.
-    std::vector<PCB_TABLECELL*> oldCells = m_cells;
-    int                         rowOffset = 0;
-
-    for( int row = 0; row < GetRowCount(); ++row )
-    {
-        for( int col = 0; col < GetColCount(); ++col )
-            m_cells[rowOffset + col] = oldCells[rowOffset + GetColCount() - 1 - col];
-
-        rowOffset += GetColCount();
-    }
+    mirrorCellColumns( m_cells, GetRowCount(), GetColCount() );
 
     std::map<int, int> newColWidths;
 
@@ -1117,44 +1113,54 @@ static struct PCB_TABLE_DESC
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, bool>( _HKI( "External Border" ),
                     &PCB_TABLE::SetStrokeExternal, &PCB_TABLE::StrokeExternal ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, bool>( _HKI( "Header Border" ),
                     &PCB_TABLE::SetStrokeHeaderSeparator, &PCB_TABLE::StrokeHeaderSeparator ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, int>( _HKI( "Border Width" ),
                     &PCB_TABLE::SetBorderWidth, &PCB_TABLE::GetBorderWidth,
                     PROPERTY_DISPLAY::PT_SIZE ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY_ENUM<PCB_TABLE, LINE_STYLE>( _HKI( "Border Style" ),
                     &PCB_TABLE::SetBorderStyle, &PCB_TABLE::GetBorderStyle ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, COLOR4D>( _HKI( "Border Color" ),
                     &PCB_TABLE::SetBorderColor, &PCB_TABLE::GetBorderColor ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, bool>( _HKI( "Row Separators" ),
                     &PCB_TABLE::SetStrokeRows, &PCB_TABLE::StrokeRows ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, bool>( _HKI( "Cell Separators" ),
                     &PCB_TABLE::SetStrokeColumns, &PCB_TABLE::StrokeColumns ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, int>( _HKI( "Separators Width" ),
                     &PCB_TABLE::SetSeparatorsWidth, &PCB_TABLE::GetSeparatorsWidth,
                     PROPERTY_DISPLAY::PT_SIZE ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY_ENUM<PCB_TABLE, LINE_STYLE>( _HKI( "Separators Style" ),
                     &PCB_TABLE::SetSeparatorsStyle, &PCB_TABLE::GetSeparatorsStyle ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_TABLE, COLOR4D>( _HKI( "Separators Color" ),
                     &PCB_TABLE::SetSeparatorsColor, &PCB_TABLE::GetSeparatorsColor ),
-                    tableProps ).SetIsCopyable();
+                    tableProps )
+                .SetIsCopyable();
     }
 } _PCB_TABLE_DESC;

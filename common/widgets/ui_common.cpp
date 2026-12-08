@@ -173,6 +173,17 @@ wxFont KIUI::GetControlFont( wxWindow* aWindow )
 }
 
 
+wxColour KIUI::GetBackgroundColour( wxWindow* aWindow )
+{
+    wxColour bg = aWindow->GetBackgroundColour();
+
+    if( bg.IsOk() && bg.Alpha() != wxALPHA_TRANSPARENT )
+        return bg;
+
+    return wxSystemSettings::GetColour( wxSYS_COLOUR_BTNFACE );
+}
+
+
 bool KIUI::EnsureTextCtrlWidth( wxTextCtrl* aCtrl, const wxString* aString )
 {
     wxWindow* window = aCtrl->GetParent();
@@ -199,6 +210,32 @@ bool KIUI::EnsureTextCtrlWidth( wxTextCtrl* aCtrl, const wxString* aString )
     }
 
     return false;
+}
+
+
+void KIUI::FollowSystemLinkColour( wxHyperlinkCtrl* aLink )
+{
+#ifdef __WXMAC__
+    // The visited purple is fixed for both themes, so a clicked link takes the link colour too
+    auto apply = [aLink]()
+    {
+        wxColour colour = wxSystemSettings::GetColour( wxSYS_COLOUR_HOTLIGHT );
+
+        aLink->SetNormalColour( colour );
+        aLink->SetVisitedColour( colour );
+    };
+
+    apply();
+
+    aLink->Bind( wxEVT_SYS_COLOUR_CHANGED,
+                 [apply]( wxSysColourChangedEvent& aEvent )
+                 {
+                     apply();
+                     aEvent.Skip();
+                 } );
+#else
+    wxUnusedVar( aLink );
+#endif
 }
 
 

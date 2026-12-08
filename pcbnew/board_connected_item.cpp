@@ -97,13 +97,21 @@ bool BOARD_CONNECTED_ITEM::SetNetCode( int aNetCode, bool aNoAssert )
     else
         m_netinfo = NETINFO_LIST::OrphanedItem();
 
-    if( !aNoAssert )
-        wxASSERT( m_netinfo );
+    const bool found = m_netinfo != nullptr;
+
+    wxASSERT_MSG( found || aNoAssert, wxString::Format( wxS( "Net code %d is not on the board" ), aNetCode ) );
+
+    // GetNet() callers do not expect null, so a missing net falls back to unconnected
+    if( !found && board )
+        m_netinfo = board->FindNet( NETINFO_LIST::UNCONNECTED );
+
+    if( !m_netinfo )
+        m_netinfo = NETINFO_LIST::OrphanedItem();
 
     if( board && !( GetFlags() & ROUTER_TRANSIENT ) )
         board->InvalidateClearanceCache( m_Uuid );
 
-    return ( m_netinfo != nullptr );
+    return found;
 }
 
 
@@ -222,7 +230,8 @@ static struct BOARD_CONNECTED_ITEM_DESC
         propMgr.ReplaceProperty( TYPE_HASH( BOARD_ITEM ), _HKI( "Layer" ),
                     new PROPERTY_ENUM<BOARD_CONNECTED_ITEM, PCB_LAYER_ID>( _HKI( "Layer" ),
                                 &BOARD_CONNECTED_ITEM::SetLayer, &BOARD_CONNECTED_ITEM::GetLayer ) )
-                            .SetIsCopyable().SetChoices( layerEnum.Choices() );
+                            .SetIsCopyable()
+                            .SetChoices( layerEnum.Choices() );
 
         propMgr.AddProperty( new PROPERTY_ENUM<BOARD_CONNECTED_ITEM, int>( _HKI( "Net" ),
                     &BOARD_CONNECTED_ITEM::SetNetCode, &BOARD_CONNECTED_ITEM::GetNetCode, PT_NET ) )

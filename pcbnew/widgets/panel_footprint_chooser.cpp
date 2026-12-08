@@ -21,6 +21,8 @@
 
 #include <widgets/panel_footprint_chooser.h>
 #include <algorithm>
+#include <memory>
+#include <optional>
 #include <wx/button.h>
 #include <wx/clipbrd.h>
 #include <wx/display.h>
@@ -29,6 +31,7 @@
 #include <wx/sizer.h>
 #include <wx/splitter.h>
 #include <wx/timer.h>
+#include <wx/utils.h>
 #include <wx/wxhtml.h>
 #include <pcb_base_frame.h>
 #include <pcbnew_settings.h>
@@ -36,6 +39,7 @@
 #include <footprint_library_adapter.h>
 #include <settings/settings_manager.h>
 #include <widgets/lib_tree.h>
+#include <widgets/wx_progress_reporters.h>
 #include <widgets/footprint_preview_widget.h>
 #include <footprint.h>
 #include <project_pcb.h>

@@ -1,5 +1,14 @@
 {
     "boards": {
+        "ABX00162_UNOQ": {
+            "url": "https://www.unoq.example",
+            "license": "unknown",
+            "formatVersion": "17.5",
+            "header": {
+                "comment": "Unusually, layer map slots past 24 are populated in this one",
+                "skip": false
+            }
+        },
         "BeagleBone_Black_RevC": {
             "formatVersion": "17.2",
             "boardFile": "BeagleBone_Black_RevC.brd",
@@ -130,6 +139,22 @@
                     "comment": "Padstack 200C125D, plated mech hole",
                     "extraBlockTest": true
                 }
+            ],
+            "boardExpectations": [
+                {
+                    "$comment": "Matches the DESIGN_OUTLINE records in the .alg reference for this board.",
+                    "type": "item",
+                    "itemType": "board_graphic",
+                    "expr": "A.Layer == 'Edge.Cuts'",
+                    "totalSegments": 8
+                },
+                {
+                    "$comment": "Footprint courtyards.",
+                    "type": "item",
+                    "itemType": "fp_graphic",
+                    "expr": "A.Layer == 'F.CrtYd'",
+                    "count": 263
+                }
             ]
         },
         "BeagleBone-AI-64": {
@@ -188,6 +213,13 @@
                 {
                     "type": "net",
                     "name": ["3V3", "5V_IN", "GND"]
+                },
+                {
+                    "comment": "Matches the DESIGN_OUTLINE records in the .alg reference for this board.",
+                    "type": "item",
+                    "itemType": "board_graphic",
+                    "expr": "A.Layer == 'Edge.Cuts'",
+                    "totalSegments": 30
                 }
             ]
         },
@@ -197,8 +229,7 @@
             "description": "CutiePi 2.3, up-revved with DB Doctor 18",
             "formatVersion": "18.0",
             "header": {
-                "comment": "This one appears to be reading only 1264 bytes",
-                "skip": true
+                "skip": false
             }
         },
         "EVK_BaseBoard": {
@@ -231,6 +262,7 @@
         },
         "Olympus_15061-1b_v165": {
             "url": "https://www.opencompute.org/wiki/Server/ProjectOlympus",
+            "url2": "https://files.opencompute.org/oc/public.php?service=files&t=e969672c57d6e17647adea54f2c3e5a7",
             "license": "OWFa-1.0",
             "description": "Olympus 15061 1b board file, saved in Allegro",
             "formatVersion": "16.5",
@@ -330,9 +362,9 @@
                     "netCount": 2
                 },
                 {
-                    "comment": "Verify that constraint set netclasses and per-net trace width netclasses coexist. ProiectBoard has both a constraint set (CS_0) and per-net trace widths (W20mil, W24mil).",
+                    "comment": "Verify that constraint set netclasses and per-net trace width netclasses coexist. ProiectBoard has both a constraint set (Allegro_Default) and per-net trace widths (W20mil, W24mil).",
                     "type": "netclass",
-                    "name": "CS_0",
+                    "name": "Allegro_Default",
                     "trackWidth": "5 mil",
                     "clearance": "5 mil"
                 },
@@ -344,9 +376,113 @@
                 }
              ]
         },
+        "qwicc_fpc_interposer_v181": {
+            "url": "https://github.com/xarxsm/qwicc_fpc_interposer",
+            "license": "MIT",
+            "description": "QWICC FPC interposer board, format magic 0x00150200",
+            "formatVersion": "18.1",
+            "boardFile": "fpc_interposer.brd",
+            "header": {
+                "skip": false
+            },
+            "boardExpectations": [
+                {
+                    "type": "item",
+                    "itemType": "footprint",
+                    "count": {
+                        "min": 2,
+                        "max": 2
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "pad",
+                    "count": {
+                        "min": 12,
+                        "max": 12
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "track",
+                    "count": {
+                        "min": 10,
+                        "max": 10
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "via",
+                    "count": {
+                        "min": 11,
+                        "max": 11
+                    }
+                },
+                {
+                    "type": "layers",
+                    "cuNames": ["TOP", "BOTTOM"]
+                }
+            ]
+        },
+        "fulladd_routed_v190": {
+            "url": "https://github.com/Hongcheng-Gao/EngiWorld",
+            "license": "MIT",
+            "description": "Placed and routed full adder, saved by DB Doctor",
+            "formatVersion": "19.0",
+            "boardFile": "fulladd_placed_routed.brd",
+            "header": {
+                "skip": false
+            },
+            "boardExpectations": [
+                {
+                    "type": "item",
+                    "itemType": "footprint",
+                    "count": {
+                        "min": 4,
+                        "max": 4
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "pad",
+                    "count": {
+                        "min": 56,
+                        "max": 56
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "track",
+                    "count": {
+                        "min": 92,
+                        "max": 92
+                    }
+                },
+                {
+                    "type": "item",
+                    "itemType": "via",
+                    "count": {
+                        "min": 0,
+                        "max": 0
+                    }
+                },
+                {
+                    "type": "layers",
+                    "cuNames": ["TOP", "BOTTOM"]
+                }
+            ]
+        },
         "rects": {
             "formatVersion": "17.4",
-            "boardFile": "rects.brd"
+            "boardFile": "rects.brd",
+            "blocks": [
+                {
+                    "type": "0x35",
+                    "offset": "0x00032410",
+                    "comment": "File reference record with 'terminator.log'",
+                    "extraBlockTest": true
+                }
+            ]
         },
         "TRS80_POWER": {
             "formatVersion": "16.6",
@@ -372,7 +508,7 @@
                 {
                     "comment": "Verify constraint set import on a pre-V172 board (TRS80_POWER).\nPre-V172 boards    have no dedicated clearance field, so spacing is used as the clearance fallback.\nPre-V172 f[0]=line_width=15 mil (381000 nm), f[1]=spacing=7 mil (177800 nm) used as clearance",
                     "type": "netclass",
-                    "name": "CS_0",
+                    "name": "Allegro_Default",
                     "trackWidth": "15 mil",
                     "clearance": "7 mil"
                 }

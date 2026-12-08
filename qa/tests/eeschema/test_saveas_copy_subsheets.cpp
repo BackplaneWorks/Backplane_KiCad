@@ -22,12 +22,17 @@
  * Tests for Save As subsheet copy options
  */
 
+#include <qa_utils/env_var_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include "eeschema_test_utils.h"
 
 #include <eeschema/api/sch_api_save.h>
+#include <eeschema/eeschema_helpers.h>
 #include <eeschema/save_project_utils.h>
+#include <pgm_base.h>
 #include <schematic.h>
+#include <settings/settings_manager.h>
+#include <title_block.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
@@ -242,6 +247,61 @@ BOOST_AUTO_TEST_CASE( NoCopyKeepsOriginalPaths )
     BOOST_CHECK_EQUAL( internal->GetFileName(), internalExpected.GetFullPath() );
 }
 
+// Copying subsheets replaced another design's same-named sheet in the destination without asking
+BOOST_AUTO_TEST_CASE( ListsSubsheetsThatReplaceExistingFiles )
+{
+    wxFileName dataDir( KI_TEST::GetEeschemaTestDataDir() );
+    wxFileName srcDir( m_baseDir.GetPath(), wxEmptyString );
+    wxFileName destDir( m_baseDir.GetPath(), wxEmptyString );
+
+    srcDir.AppendDir( wxS( "issue17771" ) );
+    destDir.AppendDir( wxS( "issue18119" ) );
+    BOOST_REQUIRE( srcDir.Mkdir() && destDir.Mkdir() );
+
+    for( const wxString& name : { wxS( "issue1771.kicad_pro" ), wxS( "issue1771.kicad_sch" ), wxS( "sub.kicad_sch" ),
+                                  wxS( "sub2.kicad_sch" ), wxS( "sub3.kicad_sch" ) } )
+    {
+        BOOST_REQUIRE( wxCopyFile( dataDir.GetPathWithSep() + wxS( "issue17771/" ) + name,
+                                   srcDir.GetPathWithSep() + name ) );
+    }
+
+    BOOST_REQUIRE( wxCopyFile( dataDir.GetPathWithSep() + wxS( "issue18119/sub.kicad_sch" ),
+                               destDir.GetPathWithSep() + wxS( "sub.kicad_sch" ) ) );
+
+    wxFileName srcRoot( srcDir.GetPath(), wxS( "issue1771" ), FILEEXT::KiCadSchematicFileExtension );
+    LoadSchematic( srcRoot );
+
+    SCH_SCREENS screens( m_schematic->Root() );
+
+    wxArrayString replaced = GetSaveAsOverwrittenFiles(
+            *m_schematic, screens, srcRoot,
+            wxFileName( destDir.GetPath(), wxS( "copy" ), FILEEXT::KiCadSchematicFileExtension ), true, false );
+
+    BOOST_REQUIRE_EQUAL( replaced.size(), 1 );
+    BOOST_CHECK_EQUAL( replaced[0], destDir.GetPathWithSep() + wxS( "sub.kicad_sch" ) );
+
+    // Saving beside the original writes each subsheet back onto itself
+    replaced = GetSaveAsOverwrittenFiles(
+            *m_schematic, screens, srcRoot,
+            wxFileName( srcDir.GetPath(), wxS( "copy" ), FILEEXT::KiCadSchematicFileExtension ), true, false );
+
+    BOOST_CHECK( replaced.IsEmpty() );
+
+    // A folder literally named like a variable that expands to the source folder is still another folder
+    wxFileName envDir( m_baseDir.GetPath(), wxEmptyString );
+    envDir.AppendDir( wxS( "$KICAD_QA_SAVEAS_DIR" ) );
+    BOOST_REQUIRE( envDir.Mkdir() );
+    BOOST_REQUIRE( wxCopyFile( dataDir.GetPathWithSep() + wxS( "issue18119/sub.kicad_sch" ),
+                               envDir.GetPathWithSep() + wxS( "sub.kicad_sch" ) ) );
+    KI_TEST::SCOPED_PROCESS_ENV_VAR env( wxS( "KICAD_QA_SAVEAS_DIR" ), wxS( "issue17771" ) );
+
+    replaced = GetSaveAsOverwrittenFiles(
+            *m_schematic, screens, srcRoot,
+            wxFileName( envDir.GetPath(), wxS( "copy" ), FILEEXT::KiCadSchematicFileExtension ), true, false );
+
+    BOOST_CHECK_EQUAL( replaced.size(), 1 );
+}
+
 // A destination on the virtual root's screen becomes a nameless path that the callers stamp
 // an extension onto, writing a stray ".kicad_sch" beside the real schematic
 BOOST_AUTO_TEST_CASE( VirtualRootScreenGetsNoDestination )
@@ -342,6 +402,52 @@ BOOST_AUTO_TEST_CASE( ApiSaveCopyWritesTheTopLevelSheet )
 
     for( const wxString& reference : references )
         BOOST_CHECK( content.Contains( wxS( "\"" ) + reference + wxS( "\"" ) ) );
+}
+
+// The API took the project file from the first top-level sheet, so a project named otherwise
+// kept its stale settings
+BOOST_AUTO_TEST_CASE( ApiSaveWritesTheLoadedProjectFile )
+{
+    wxFileName dataDir( KI_TEST::GetEeschemaTestDataDir() );
+    dataDir.AppendDir( wxS( "variants" ) );
+
+    for( const wxString& name : { wxS( "variants.kicad_pro" ), wxS( "variants.kicad_sch" ),
+                                  wxS( "pic_sockets.kicad_sch" ) } )
+    {
+        BOOST_REQUIRE( wxCopyFile( dataDir.GetPathWithSep() + name, m_baseDir.GetPathWithSep() + name ) );
+    }
+
+    wxFileName projectFile( m_baseDir.GetPath(), wxS( "variants" ), FILEEXT::ProjectFileExtension );
+    wxFileName schematicFile( m_baseDir.GetPath(), wxS( "variants" ), FILEEXT::KiCadSchematicFileExtension );
+
+    // The API opens projects through the global manager
+    SETTINGS_MANAGER& manager = Pgm().GetSettingsManager();
+    bool              loaded = manager.LoadProject( projectFile.GetFullPath(), false );
+    PROJECT*          project = manager.GetProject( projectFile.GetFullPath() );
+
+    // A failed check must not leave the project in the global manager
+    auto unload = [&manager]( PROJECT* aProject ) { manager.UnloadProject( aProject, false ); };
+    std::unique_ptr<PROJECT, decltype( unload )> unloadGuard( project, unload );
+
+    BOOST_REQUIRE( loaded && project );
+
+    std::unique_ptr<SCHEMATIC> schematic(
+            EESCHEMA_HELPERS::LoadSchematic( schematicFile.GetFullPath(), false, false, project ) );
+    BOOST_REQUIRE( schematic );
+
+    SCH_SCREEN* firstScreen = schematic->RootScreen();
+    firstScreen->SetFileName( m_baseDir.GetPathWithSep() + wxS( "first_sheet.kicad_sch" ) );
+
+    TITLE_BLOCK titleBlock = firstScreen->GetTitleBlock();
+    titleBlock.SetRevision( wxS( "api-save-revision" ) );
+    firstScreen->SetTitleBlock( titleBlock );
+
+    BOOST_CHECK( SCH_API_SAVE::SaveSchematic( *schematic, *project ) );
+
+    wxFFile  written( projectFile.GetFullPath(), wxS( "rb" ) );
+    wxString content;
+    BOOST_REQUIRE( written.IsOpened() && written.ReadAll( &content ) );
+    BOOST_CHECK( content.Contains( wxS( "api-save-revision" ) ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

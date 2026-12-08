@@ -234,7 +234,7 @@ tl::expected<bool, ApiResponseStatus> API_HANDLER_COMMON::validateProject( const
 
     const PROJECT& prj = Pgm().GetSettingsManager().Prj();
 
-    if( aProject.name().compare( prj.GetProjectName().ToUTF8() ) != 0 )
+    if( !aProject.name().empty() && aProject.name() != prj.GetProjectName().utf8_string() )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -252,11 +252,13 @@ tl::expected<bool, ApiResponseStatus> API_HANDLER_COMMON::validateProject( const
         return a.SameAs( b );
     };
 
-    if( !sameDir( wxString::FromUTF8( aProject.path() ), prj.GetProjectPath() ) )
+    if( !aProject.path().empty()
+            && !sameDir( wxString::FromUTF8( aProject.path() ), prj.GetProjectPath() ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "the requested project {} is not open at path {}", aProject.name(),
+        e.set_error_message( fmt::format( "the requested project {} is not open at path {}",
+                                          aProject.name(),
                                           aProject.path() ) );
         return tl::unexpected( e );
     }
@@ -272,18 +274,24 @@ HANDLER_RESULT<NetClassesResponse> API_HANDLER_COMMON::handleGetNetClasses( cons
 
     NetClassesResponse reply;
 
-    std::shared_ptr<NET_SETTINGS>& netSettings =
-            Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
+    std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
     google::protobuf::Any any;
 
     netSettings->GetDefaultNetclass()->Serialize( any );
-    any.UnpackTo( reply.add_net_classes() );
 
-    for( const auto& netClass : netSettings->GetNetclasses() | std::views::values )
+    if( !any.UnpackTo( reply.add_net_classes() ) )
+        wxFAIL_MSG( wxT( "Failed to unpack Default netclasss from internal serialization" ) );
+
+    for( const std::shared_ptr<NETCLASS>& netClass : netSettings->GetNetclasses() | std::views::values )
     {
         netClass->Serialize( any );
-        any.UnpackTo( reply.add_net_classes() );
+
+        if( !any.UnpackTo( reply.add_net_classes() ) )
+        {
+            wxFAIL_MSG( wxString::Format( wxT( "Failed to unpack netclass %s from internal serialization" ),
+                                          netClass->GetName() ) );
+        }
     }
 
     return reply;
@@ -295,32 +303,32 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
     if( tl::expected<bool, ApiResponseStatus> result = validateProject( aCtx.Request.project(), true ); !result )
         return tl::unexpected( result.error() );
 
-    std::shared_ptr<NET_SETTINGS>& netSettings =
-            Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
+    std::shared_ptr<NET_SETTINGS>& netSettings = Pgm().GetSettingsManager().Prj().GetProjectFile().m_NetSettings;
 
-    if( aCtx.Request.merge_mode() == MapMergeMode::MMM_REPLACE )
-        netSettings->ClearNetclasses();
+    std::map<wxString, std::shared_ptr<NETCLASS>> netClasses;
+    google::protobuf::Any                         any;
 
-    auto netClasses = netSettings->GetNetclasses();
-    google::protobuf::Any any;
+    if( aCtx.Request.merge_mode() != MapMergeMode::MMM_REPLACE )
+        netClasses = netSettings->GetNetclasses();
 
-    for( const auto& ncProto : aCtx.Request.net_classes() )
+    for( const kiapi::common::project::NetClass& ncProto : aCtx.Request.net_classes() )
     {
-        any.PackFrom( ncProto );
         wxString name = wxString::FromUTF8( ncProto.name() );
-
         bool deserialized = false;
 
-        if( name == wxT( "Default" ) )
+        if( any.PackFrom( ncProto ) )
         {
-            deserialized = netSettings->GetDefaultNetclass()->Deserialize( any );
-        }
-        else
-        {
-            if( !netClasses.contains( name ) )
-                netClasses.insert( { name, std::make_shared<NETCLASS>( name, false ) } );
+            if( name == wxT( "Default" ) )
+            {
+                deserialized = netSettings->GetDefaultNetclass()->Deserialize( any );
+            }
+            else
+            {
+                if( !netClasses.contains( name ) )
+                    netClasses.insert( { name, std::make_shared<NETCLASS>( name, false ) } );
 
-            deserialized = netClasses[name]->Deserialize( any );
+                deserialized = netClasses[name]->Deserialize( any );
+            }
         }
 
         if( !deserialized )
@@ -332,6 +340,7 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses( const HANDLER_CON
         }
     }
 
+    netSettings->ClearNetclasses();
     netSettings->SetNetclasses( netClasses );
     requestNetSettingsNotification();
 
@@ -383,22 +392,17 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
     for( const wxString& name : netSettings->GetNetclasses() | std::views::keys )
         knownNetclasses.insert( name );
 
-    auto checkNetclassName = [&]( const std::string& aName, const char* aKind ) -> std::optional<ApiResponseStatus>
-    {
-        if( knownNetclasses.contains( wxString::FromUTF8( aName ) ) )
-            return std::nullopt;
+    auto checkNetclassName =
+            [&]( const std::string& aName, const char* aKind ) -> std::optional<ApiResponseStatus>
+            {
+                if( knownNetclasses.contains( wxString::FromUTF8( aName ) ) )
+                    return std::nullopt;
 
-        ApiResponseStatus e;
-        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
-        e.set_error_message( fmt::format( "unknown netclass '{}' in {} assignment", aName, aKind ) );
-        return e;
-    };
-
-    if( aCtx.Request.merge_mode() == MapMergeMode::MMM_REPLACE )
-    {
-        netSettings->ClearNetclassLabelAssignments();
-        netSettings->ClearNetclassPatternAssignments();
-    }
+                ApiResponseStatus e;
+                e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                e.set_error_message( fmt::format( "unknown netclass '{}' in {} assignment", aName, aKind ) );
+                return e;
+            };
 
     for( const project::NetClassAssignment& assignment : aCtx.Request.assignments() )
     {
@@ -415,16 +419,6 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
             if( std::optional<ApiResponseStatus> err = checkNetclassName( netclassName, "net" ) )
                 return tl::unexpected( *err );
         }
-
-        std::set<wxString> netclasses;
-
-        for( const std::string& netclassName : assignment.netclasses() )
-            netclasses.insert( wxString::FromUTF8( netclassName ) );
-
-        if( netclasses.empty() )
-            netSettings->ClearNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ) );
-        else
-            netSettings->SetNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ), netclasses );
     }
 
     for( const project::NetClassPatternAssignment& pattern : aCtx.Request.pattern_assignments() )
@@ -442,7 +436,29 @@ API_HANDLER_COMMON::handleSetNetClassAssignments( const HANDLER_CONTEXT<SetNetCl
             if( std::optional<ApiResponseStatus> err = checkNetclassName( pattern.netclass(), "pattern" ) )
                 return tl::unexpected( *err );
         }
+    }
 
+    if( aCtx.Request.merge_mode() == MapMergeMode::MMM_REPLACE )
+    {
+        netSettings->ClearNetclassLabelAssignments();
+        netSettings->ClearNetclassPatternAssignments();
+    }
+
+    for( const project::NetClassAssignment& assignment : aCtx.Request.assignments() )
+    {
+        std::set<wxString> netclasses;
+
+        for( const std::string& netclassName : assignment.netclasses() )
+            netclasses.insert( wxString::FromUTF8( netclassName ) );
+
+        if( netclasses.empty() )
+            netSettings->ClearNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ) );
+        else
+            netSettings->SetNetclassLabelAssignment( wxString::FromUTF8( assignment.net() ), netclasses );
+    }
+
+    for( const project::NetClassPatternAssignment& pattern : aCtx.Request.pattern_assignments() )
+    {
         std::vector<std::pair<std::unique_ptr<EDA_COMBINED_MATCHER>, wxString>> kept;
 
         for( auto& existing : netSettings->GetNetclassPatternAssignments() )
@@ -473,14 +489,12 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handlePing( const HANDLER_CONTEXT<Ping
 }
 
 
-HANDLER_RESULT<types::Box2> API_HANDLER_COMMON::handleGetTextExtents(
-        const HANDLER_CONTEXT<GetTextExtents>& aCtx )
+HANDLER_RESULT<types::Box2> API_HANDLER_COMMON::handleGetTextExtents( const HANDLER_CONTEXT<GetTextExtents>& aCtx )
 {
     EDA_TEXT text( pcbIUScale );
     google::protobuf::Any any;
-    any.PackFrom( aCtx.Request.text() );
 
-    if( !text.Deserialize( any ) )
+    if( !any.PackFrom( aCtx.Request.text() ) || !text.Deserialize( any ) )
     {
         ApiResponseStatus e;
         e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -524,9 +538,8 @@ HANDLER_RESULT<GetTextAsShapesResponse> API_HANDLER_COMMON::handleGetTextAsShape
 
         EDA_TEXT text( pcbIUScale );
         google::protobuf::Any any;
-        any.PackFrom( *textPtr );
 
-        if( !text.Deserialize( any ) )
+        if( !any.PackFrom( *textPtr ) || !text.Deserialize( any ) )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -544,13 +557,15 @@ HANDLER_RESULT<GetTextAsShapesResponse> API_HANDLER_COMMON::handleGetTextAsShape
             EDA_SHAPE proxy( *subshape );
             proxy.Serialize( any );
             GraphicShape* shapeMsg = entry->mutable_shapes()->add_shapes();
-            any.UnpackTo( shapeMsg );
+
+            if( !any.UnpackTo( shapeMsg ) )
+                wxFAIL_MSG( wxT( "Failed to unpack text-as-shapes component from internal serialization" ) );
         }
 
         if( textMsg.has_textbox() && textMsg.textbox().border_enabled() )
         {
             GraphicShape* border = entry->mutable_shapes()->add_shapes();
-            int width = textMsg.textbox().attributes().stroke_width().value_nm();
+            int width = (int) textMsg.textbox().attributes().stroke_width().value_nm();
             border->mutable_attributes()->mutable_stroke()->mutable_width()->set_value_nm( width );
             VECTOR2I tl = UnpackVector2( textMsg.textbox().top_left() );
             VECTOR2I br = UnpackVector2( textMsg.textbox().bottom_right() );

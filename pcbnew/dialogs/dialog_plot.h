@@ -17,6 +17,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#pragma once
+
 #include <board.h>
 #include <dialog_plot_base.h>
 #include <pcb_plot_params.h>
@@ -27,6 +29,7 @@
 
 class wxRearrangeList;
 class wxBitmapButton;
+class COLOR_SETTINGS;
 
 class JOB_EXPORT_PCB_PLOT;
 
@@ -46,7 +49,6 @@ public:
 private:
     // Event called functions
     void Plot( wxCommandEvent& event ) override;
-    void onOutputDirectoryBrowseClicked( wxCommandEvent& event ) override;
     void OnRightClickLayers( wxMouseEvent& event );
     void OnRightClickAllLayers( wxMouseEvent& event );
     void SetPlotFormat( wxCommandEvent& event ) override;
@@ -64,6 +66,7 @@ private:
     void onAllCopperLayers( wxCommandEvent& event ) override;
     void onDNPCheckbox( wxCommandEvent& event ) override;
     void onSketchPads( wxCommandEvent& event ) override;
+    void onSVGColorChoice( wxCommandEvent& event ) override;
     void onPDFColorChoice( wxCommandEvent& event ) override;
 
     // other functions
@@ -71,8 +74,14 @@ private:
     void applyPlotSettings();
     PLOT_FORMAT getPlotFormat();
     wxString    getSelectedVariant() const;
+    COLOR_SETTINGS* getColorSettings() const;
+    COLOR_SETTINGS* getEditorColorSettings() const;
 
     void arrangeAllLayersList( const LSEQ& aSeq );
+    void populateColorThemeSelector();
+    void setColorThemeSelection( const wxString& aTheme );
+    bool formatUsesColorTheme();
+    void updateColorThemeControl();
     void transferPlotParamsToJob();
     void updatePdfColorOptions();
     void updateJobOutputLabel();

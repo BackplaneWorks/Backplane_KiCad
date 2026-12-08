@@ -18,16 +18,20 @@
  */
 
 #include <widgets/git_commit_pane.h>
+#include <widgets/mdw_workspace_strip.h>
 #include <cli/exit_codes.h>
+#include <dialogs/git/dialog_design_workspace.h>
 #include <dialogs/git/git_advanced_dialog.h>
 #include <dialogs/git/git_status_entries.h>
 #include <frame_type.h>
+#include <kiface_services.h>
 #include <kiway.h>
 #include <kiway_player.h>
 #include <mail_type.h>
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 #include <wx/app.h>
 #include <wx/aui/floatpane.h>
@@ -40,6 +44,7 @@
 #include <wx/hyperlink.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/richmsgdlg.h>
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/statbox.h>
@@ -50,17 +55,23 @@
 
 #include <wx/choicdlg.h>
 
+#include <bitmap_store.h>
 #include <bitmaps.h>
 #include <clipboard.h>
 #include <confirm.h>
+#include <kidialog.h>
 #include <dialogs/git/git_credentials_prompt.h>
 #include <dialogs/git/git_transfer.h>
 #include <dialogs/git/git_ui_utils.h>
+#include <dialogs/git/merge_conflict_prompt.h>
+#include <git/git_library_members.h>
+#include <diff_merge/kicad_diff_types.h>
 #include <diff_merge/merge_dispatch.h>
 #include <kiplatform/ui.h>
 #include <diff_merge/diff_scene.h>
 #include <reporter.h>
 #include <git/kicad_git_common.h>
+#include <git/kigit_ignore.h>
 #include <git/project_git_utils.h>
 #include <git/git_branch_handler.h>
 #include <git/git_commit_handler.h>
@@ -69,12 +80,26 @@
 #include <git/git_push_handler.h>
 #include <eda_base_frame.h>
 #include <kiplatform/environment.h>
+#include <mdw/client/mdw_client.h>
+#include <mdw/client/mdw_events.h>
+#include <mdw/client/mdw_item.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <mdw/mdw_claim_text.h>
+#include <mdw/mdw_framework.h>
+#include <mdw/mdw_backend_registry.h>
+#include <mdw/mdw_lock_tracker.h>
+#include <mdw/mdw_session.h>
+#include <mdw/mdw_workspace_service.h>
+#include <mdw_runtime/mdw_paths.h>
 #include <pgm_base.h>
 #include <project.h>
+#include <project/project_file.h>
 #include <project/project_local_settings.h>
 #include <settings/common_settings.h>
 #include <settings/settings_manager.h>
+#include <set>
 #include <thread>
+#include <widgets/mdw_library_notice.h>
 #include <wildcards_and_files_ext.h>
 #include <widgets/file_checklist_ctrl.h>
 #include <widgets/std_bitmap_button.h>
@@ -86,8 +111,23 @@ namespace
 enum
 {
     ID_OPEN_ADVANCED = wxID_HIGHEST + 1,
+    ID_OPEN_WORKSPACE,
     ID_SET_AUTHOR
 };
+}
+
+
+// A pull may pin libraries not fetched here. Only Get Library Updates fetches, since its dialogs would nag every pull
+static void noticeTeamLibraries( EDA_BASE_FRAME* aFrame )
+{
+    PROJECT&                 project = aFrame->Prj();
+    const MDW_LIBRARY_NOTICE notice = MDW_SETUP::LibraryStatus( project.GetProjectFile().m_WorkspaceLibrarySources,
+                                                                MDW_LIBRARY_SOURCES::TeamLibrariesEnabled() )
+                                              .notice;
+
+    // A notice with nothing new to say would dismiss a standing "Library updates available"
+    if( notice == MDW_LIBRARY_NOTICE::NOT_SET_UP || notice == MDW_LIBRARY_NOTICE::NOT_FETCHED )
+        ShowTeamLibraryNotice( aFrame, project );
 }
 
 
@@ -203,7 +243,7 @@ GIT_COMMIT_PANE::GIT_COMMIT_PANE( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
         m_hasUnpushedCommits( false ),
         m_hasRemote( false ),
         m_headDetached( false ),
-        m_upstreamAhead( false ),
+        m_upstreamAhead( 0 ),
         m_operationInProgress( false ),
         m_operation( GitOperation::None ),
         m_editorsDirty( false )
@@ -220,19 +260,14 @@ GIT_COMMIT_PANE::GIT_COMMIT_PANE( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
     m_summaryCount->SetToolTip( _( "Git tools show up to 72 characters of the summary on one line." ) );
     updateSummaryCount();
 
-    // Only a platform without a native hint for a multi line box gets the label laid over it.
-    if( !m_description->SetHint( _( "Extended Description (optional)" ) ) )
-    {
-        m_descriptionHint = new wxStaticText( this, wxID_ANY, _( "Extended Description (optional)" ) );
-        m_descriptionHint->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
-        m_descriptionHint->Bind( wxEVT_LEFT_DOWN,
-                                 [this]( wxMouseEvent& )
-                                 {
-                                     m_description->SetFocus();
-                                 } );
-    }
+    // No platform hints a multi line box natively, and wx's stand-in text is wiped by ChangeValue
+    m_descriptionHint = new wxStaticText( this, wxID_ANY, _( "Extended Description (optional)" ) );
+    m_descriptionHint->Bind( wxEVT_LEFT_DOWN,
+                             [this]( wxMouseEvent& )
+                             {
+                                 m_description->SetFocus();
+                             } );
 
-    m_settingsButton->SetBitmap( KiBitmapBundle( BITMAPS::config ) );
     m_settingsButton->Bind( wxEVT_BUTTON, &GIT_COMMIT_PANE::onSettings, this );
     m_commitButton->Bind( wxEVT_BUTTON, &GIT_COMMIT_PANE::onCommit, this );
 
@@ -279,6 +314,7 @@ GIT_COMMIT_PANE::GIT_COMMIT_PANE( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
     m_newBranchCheckbox->Bind( wxEVT_CHECKBOX, &GIT_COMMIT_PANE::onNewBranchToggled, this );
     m_recentMessages->Bind( wxEVT_CHOICE, &GIT_COMMIT_PANE::onRecentMessage, this );
     m_showDiffButton->Bind( wxEVT_BUTTON, &GIT_COMMIT_PANE::onShowDiff, this );
+    Bind( wxEVT_SYS_COLOUR_CHANGED, &GIT_COMMIT_PANE::onThemeChanged, this );
     m_copyTrustCommand->Bind( wxEVT_BUTTON,
                               [this]( wxCommandEvent& )
                               {
@@ -311,26 +347,100 @@ GIT_COMMIT_PANE::GIT_COMMIT_PANE( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
     // by side.
     m_inAdvancedWindow = aParent != aFrame;
 
+    m_finishEditing = new wxCheckBox( m_signOffCheckbox->GetParent(), wxID_ANY, _( "Stop editing after push" ) );
+    m_finishEditing->SetToolTip( _( "Once the commit is pushed, let teammates know you are no longer editing "
+                                    "its files. Files changed again since the commit stay marked." ) );
+    m_finishEditing->Hide();
+
+    for( size_t ii = 0; ii < m_optionsSizer->GetItemCount(); ++ii )
+    {
+        if( m_optionsSizer->GetItem( ii )->GetWindow() == m_signOffCheckbox )
+        {
+            m_optionsSizer->Insert( ii + 1, m_finishEditing, 0, wxLEFT | wxRIGHT | wxTOP, 4 );
+            break;
+        }
+    }
+
     // Otherwise the history is only reachable through the gear menu, where users did not find it
     m_historyLink = new wxHyperlinkCtrl( this, wxID_ANY, _( "History..." ), wxEmptyString, wxDefaultPosition,
                                          wxDefaultSize, wxHL_ALIGN_RIGHT | wxNO_BORDER );
     m_historyLink->SetToolTip( _( "Show the commits made to this project" ) );
     m_historyLink->Hide();
+    KIUI::FollowSystemLinkColour( m_historyLink );
+    KIUI::FollowSystemLinkColour( m_workspaceLink );
     m_historyLink->Bind( wxEVT_HYPERLINK,
                          [this]( wxHyperlinkEvent& )
                          {
                              ShowHistory();
                          } );
-    GetSizer()->Add( m_historyLink, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
 
     if( m_inAdvancedWindow )
+    {
+        GetSizer()->Add( m_historyLink, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    }
+    else
+    {
+        wxBoxSizer* footerRow = new wxBoxSizer( wxHORIZONTAL );
+        footerRow->AddStretchSpacer();
+        footerRow->Add( m_historyLink, 0, wxALIGN_CENTER_VERTICAL );
+        GetSizer()->Add( footerRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    }
+
+    // A short dock scrolls, and the list must still show a few files when it does
+    m_checklist->SetMinSize( FromDIP( wxSize( -1, 100 ) ) );
+
+    if( m_inAdvancedWindow )
+    {
         layoutWide();
+    }
+    else
+    {
+        // The docked pane is where the project's workspace connection is shown
+        m_workspaceStrip = new MDW_WORKSPACE_STRIP( this, aFrame );
+        GetSizer()->Insert( 0, m_workspaceStrip, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6 );
+    }
+
+    applyTheme();
 
     // Sized by hand, or a long branch name would set the width of the whole row. Wide enough
     // for an ordinary name, with the tooltip carrying the rest when one is longer.
 
-    // Measured while every control is still shown.
-    m_minDockWidth = GetSizer()->CalcMin().x;
+    // Measured while every control is still shown, leaving room for the scrollbar a short dock adds
+    m_minDockWidth = GetSizer()->CalcMin().x + wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, this );
+
+    // The advanced window takes its minimum from this, and the branch row stays hidden until the status arrives
+    if( m_inAdvancedWindow )
+        SetMinSize( wxSize( m_minDockWidth, -1 ) );
+
+    // A dock shorter than the controls scrolls them rather than drawing them over each other
+    SetScrollRate( 0, FromDIP( 10 ) );
+
+    OnGitTransfersChanged();
+
+    // A session bound or reconnected after the last refresh brings claims the pane has not read
+    m_mdwEvents = MDW_CLIENT::Get().Subscribe( this,
+                                               [this]( const MDW_EVENT& aEvent )
+                                               {
+                                                   // The tracker already holds what these say
+                                                   if( aEvent.type == MDW_EVENT_TYPE::ITEM_LOCKED
+                                                       || aEvent.type == MDW_EVENT_TYPE::ITEM_UNLOCKED
+                                                       || aEvent.type == MDW_EVENT_TYPE::LOCKS_CHANGED )
+                                                   {
+                                                       refreshOwners();
+                                                   }
+                                                   else if( aEvent.type == MDW_EVENT_TYPE::WORKSPACE_BOUND
+                                                            || aEvent.type == MDW_EVENT_TYPE::WORKSPACE_UNBOUND
+                                                            || aEvent.type == MDW_EVENT_TYPE::WORKSPACE_RECONNECTED
+                                                            || aEvent.type == MDW_EVENT_TYPE::REVISION_CHECKED_OUT
+                                                            || aEvent.type == MDW_EVENT_TYPE::REVISION_CHECKED_IN )
+                                                   {
+                                                       // An unbound project must drop the workspace text
+                                                       if( aEvent.type == MDW_EVENT_TYPE::WORKSPACE_UNBOUND )
+                                                           RefreshFileList();
+                                                       else
+                                                           loadLocks();
+                                                   }
+                                               } );
 
     RefreshFileList();
 }
@@ -341,27 +451,27 @@ void GIT_COMMIT_PANE::layoutWide()
     wxSizer* column = GetSizer();
     column->Detach( m_changesRow );
     column->Detach( m_emptyLabel );
+    column->Detach( m_workspaceLink );
     column->Detach( m_trustRow );
     column->Detach( m_undoCommitButton );
     column->Detach( m_checklist );
     column->GetItem( m_description )->SetProportion( 1 );
     column->SetMinSize( FromDIP( wxSize( 280, -1 ) ) );
 
+    // The docked pane's cap is for a narrow dock; here the caption and most of a message fit
+    m_recentMessages->SetMaxSize( wxDefaultSize );
+    m_recentMessages->SetMinSize( FromDIP( wxSize( 170, -1 ) ) );
+
     wxStaticText* heading = new wxStaticText( this, wxID_ANY, _( "Commit Message" ) );
     heading->SetFont( heading->GetFont().Bold() );
     column->Insert( 0, heading, 0, wxLEFT | wxRIGHT | wxTOP, 8 );
 
-    // Use the diff colors for the summary's line counts.
     wxStaticBoxSizer* summary = new wxStaticBoxSizer( wxVERTICAL, this, _( "Summary" ) );
     wxWindow*         box = summary->GetStaticBox();
 
     m_summaryFiles = new wxStaticText( box, wxID_ANY, wxEmptyString );
     m_summaryAdded = new wxStaticText( box, wxID_ANY, wxEmptyString );
     m_summaryRemoved = new wxStaticText( box, wxID_ANY, wxEmptyString );
-
-    const KICAD_DIFF::DIFF_COLOR_THEME theme = KICAD_DIFF::DIFF_COLOR_THEME::ForText( KIPLATFORM::UI::IsDarkTheme() );
-    m_summaryAdded->SetForegroundColour( theme.added.ToColour() );
-    m_summaryRemoved->SetForegroundColour( theme.removed.ToColour() );
 
     wxBoxSizer* lines = new wxBoxSizer( wxHORIZONTAL );
     lines->Add( m_summaryAdded, 0, wxRIGHT, 8 );
@@ -383,9 +493,13 @@ void GIT_COMMIT_PANE::layoutWide()
     wxBoxSizer* files = new wxBoxSizer( wxVERTICAL );
     files->Add( m_changesRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8 );
     files->Add( m_emptyLabel, 0, wxALL, 8 );
+    files->Add( m_workspaceLink, 0, wxBOTTOM | wxLEFT | wxRIGHT, 8 );
     files->Add( m_trustRow, 0, wxEXPAND | wxBOTTOM | wxLEFT | wxRIGHT, 8 );
     files->Add( m_undoCommitButton, 0, wxBOTTOM | wxLEFT | wxRIGHT, 8 );
     files->Add( m_checklist, 1, wxALL | wxEXPAND, 4 );
+
+    // The list is the only part that stretches, so without a floor the docked split leaves it one row tall
+    m_checklist->SetMinSize( FromDIP( wxSize( -1, 120 ) ) );
 
     wxBoxSizer* row = new wxBoxSizer( wxHORIZONTAL );
     row->Add( files, 1, wxEXPAND );
@@ -405,6 +519,10 @@ void GIT_COMMIT_PANE::SetFileSelectedHandler( std::function<void( const wxString
 
 GIT_COMMIT_PANE::~GIT_COMMIT_PANE()
 {
+    // Before the members go, so neither a handler nor another pane's Cancel reaches this pane
+    m_transferLink.reset();
+    m_ownHold.Release();
+
     m_refresh.Cancel();
     m_actionQuery.Cancel();
 
@@ -434,14 +552,21 @@ void GIT_COMMIT_PANE::syncListener()
     if( m_listenerAttached )
         GIT_ADVANCED_DIALOG::CloseActive();
 
+    // Claims to release after a push name the previous project's files
+    m_finishPending.clear();
+    m_finishOnRefresh = false;
+    m_finishEditing->SetValue( false );
+
     m_refresh.Cancel();
     m_actionQuery.Cancel();
+    dropKeyringWait();
 
     if( m_actionPending )
     {
         m_actionPending = false;
         setBusy( false, wxEmptyString );
     }
+
     m_hasRepo = false;
 
     m_amendCheckbox->SetValue( false );
@@ -459,6 +584,11 @@ void GIT_COMMIT_PANE::syncListener()
                                     RefreshFileList();
                                 } );
     m_listenerSession = common;
+    updateCommitButton();
+
+    // Another window's transfer on this repository shows here and this pane's Cancel can stop it
+    m_transferLink = common->Transfers().Subscribe( this );
+    OnGitTransfersChanged();
 }
 
 
@@ -469,7 +599,8 @@ struct GIT_COMMIT_PANE::STATUS
     bool                              hasRemote = false;
     bool                              headDetached = false;
     bool                              operationInProgress = false;
-    bool                              upstreamAhead = false;
+    size_t                            upstreamAhead = 0;
+    size_t                            unpushed = 0;
     GitOperation                      operation = GitOperation::None;
     std::pair<wxString, wxString>     head;
     wxString                          attachError;
@@ -486,6 +617,9 @@ void GIT_COMMIT_PANE::RefreshFileList()
 {
     syncListener();
 
+    if( m_workspaceStrip )
+        m_workspaceStrip->Sync();
+
     // A session attached before the preference was turned off is still bound.
     if( !Pgm().GetCommonSettings()->m_Git.enableGit )
     {
@@ -493,6 +627,8 @@ void GIT_COMMIT_PANE::RefreshFileList()
         showDisabledState();
         return;
     }
+
+    loadLocks();
 
     std::shared_ptr<KIGIT_COMMON> common = m_frame->Prj().GetGitCommon();
     wxString                      projectPath = m_frame->Prj().GetProjectPath();
@@ -508,12 +644,18 @@ void GIT_COMMIT_PANE::RefreshFileList()
             {
                 status->hasRepo = true;
                 status->entries = BuildGitChangeEntries( aCommon, projectPath, dark );
-                status->hasLocalCommits = aCommon.HasLocalCommits();
                 status->hasRemote = aCommon.HasPushAndPullRemote();
                 status->headDetached = aCommon.IsHeadDetached();
                 status->operationInProgress = aCommon.IsOperationInProgress();
                 status->operation = aCommon.OperationInProgress();
-                status->upstreamAhead = aCommon.HasUpstreamCommits();
+
+                if( std::optional<KIGIT_UPSTREAM_STATUS> upstream = aCommon.UpstreamStatus() )
+                {
+                    status->hasLocalCommits = upstream->HasLocalCommits();
+                    status->upstreamAhead = upstream->divergence.behind;
+                    status->unpushed = upstream->divergence.ahead;
+                }
+
                 status->branches = aCommon.GetBranches();
                 KIGIT::SortBranchesForDisplay( status->branches );
                 status->currentBranch = aCommon.GetCurrentBranchName();
@@ -541,10 +683,283 @@ void GIT_COMMIT_PANE::RefreshFileList()
 }
 
 
+// A design workspace without git still works from this panel's strip
+static wxString gitOffStatus()
+{
+    if( Pgm().MdwFrameworkOrNull() )
+        return _( "Git is turned off in Preferences. The design workspace is still available." );
+
+    return _( "Version control is turned off in Preferences." );
+}
+
+
+bool GIT_COMMIT_PANE::hasWorkspaceSession() const
+{
+    MDW_FRAMEWORK* framework = Pgm().MdwFrameworkOrNull();
+
+    return framework && framework->Session( m_frame->Prj().GetProjectFullName() );
+}
+
+
+wxString GIT_COMMIT_PANE::workspaceStatus() const
+{
+    constexpr size_t MAX_LISTED = 8;
+
+    wxString text = _( "This project is managed in a Design Workspace." );
+
+    std::shared_ptr<MDW_SESSION> session = ownershipSession();
+
+    if( !session )
+        return text;
+
+    // The local settings record every file ever bound, and only the ones the user holds are checked out
+    std::vector<wxString> held;
+
+    for( const auto& [path, itemId] : m_frame->Prj().GetLocalSettings().WorkspaceItems() )
+    {
+        if( session->LockTracker().Get( itemId ).locked_by_me )
+            held.push_back( path );
+    }
+
+    if( held.empty() )
+        return text;
+
+    text << wxS( "\n\n" ) << _( "Checked out files" );
+
+    for( size_t i = 0; i < held.size() && i < MAX_LISTED; ++i )
+        text << wxS( "\n" ) << held[i];
+
+    if( held.size() > MAX_LISTED )
+        text << wxS( "\n" ) << wxString::Format( _( "and %zu more" ), held.size() - MAX_LISTED );
+
+    return text;
+}
+
+
+void GIT_COMMIT_PANE::updateWorkspaceLink()
+{
+    m_workspaceLink->Show( m_workspaceStatus && m_emptyLabel->IsShown() && !m_inAdvancedWindow );
+}
+
+
+void GIT_COMMIT_PANE::OnOpenWorkspace( wxHyperlinkEvent& aEvent )
+{
+    ShowWorkspaceItem( wxEmptyString );
+}
+
+
+void GIT_COMMIT_PANE::loadLocks()
+{
+    if( std::shared_ptr<MDW_SESSION> session = ownershipSession() )
+    {
+        session->RunAsync<MDW_RESULT>(
+                this,
+                [weak = std::weak_ptr<MDW_SESSION>( session )]()
+                {
+                    // Held strongly, the session could end on its own worker
+                    std::shared_ptr<MDW_SESSION> live = weak.lock();
+
+                    return live ? live->ListLocks() : MDW_RESULT::Fail( MDW_ERROR_CODE::BACKEND_LOST );
+                },
+                [this]( const MDW_RESULT& )
+                {
+                    refreshOwners();
+                } );
+    }
+    else
+    {
+        refreshOwners();
+    }
+}
+
+
+std::shared_ptr<MDW_SESSION> GIT_COMMIT_PANE::ownershipSession() const
+{
+    MDW_FRAMEWORK* framework = Pgm().MdwFrameworkOrNull();
+
+    if( !framework )
+        return nullptr;
+
+    std::shared_ptr<MDW_SESSION> session = framework->Session( m_frame->Prj().GetProjectFullName() );
+
+    if( !session || !session->Service() || !session->Service()->Supports( MDW_CAPABILITY_GROUP::LOCKING ) )
+        return nullptr;
+
+    return session;
+}
+
+
+void GIT_COMMIT_PANE::refreshOwners()
+{
+    if( m_workspaceStatus )
+        setStatusText( workspaceStatus() );
+
+    std::shared_ptr<MDW_SESSION> session = ownershipSession();
+
+    m_editedByOthers.clear();
+    m_editedByMe.clear();
+    m_claimsUnread.clear();
+    m_checklist->ShowOwners( session != nullptr );
+
+    if( !session )
+    {
+        updateFinishEditing();
+        return;
+    }
+
+    std::map<wxString, std::pair<wxString, wxString>> owners;
+    const wxDateTime                                  now = wxDateTime::Now();
+
+    for( const wxString& path : m_shownPaths )
+    {
+        wxString      itemId = itemIdFor( path );
+        MDW_LOCK_INFO info = itemId.IsEmpty() ? MDW_LOCK_INFO() : session->LockTracker().Get( itemId );
+
+        if( !info.is_locked && !info.known )
+        {
+            m_claimsUnread.insert( path );
+            owners[path] = { _( "Unknown" ), MdwClaimLabel( info, now ) };
+            continue;
+        }
+
+        if( !info.is_locked )
+            continue;
+
+        wxString owner = info.locked_by_me                   ? _( "You" )
+                         : info.owner_display_name.IsEmpty() ? _( "Someone" )
+                                                             : info.owner_display_name;
+        if( info.locked_by_me )
+            m_editedByMe.insert( path );
+        else
+            m_editedByOthers[path] = info;
+
+        owners[path] = { owner, MdwClaimLabel( info, now ) };
+    }
+
+    m_checklist->SetOwners( owners );
+    updateFinishEditing();
+}
+
+
+wxString GIT_COMMIT_PANE::itemIdFor( const wxString& aPath ) const
+{
+    PROJECT&            project = m_frame->Prj();
+    const PROJECT_FILE& projectFile = project.GetProjectFile();
+    const wxString      localPath = MdwLocalPath( project.GetGitCommon()->GetProjectDir(), aPath );
+
+    // A project left on this computer has no items here, whatever its file records
+    if( project.GetLocalSettings().m_WorkspaceDisabledHere )
+        return wxString();
+
+    MDW_FRAMEWORK*              framework = Pgm().MdwFrameworkOrNull();
+    const MDW_BACKEND_MANIFEST* manifest =
+            framework ? framework->Registry().Find( projectFile.m_WorkspaceBackend ) : nullptr;
+
+    // A backend bound to the repository names its items by their path in it
+    if( !manifest || manifest->binding_source != MDW_BINDING_SOURCE::GIT_REMOTE )
+        return project.GetLocalSettings().GetWorkspaceItemId( localPath );
+
+    std::shared_ptr<KIGIT_COMMON> git = project.GetGitCommon();
+    wxString relative = git ? MdwRootRelative( git->GetGitRootDirectory(), localPath ) : wxString();
+
+    return MdwIsSafeRelativePath( relative.ToStdString( wxConvUTF8 ) ) ? relative : wxString();
+}
+
+
+void GIT_COMMIT_PANE::updateFinishEditing()
+{
+    bool offered = false;
+
+    if( m_checklist->IsShown() )
+    {
+        for( const wxString& path : m_checklist->GetCheckedPaths() )
+            offered |= m_editedByMe.count( path ) > 0;
+    }
+
+    if( offered != m_finishEditing->IsShown() )
+    {
+        m_finishEditing->Show( offered );
+        Layout();
+    }
+}
+
+
+void GIT_COMMIT_PANE::finishEditing( const std::set<wxString>& aChanged )
+{
+    std::shared_ptr<MDW_SESSION> session = ownershipSession();
+    std::vector<wxString>        items;
+    bool                         continuing = false;
+
+    // Unsaved edits are in no file yet, so a dirty editor keeps every pending claim
+    bool unsaved = DocumentEditorsDirty( m_frame->Kiway() );
+
+    // Unpublished edits made since the commit keep their file in editing until a later push
+    for( auto it = m_finishPending.begin(); it != m_finishPending.end(); )
+    {
+        if( aChanged.count( *it ) || !session || unsaved )
+        {
+            continuing = true;
+            ++it;
+            continue;
+        }
+
+        items.push_back( itemIdFor( *it ) );
+        it = m_finishPending.erase( it );
+    }
+
+    if( items.empty() )
+    {
+        if( continuing )
+            setBusy( false, _( "Pushed. Editing continues on files changed since the commit." ) );
+
+        return;
+    }
+
+    session->RunAsync<bool>(
+            this,
+            [items, source = MDW_CLIENT::Get().ProjectSource()]()
+            {
+                if( !source )
+                    return false;
+
+                bool ended = true;
+
+                for( const wxString& item : items )
+                {
+                    if( item.IsEmpty() )
+                        continue;
+
+                    auto [result, lock] = MdwSync<MDW_LOCK_INFO>(
+                            [&]( MDW_DONE<MDW_LOCK_INFO> aDone )
+                            {
+                                return source->Unlock( MDW_ITEM_REF{ item, wxEmptyString, wxEmptyString }, false,
+                                                       std::move( aDone ) );
+                            } );
+
+                    ended &= result.IsOk();
+                }
+
+                return ended;
+            },
+            [this, continuing]( bool aEnded )
+            {
+                if( !aEnded )
+                    setBusy( false, _( "Pushed, but the editing claim could not be ended." ) );
+                else if( continuing )
+                    setBusy( false, _( "Pushed. Editing continues on files changed since the commit." ) );
+                else
+                    setBusy( false, _( "Pushed. Editing finished." ) );
+
+                refreshOwners();
+            } );
+}
+
+
 void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
 {
     std::vector<FILE_CHECKLIST_ENTRY> entries = aStatus.entries;
     m_hasRepo = aStatus.hasRepo;
+    m_workspaceStatus = false;
     m_hasRemote = aStatus.hasRemote;
     m_headDetached = aStatus.headDetached;
     m_operationInProgress = aStatus.operationInProgress;
@@ -553,6 +968,7 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
 
     // Without a remote there is nowhere to push to, so local commits are not waiting for it.
     m_hasUnpushedCommits = aStatus.hasLocalCommits && m_hasRemote;
+    m_unpushedCount = m_hasUnpushedCommits ? aStatus.unpushed : 0;
     m_lineStats = aStatus.lineStats;
     populateBranches( aStatus );
     populateRecentMessages( aStatus.recentMessages );
@@ -584,7 +1000,14 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
         m_shownPaths.insert( entry.path );
 
     m_checklist->SetEntries( entries );
+    refreshOwners();
     updateSummary();
+
+    if( m_finishOnRefresh )
+    {
+        m_finishOnRefresh = false;
+        finishEditing( m_shownPaths );
+    }
 
     bool     hasChanges = !entries.empty();
     wxString trustCommand;
@@ -618,17 +1041,31 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
     else
     {
         if( !Pgm().GetCommonSettings()->m_Git.enableGit )
-            setStatusText( _( "Version control is turned off in Preferences." ) );
+            setStatusText( gitOffStatus() );
         else if( !aStatus.hasRepo && !aStatus.attachError.IsEmpty() )
         {
             setStatusText( aStatus.attachError );
             trustCommand = aStatus.attachTrustCommand;
         }
+        else if( !aStatus.hasRepo && hasWorkspaceSession() )
+        {
+            m_workspaceStatus = true;
+            setStatusText( workspaceStatus() );
+        }
         else if( !aStatus.hasRepo )
             setStatusText( _( "This project is not under version control. To set it up, right click "
                               "the project in the project manager and choose Version Control." ) );
         else if( m_upstreamAhead )
-            setStatusText( _( "The tracked branch has changes this project does not. Get Changes brings them in." ) );
+            setStatusText( wxString::Format( wxPLURAL( "The tracked branch has %zu commit this project does not. "
+                                                       "Get Changes brings it in.",
+                                                       "The tracked branch has %zu commits this project does not. "
+                                                       "Get Changes brings them in.",
+                                                       m_upstreamAhead ),
+                                             m_upstreamAhead ) );
+        else if( m_unpushedCount )
+            setStatusText( wxString::Format( wxPLURAL( "%zu commit is waiting to be pushed.",
+                                                       "%zu commits are waiting to be pushed.", m_unpushedCount ),
+                                             m_unpushedCount ) );
         else if( m_hasUnpushedCommits )
             setStatusText( _( "Committed changes are waiting to be pushed." ) );
         else
@@ -638,6 +1075,7 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
     }
 
     showTrustCommand( trustCommand );
+    updateWorkspaceLink();
     m_historyLink->Show( m_hasRepo && !m_inAdvancedWindow );
     m_undoCommitButton->Show( m_canAmend );
     m_undoCommitButton->Enable( m_canAmend && !m_actionPending && !m_transfer.IsBusy() );
@@ -660,9 +1098,19 @@ void GIT_COMMIT_PANE::ShowHistory()
 }
 
 
+void GIT_COMMIT_PANE::ShowWorkspaceItem( const wxString& aItemId )
+{
+    if( GIT_ADVANCED_DIALOG::CanOpenFor( m_frame ) )
+        GIT_ADVANCED_DIALOG::ShowWorkspaceItem( m_frame, this, aItemId );
+    else
+        DIALOG_DESIGN_WORKSPACE::ShowForFrame( m_frame, aItemId );
+}
+
+
 void GIT_COMMIT_PANE::showDisabledState()
 {
     m_actionQuery.Cancel();
+    dropKeyringWait();
 
     if( m_actionPending )
     {
@@ -670,12 +1118,14 @@ void GIT_COMMIT_PANE::showDisabledState()
         setBusy( false, wxEmptyString );
     }
     m_hasRepo = false;
+    m_workspaceStatus = false;
     m_hasUnpushedCommits = false;
+    m_unpushedCount = 0;
     m_hasRemote = false;
     m_headDetached = false;
     m_operationInProgress = false;
     m_operation = GitOperation::None;
-    m_upstreamAhead = false;
+    m_upstreamAhead = 0;
     m_editorsDirty = false;
 
     m_shownPaths.clear();
@@ -692,9 +1142,10 @@ void GIT_COMMIT_PANE::showDisabledState()
     m_undoHead = {};
     m_undoCommitButton->Hide();
     m_historyLink->Hide();
+    m_workspaceLink->Hide();
     updateMessageVisibility( false );
 
-    setStatusText( _( "Version control is turned off in Preferences." ) );
+    setStatusText( gitOffStatus() );
     m_emptyLabel->Show( true );
     showTrustCommand( wxEmptyString );
 
@@ -720,6 +1171,10 @@ void GIT_COMMIT_PANE::setStatusText( const wxString& aText )
 
 bool GIT_COMMIT_PANE::Layout()
 {
+    // Rows shown or hidden change the content height without the size event wx refits the scroll area on
+    if( GetBestVirtualSize() != GetVirtualSize() )
+        FitInside();
+
     bool done = layoutAndWrapStatus();
 
     // AUI sizes a pane from its pane info alone and squeezes the controls past their minimum
@@ -777,13 +1232,23 @@ void GIT_COMMIT_PANE::updateDockMinHeight()
     if( !pane.IsOk() )
         return;
 
-    // A refresh passes through shorter states, so compare with what the manager already has
-    const bool changed = pane.min_size.y != m_dockMinHeight;
+    wxAuiFloatingFrame* floating = wxDynamicCast( pane.frame, wxAuiFloatingFrame );
+    int                 minHeight = m_dockMinHeight;
 
-    pane.MinSize( pane.min_size.x, m_dockMinHeight );
+    if( manager->GetManagedWindow() )
+        m_dockFrameHeight = manager->GetManagedWindow()->GetClientSize().y;
+
+    // A minimum taller than the frame makes AUI place the pane past the bottom, so let the pane scroll instead
+    if( !floating && m_dockFrameHeight >= 0 )
+        minHeight = std::min( minHeight, m_dockFrameHeight );
+
+    // A refresh passes through shorter states, so compare with what the manager already has
+    const bool changed = pane.min_size.y != minHeight;
+
+    pane.MinSize( pane.min_size.x, minHeight );
 
     // A floating pane is laid out by a copy of its info in the floating frame's own manager
-    if( wxAuiFloatingFrame* floating = wxDynamicCast( pane.frame, wxAuiFloatingFrame ) )
+    if( floating )
     {
         wxAuiManager&  inner = floating->GetAuiManager();
         wxAuiPaneInfo& innerPane = inner.GetPane( this );
@@ -810,9 +1275,47 @@ void GIT_COMMIT_PANE::updateDockMinHeight()
 }
 
 
+void GIT_COMMIT_PANE::applyTheme()
+{
+    m_settingsButton->SetBitmap( KiBitmapBundle( BITMAPS::config ) );
+    m_descriptionHint->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+
+    // The summary's line counts use the diff colours
+    if( m_summaryAdded )
+    {
+        const KICAD_DIFF::DIFF_COLOR_THEME theme =
+                KICAD_DIFF::DIFF_COLOR_THEME::ForText( KIPLATFORM::UI::IsDarkTheme() );
+
+        m_summaryAdded->SetForegroundColour( theme.added.ToColour() );
+        m_summaryRemoved->SetForegroundColour( theme.removed.ToColour() );
+    }
+}
+
+
+void GIT_COMMIT_PANE::onThemeChanged( wxSysColourChangedEvent& aEvent )
+{
+    // Icons and colours picked at construction belong to the theme that was active then
+    applyTheme();
+
+    // The list's row colours are chosen when its status is read
+    RefreshFileList();
+
+    aEvent.Skip();
+}
+
+
 void GIT_COMMIT_PANE::onIdle( wxIdleEvent& aEvent )
 {
     aEvent.Skip();
+
+    // The clamp follows the frame, which resizes without the pane's layout changing
+    wxAuiManager* manager = wxAuiManager::GetManager( this );
+
+    if( manager && manager->GetManagedWindow()
+        && manager->GetManagedWindow()->GetClientSize().y != m_dockFrameHeight )
+    {
+        m_dockUpdatePending = true;
+    }
 
     // Update() from inside Layout() would recurse, and during a sash drag it would drop the drag
     if( m_dockUpdatePending && !wxWindow::GetCapture() )
@@ -841,8 +1344,20 @@ void GIT_COMMIT_PANE::onSettings( wxCommandEvent& aEvent )
 {
     wxMenu menu;
 
+    // Without a repository the advanced window would close as it opened
+    if( !m_inAdvancedWindow && !GIT_ADVANCED_DIALOG::CanOpenFor( m_frame ) && hasWorkspaceSession() )
+    {
+        menu.Append( ID_OPEN_WORKSPACE, _( "Open Design Workspace..." ) );
+        menu.Bind( wxEVT_MENU,
+                   [this]( wxCommandEvent& )
+                   {
+                       ShowWorkspaceItem( wxEmptyString );
+                   },
+                   ID_OPEN_WORKSPACE );
+    }
+
     // Inside the advanced window the entry would only raise the window it is in.
-    if( !m_inAdvancedWindow )
+    if( !m_inAdvancedWindow && GIT_ADVANCED_DIALOG::CanOpenFor( m_frame ) )
     {
         menu.Append( ID_OPEN_ADVANCED, _( "Open Advanced Git Window..." ) );
         menu.Bind( wxEVT_MENU,
@@ -904,6 +1419,7 @@ void GIT_COMMIT_PANE::updateMessageVisibility( bool aHasChanges )
     m_signOffCheckbox->Show( show );
     m_newBranchCheckbox->Show( show );
     m_newBranchName->Show( show );
+    updateFinishEditing();
 }
 
 
@@ -937,8 +1453,19 @@ void GIT_COMMIT_PANE::updateCommitButton()
 {
     // While a transfer runs the busy state owns the controls. Checklist or message edits
     // must not re-enable the buttons under it.
-    if( m_transfer.IsBusy() || m_actionPending )
+    if( m_transfer.IsBusy() || othersBusy() || m_actionPending )
         return;
+
+    // Until the repository's status arrives the ticked rows may still be another repository's
+    if( !m_hasRepo )
+    {
+        m_commitButton->Enable( false );
+        m_commitAndPushItem->Enable( false );
+        m_pullButton->SetLabel( _( "Get Changes" ) );
+        m_pullButton->UnsetToolTip();
+        m_pullButton->Enable( false );
+        return;
+    }
 
     if( m_operationInProgress )
     {
@@ -955,14 +1482,18 @@ void GIT_COMMIT_PANE::updateCommitButton()
         return;
     }
 
-    m_pullButton->SetLabel( _( "Get Changes" ) );
-
     // The empty state label only shows when there is nothing to commit, so the button carries
     // the notice the rest of the time.
     if( m_upstreamAhead )
+    {
+        m_pullButton->SetLabel( wxString::Format( _( "Get Changes (%zu)" ), m_upstreamAhead ) );
         m_pullButton->SetToolTip( _( "The tracked branch has commits this project does not have." ) );
+    }
     else
+    {
+        m_pullButton->SetLabel( _( "Get Changes" ) );
         m_pullButton->UnsetToolTip();
+    }
 
     bool hasCheckedChanges = !m_checklist->GetCheckedPaths().empty();
     bool amend = m_amendCheckbox->IsChecked();
@@ -1010,7 +1541,11 @@ void GIT_COMMIT_PANE::updateCommitButton()
     }
     else if( m_hasUnpushedCommits )
     {
-        mainLabel = _( "Push" );
+        if( m_unpushedCount )
+            mainLabel = wxString::Format( _( "Push (%zu)" ), m_unpushedCount );
+        else
+            mainLabel = _( "Push" );
+
         mainEnabled = true;
         m_commitButtonPushes = true;
     }
@@ -1059,6 +1594,7 @@ void GIT_COMMIT_PANE::updateCommitButton()
     if( m_emptyLabel->IsShown() != showReason )
     {
         m_emptyLabel->Show( showReason );
+        updateWorkspaceLink();
         Layout();
     }
 
@@ -1199,9 +1735,6 @@ void GIT_COMMIT_PANE::onRecentMessage( wxCommandEvent& aEvent )
 
 void GIT_COMMIT_PANE::updateDescriptionHint()
 {
-    if( !m_descriptionHint )
-        return;
-
     // Over the box's top left corner, where typed text would start.
     bool    show = m_description->IsShown() && m_description->IsEmpty();
     wxPoint at = m_description->GetPosition() + wxPoint( FromDIP( 6 ), FromDIP( 4 ) );
@@ -1224,6 +1757,7 @@ void GIT_COMMIT_PANE::setDescription( const wxString& aText )
 void GIT_COMMIT_PANE::onChecklistChanged( wxDataViewEvent& aEvent )
 {
     updateCommitButton();
+    updateFinishEditing();
     updateSummary();
 }
 
@@ -1263,10 +1797,42 @@ void GIT_COMMIT_PANE::onChecklistContextMenu( wxDataViewEvent& aEvent )
     if( path.IsEmpty() )
         return;
 
+    // The list holds only files, so the target is never a directory.
+    GIT_IGNORE_TARGET target;
+
+    // Git keeps tracking a file it already knows, so ignoring is only offered for one it does not.
+    bool canIgnore = false;
+
+    {
+        std::shared_ptr<KIGIT_COMMON> common = m_frame->Prj().GetGitCommon();
+        KIGIT::ACTION_LOCK            lock = common->TryLockActionLocal();
+
+        if( lock.owns_lock() )
+        {
+            const std::optional<wxString> prefix = common->GetProjectPrefix();
+
+            if( prefix && path.StartsWith( *prefix ) )
+                target.path = path.Mid( prefix->length() );
+
+            canIgnore = !target.path.IsEmpty() && !KIGIT::IgnoreState( *common, target.path, false ).tracked;
+        }
+    }
+
+    const wxString extensionRule = KIGIT::ExtensionIgnoreRule( target.path );
+
     wxMenu menu;
     menu.Append( 1, _( "Show History for This File" ) );
     menu.AppendSeparator();
     menu.Append( 2, _( "Discard Changes" ) );
+
+    if( canIgnore )
+    {
+        menu.AppendSeparator();
+        menu.Append( 3, _( "Ignore This File" ) );
+
+        if( !extensionRule.IsEmpty() )
+            menu.Append( 4, wxString::Format( _( "Ignore All '%s' Files" ), extensionRule ) );
+    }
 
     switch( GetPopupMenuSelectionFromUser( menu ) )
     {
@@ -1282,6 +1848,10 @@ void GIT_COMMIT_PANE::onChecklistContextMenu( wxDataViewEvent& aEvent )
     case 2:
         discardFile( m_frame->Prj().GetGitCommon(), path );
         break;
+
+    case 3: ChangeGitIgnore( m_frame, this, GIT_IGNORE_CHANGE::IGNORE_PATH, { target } ); break;
+
+    case 4: ChangeGitIgnore( m_frame, this, GIT_IGNORE_CHANGE::IGNORE_EXTENSION, { target } ); break;
 
     default:
         break;
@@ -1373,7 +1943,7 @@ void GIT_COMMIT_PANE::confirmDiscardFile( std::shared_ptr<KIGIT_COMMON> aCommon,
 
     // Dropping the staged entry before touching the file means a contended lock or an index
     // failure leaves everything unchanged.
-    std::unique_lock<std::mutex> lock = KIGIT::TryLockAction( *aCommon, this );
+    KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *aCommon, this );
 
     if( !lock.owns_lock() )
         return;
@@ -1446,6 +2016,19 @@ void GIT_COMMIT_PANE::onPull( wxCommandEvent& aEvent )
 {
     syncListener();
 
+    // The button reads Cancel for another window's transfer, which only its owner can stop
+    if( othersBusy() && !m_transfer.IsBusy() )
+    {
+        if( othersCanCancel() )
+        {
+            // Before the calls, which may end the transfers and restore the button
+            m_pullButton->Enable( false );
+            transfers().CancelAll();
+        }
+
+        return;
+    }
+
     std::shared_ptr<KIGIT_COMMON> common = m_frame->Prj().GetGitCommon();
 
     if( !common->GetRepo() )
@@ -1453,6 +2036,7 @@ void GIT_COMMIT_PANE::onPull( wxCommandEvent& aEvent )
 
     if( m_actionPending )
     {
+        abandonKeyringWait();
         m_actionQuery.Cancel();
         m_actionPending = false;
         setBusy( false, _( "Cancelled." ) );
@@ -1467,6 +2051,10 @@ void GIT_COMMIT_PANE::onPull( wxCommandEvent& aEvent )
         m_transfer.Cancel();
 
         m_pullButton->Enable( false );
+
+        // The one Cancel button stops the other windows' transfers as well
+        transfers().CancelAll();
+
         m_frame->SetStatusText( _( "Cancelling. A stalled connection stops only when it times out." ) );
         return;
     }
@@ -1484,7 +2072,7 @@ void GIT_COMMIT_PANE::onPull( wxCommandEvent& aEvent )
 bool GIT_COMMIT_PANE::transferCanStart()
 {
     // The Advanced window also calls this, with the panel's status out of sight.
-    if( m_transfer.IsBusy() || m_actionPending )
+    if( m_transfer.IsBusy() || othersBusy() || m_actionPending )
     {
         KIGIT::ShowBusyMessage( this );
         return false;
@@ -1525,6 +2113,7 @@ void GIT_COMMIT_PANE::Pull()
         return;
     }
 
+    m_credentialPrompts = 0;
     submitPull( common, false );
 }
 
@@ -1550,6 +2139,7 @@ void GIT_COMMIT_PANE::Push()
         return;
     }
 
+    m_credentialPrompts = 0;
     submitPush( common );
 }
 
@@ -1633,7 +2223,7 @@ void GIT_COMMIT_PANE::finishAbandonOperation( std::shared_ptr<KIGIT_COMMON> aCom
     bool            ok = false;
 
     {
-        std::unique_lock<std::mutex> lock = KIGIT::TryLockAction( *aCommon, this );
+        KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *aCommon, this );
 
         if( !lock.owns_lock() )
             return;
@@ -1672,7 +2262,7 @@ void GIT_COMMIT_PANE::onUndoCommit( wxCommandEvent& aEvent )
 {
     syncListener();
 
-    if( m_actionPending || m_transfer.IsBusy() )
+    if( m_actionPending || m_transfer.IsBusy() || othersBusy() )
     {
         KIGIT::ShowBusyMessage( this );
         return;
@@ -1689,7 +2279,7 @@ void GIT_COMMIT_PANE::onUndoCommit( wxCommandEvent& aEvent )
     wxString            message;
 
     {
-        std::unique_lock<std::mutex> lock = KIGIT::TryLockAction( *common, this );
+        KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *common, this );
 
         if( !lock.owns_lock() )
             return;
@@ -1860,6 +2450,7 @@ struct GIT_COMMIT_PANE::COMMIT_REQUEST
     bool                          newBranch = false;
     bool                          andPush = false;
     bool                          signOff = false;
+    bool                          finishEditing = false;
     wxString                      displayedBranch;
     wxString                      branchName;
     wxString                      summary;
@@ -1868,14 +2459,70 @@ struct GIT_COMMIT_PANE::COMMIT_REQUEST
     wxString                      amendRefusal;
     std::vector<wxString>         files;
     std::pair<wxString, wxString> head;
+
+    /// Symbol libraries in the commit whose changes span more than one symbol, with those symbols
+    std::vector<std::pair<wxString, std::vector<KICAD_DIFF::ITEM_CHANGE>>> sharedLibraries;
+
+    /// Eeschema's library diff, when it can be loaded
+    KIGIT::LIBRARY_DIFF diffSymbols;
+
+    std::shared_ptr<DONE_NOTICE> notice;
 };
+
+
+// Every step holding the notice may be where a commit and push ends, so the last one to let go reports it
+struct GIT_COMMIT_PANE::DONE_NOTICE
+{
+    explicit DONE_NOTICE( std::function<void()> aNotice ) :
+            notice( std::move( aNotice ) )
+    {
+    }
+
+    DONE_NOTICE( const DONE_NOTICE& ) = delete;
+    DONE_NOTICE& operator=( const DONE_NOTICE& ) = delete;
+
+    ~DONE_NOTICE()
+    {
+        if( notice )
+            notice();
+    }
+
+    std::function<void()> notice;
+};
+
+
+void GIT_COMMIT_PANE::readCommitFacts( KIGIT_COMMON& aCommon, COMMIT_REQUEST& aRequest )
+{
+    if( aRequest.amend )
+        aRequest.amendRefusal = amendRefusal( aCommon, aRequest.head );
+    else
+        aRequest.head = commitHead( aCommon.GetRepo() );
+
+    aRequest.identity = KIGIT::ReadGitIdentity( aCommon );
+    aRequest.lfsMessage = KIGIT::PROJECT_GIT_UTILS::LfsRefusal( &aCommon );
+
+    for( const wxString& path : aRequest.files )
+    {
+        if( !path.EndsWith( wxS( "." ) + wxString( FILEEXT::KiCadSymbolLibFileExtension ) ) )
+            continue;
+
+        std::vector<KICAD_DIFF::ITEM_CHANGE> changes =
+                KIGIT::ChangedSymbolsInWorkdir( aCommon.GetRepo(), path.utf8_string(), aRequest.diffSymbols );
+
+        if( changes.size() > 1 )
+            aRequest.sharedLibraries.emplace_back( path, std::move( changes ) );
+    }
+}
 
 
 void GIT_COMMIT_PANE::doCommit( bool aAndPush )
 {
     syncListener();
 
-    if( m_actionPending || m_transfer.IsBusy() )
+    if( !m_hasRepo )
+        return;
+
+    if( m_actionPending || m_transfer.IsBusy() || othersBusy() )
     {
         KIGIT::ShowBusyMessage( this );
         return;
@@ -1902,6 +2549,13 @@ void GIT_COMMIT_PANE::doCommit( bool aAndPush )
     }
 
     std::vector<wxString> files = m_checklist->GetCheckedPaths();
+    const bool            anyChecked = !files.empty();
+
+    if( !confirmSharedEditing( files ) )
+        return;
+
+    if( anyChecked && files.empty() && !amend )
+        return;
 
     // Unsaved editor changes can be saved for review. With only local commits waiting,
     // the button reads "Push".
@@ -1910,6 +2564,7 @@ void GIT_COMMIT_PANE::doCommit( bool aAndPush )
         if( !aAndPush || !m_hasUnpushedCommits )
             return;
 
+        m_credentialPrompts = 0;
         submitPush( common );
         return;
     }
@@ -1920,27 +2575,146 @@ void GIT_COMMIT_PANE::doCommit( bool aAndPush )
     request->newBranch = newBranch;
     request->andPush = aAndPush;
     request->signOff = m_signOffCheckbox->IsChecked();
+    request->finishEditing = m_finishEditing->IsShown() && m_finishEditing->IsChecked();
     request->branchName = branchName;
     request->displayedBranch = m_currentBranch;
     request->summary = m_summary->GetValue();
     request->description = m_description->GetValue();
     request->files = std::move( files );
 
+    // A file format upgrade rewrites every symbol, which only a parse can tell from an edit
+    request->diffSymbols =
+            GetKifaceService<KIFACE_DIFF_SYMBOL_LIBRARY_TEXT_SERVICE>( m_frame->Kiway().KiFACE( KIWAY::FACE_SCH ) );
+
     runActionQuery(
             common,
             [request]( KIGIT_COMMON& aCommon )
             {
-                if( request->amend )
-                    request->amendRefusal = amendRefusal( aCommon, request->head );
-                else
-                    request->head = commitHead( aCommon.GetRepo() );
-
-                request->identity = KIGIT::ReadGitIdentity( aCommon );
-                request->lfsMessage = KIGIT::PROJECT_GIT_UTILS::LfsRefusal( &aCommon );
+                readCommitFacts( aCommon, *request );
             },
             [this, common, request]()
             {
                 saveForCommit( common, request );
+            },
+            _( "Checking changes..." ) );
+}
+
+
+bool GIT_COMMIT_PANE::confirmSharedEditing( std::vector<wxString>& aFiles )
+{
+    std::vector<wxString> contested;
+    std::vector<wxString> unread;
+    bool                  iHoldOne = false;
+
+    for( const wxString& path : aFiles )
+    {
+        if( m_editedByOthers.count( path ) )
+            contested.push_back( path );
+        else if( m_claimsUnread.count( path ) )
+            unread.push_back( path );
+
+        iHoldOne |= m_editedByMe.count( path ) > 0;
+    }
+
+    // Editing marks are advisory, so a teammate's mark only warns, once per commit
+    if( contested.empty() && unread.empty() )
+        return true;
+
+    MDW_LOCK_INFO unknown;
+    unknown.known = false;
+
+    wxString message;
+
+    if( !contested.empty() )
+    {
+        message = MdwClaimCommitWarning( m_editedByOthers[contested.front()],
+                                         wxFileName( contested.front() ).GetFullName(), iHoldOne, contested.size() );
+    }
+
+    if( !unread.empty() )
+    {
+        message << ( message.IsEmpty() ? wxString() : wxString( wxS( "\n\n" ) ) )
+                << MdwClaimCommitWarning( unknown, wxFileName( unread.front() ).GetFullName(), iHoldOne,
+                                          unread.size() );
+    }
+
+    std::vector<wxString> warned = contested;
+    warned.insert( warned.end(), unread.begin(), unread.end() );
+
+    wxRichMessageDialog dlg( this, message, _( "Shared Editing" ), wxYES_NO | wxCANCEL | wxICON_WARNING );
+    dlg.SetYesNoCancelLabels( _( "Commit &Anyway" ), _( "&Remove from Commit" ), _( "Cancel" ) );
+
+    int answer = dlg.ShowModal();
+
+    if( answer == wxID_CANCEL )
+        return false;
+
+    if( answer == wxID_NO )
+    {
+        std::erase_if( aFiles,
+                       [&warned]( const wxString& aPath )
+                       {
+                           return std::find( warned.begin(), warned.end(), aPath ) != warned.end();
+                       } );
+    }
+
+    return true;
+}
+
+
+void GIT_COMMIT_PANE::CommitAllAndPush( const wxString& aMessage, std::function<void()> aOnDone )
+{
+    auto notice = std::make_shared<DONE_NOTICE>( std::move( aOnDone ) );
+
+    syncListener();
+
+    std::shared_ptr<KIGIT_COMMON> common = m_frame->Prj().GetGitCommon();
+
+    if( !m_hasRepo || !common || !common->GetRepo() )
+        return;
+
+    if( m_actionPending || m_transfer.IsBusy() || othersBusy() )
+    {
+        KIGIT::ShowBusyMessage( this );
+        return;
+    }
+
+    auto request = std::make_shared<COMMIT_REQUEST>();
+    request->andPush = true;
+    request->displayedBranch = m_currentBranch;
+    request->summary = aMessage;
+    request->diffSymbols =
+            GetKifaceService<KIFACE_DIFF_SYMBOL_LIBRARY_TEXT_SERVICE>( m_frame->Kiway().KiFACE( KIWAY::FACE_SCH ) );
+
+    const wxString projectPath = m_frame->Prj().GetProjectPath();
+
+    runActionQuery(
+            common,
+            [request, projectPath]( KIGIT_COMMON& aCommon )
+            {
+                for( const FILE_CHECKLIST_ENTRY& entry : BuildGitChangeEntries( aCommon, projectPath, false ) )
+                    request->files.push_back( entry.path );
+
+                readCommitFacts( aCommon, *request );
+            },
+            [this, common, request, notice]()
+            {
+                // The worker may still hold the request it filled, and must never be the one to report
+                auto noticed = std::make_shared<COMMIT_REQUEST>( *request );
+                noticed->notice = notice;
+
+                if( !confirmSharedEditing( noticed->files ) )
+                    return;
+
+                if( noticed->files.empty() )
+                {
+                    m_credentialPrompts = 0;
+                    m_pushNotice = notice;
+                    submitPush( common );
+                    return;
+                }
+
+                saveForCommit( common, noticed );
             },
             _( "Checking changes..." ) );
 }
@@ -1985,6 +2759,25 @@ void GIT_COMMIT_PANE::saveForCommit( std::shared_ptr<KIGIT_COMMON> aCommon, std:
         return;
     }
 
+    // A symbol library is committed whole, so a file carrying several symbols' changes names them first
+    if( !aRequest->sharedLibraries.empty() )
+    {
+        wxArrayString lines;
+
+        for( const auto& [path, changes] : aRequest->sharedLibraries )
+        {
+            lines.Add( wxString::Format( _( "Committing %s includes %s." ), wxFileName( path ).GetFullName(),
+                                         KIGIT::MemberList( changes ) ) );
+        }
+
+        KIDIALOG dlg( this, wxJoin( lines, '\n', '\0' ), _( "Library Symbols" ),
+                      wxOK | wxCANCEL | wxICON_INFORMATION );
+        dlg.SetOKCancelLabels( _( "Commit Whole File" ), _( "Cancel" ) );
+
+        if( dlg.ShowModal() != wxID_OK )
+            return;
+    }
+
     finishCommit( aCommon, *aRequest );
 }
 
@@ -2020,7 +2813,7 @@ void GIT_COMMIT_PANE::finishCommit( std::shared_ptr<KIGIT_COMMON> common, const 
     {
         // Keep the lock through branch creation and the commit. Closing the identity prompt wakes a
         // status read, so a bare try loses to it
-        std::unique_lock<std::mutex> lock = KIGIT::WaitForActionLock( *common, this );
+        KIGIT::ACTION_LOCK lock = KIGIT::WaitForActionLock( *common, this );
 
         if( !lock.owns_lock() )
             return;
@@ -2063,6 +2856,7 @@ void GIT_COMMIT_PANE::finishCommit( std::shared_ptr<KIGIT_COMMON> common, const 
         if( !newBranch || moveToNewBranch( *common, branchName, branchError, branchDetail ) )
         {
             GIT_COMMIT_HANDLER commitHandler( common->GetRepo() );
+            commitHandler.SetSkipUnchanged( true );
 
             if( amend )
                 result = commitHandler.PerformAmend( files, message, userConfig.authorName, userConfig.authorEmail );
@@ -2090,6 +2884,24 @@ void GIT_COMMIT_PANE::finishCommit( std::shared_ptr<KIGIT_COMMON> common, const 
     {
         DisplayInfoMessage( this, error.summary, error.details );
     }
+    else if( result == CommitResult::Unchanged )
+    {
+        common->NotifyRefreshListeners();
+
+        // Earlier unpushed commits still go out
+        if( aRequest.andPush )
+        {
+            m_credentialPrompts = 0;
+            m_pushNotice = aRequest.notice;
+            submitPush( common );
+        }
+        else
+        {
+            setBusy( false, _( "Nothing to commit." ) );
+        }
+
+        return;
+    }
     else if( result != CommitResult::Success )
     {
         DisplayErrorMessage( this, error.summary.IsEmpty() ? _( "Could not create the commit." ) : error.summary,
@@ -2103,24 +2915,49 @@ void GIT_COMMIT_PANE::finishCommit( std::shared_ptr<KIGIT_COMMON> common, const 
         m_summary->Clear();
         setDescription( wxEmptyString );
     }
-    m_amendCheckbox->SetValue( false );
-    m_amendHead = {};
-    m_newBranchCheckbox->SetValue( false );
-    m_newBranchName->Clear();
+
+    // A release's commit used none of the form, so the user's pending choices stay
+    if( !aRequest.notice )
+    {
+        m_amendCheckbox->SetValue( false );
+        m_amendHead = {};
+        m_newBranchCheckbox->SetValue( false );
+        m_newBranchName->Clear();
+        m_finishEditing->SetValue( false );
+    }
+
+    // Kept until a push publishes them, which may be a separate Push later
+    if( aRequest.finishEditing )
+    {
+        for( const wxString& path : files )
+        {
+            if( m_editedByMe.count( path ) )
+                m_finishPending.insert( path );
+        }
+    }
+
     common->NotifyRefreshListeners();
 
     if( aRequest.andPush )
+    {
+        m_credentialPrompts = 0;
+        m_pushNotice = aRequest.notice;
         submitPush( common );
+    }
     else
-        setBusy( false, _( "Committed." ) );
+        setBusy( false, m_finishPending.empty() ? _( "Committed." ) : _( "Committed locally." ) );
 }
 
 
 void GIT_COMMIT_PANE::runActionQuery( std::shared_ptr<KIGIT_COMMON> aCommon, std::function<void( KIGIT_COMMON& )> aWork,
                                       std::function<void()> aDone, const wxString& aStatus )
 {
-    if( m_actionPending || m_transfer.IsBusy() )
+    if( m_actionPending || m_transfer.IsBusy() || othersBusy() )
     {
+        // A finished transfer's follow-up must still end its hold and hand the controls over
+        if( !m_actionPending && !m_transfer.IsBusy() )
+            setBusy( false, wxEmptyString );
+
         KIGIT::ShowBusyMessage( this );
         return;
     }
@@ -2139,7 +2976,15 @@ void GIT_COMMIT_PANE::runActionQuery( std::shared_ptr<KIGIT_COMMON> aCommon, std
             [this, aCommon, read, done = std::move( aDone )]()
             {
                 m_actionPending = false;
+
+                // Hands the controls to another window's transfer that started meanwhile
                 setBusy( false, wxEmptyString );
+
+                if( othersBusy() )
+                {
+                    KIGIT::ShowBusyMessage( this );
+                    return;
+                }
 
                 if( *read && aCommon == m_frame->Prj().GetGitCommon() && !aCommon->IsShuttingDown()
                     && aCommon->GetRepo() && Pgm().GetCommonSettings()->m_Git.enableGit )
@@ -2150,12 +2995,51 @@ void GIT_COMMIT_PANE::runActionQuery( std::shared_ptr<KIGIT_COMMON> aCommon, std
 }
 
 
-void GIT_COMMIT_PANE::SetTransferBusy( bool aBusy, const wxString& aStatus )
+GIT_TRANSFER_BUSY& GIT_COMMIT_PANE::transfers() const
 {
-    if( !aBusy && m_transfer.IsBusy() )
-        return;
+    // The project keeps its sessions alive, so the reference outlives the temporary
+    return m_frame->Prj().GetGitCommon()->Transfers();
+}
 
-    setBusy( aBusy, aStatus );
+
+bool GIT_COMMIT_PANE::othersBusy() const
+{
+    return transfers().IsBusy( m_ownHold );
+}
+
+
+wxString GIT_COMMIT_PANE::othersStatus() const
+{
+    return transfers().Status( m_ownHold );
+}
+
+
+bool GIT_COMMIT_PANE::othersCanCancel() const
+{
+    return transfers().CanCancel( m_ownHold );
+}
+
+
+void GIT_COMMIT_PANE::OnGitTransfersChanged()
+{
+    // This pane's own transfer keeps the controls, and only the status line follows the others
+    if( m_transfer.IsBusy() )
+    {
+        m_frame->SetStatusText( othersBusy() ? othersStatus() : m_transferStatus );
+        return;
+    }
+
+    if( othersBusy() )
+    {
+        m_showingOthers = true;
+        setBusy( true, othersStatus() );
+        m_pullButton->Enable( othersCanCancel() );
+        return;
+    }
+
+    // A pending action of this pane's own keeps the controls and its Cancel
+    if( std::exchange( m_showingOthers, false ) )
+        setBusy( m_actionPending, wxEmptyString );
 }
 
 
@@ -2167,11 +3051,25 @@ void GIT_COMMIT_PANE::ShowTransferProgress( const wxString& aText )
 
 void GIT_COMMIT_PANE::setBusy( bool aBusy, const wxString& aStatus )
 {
+    if( !aBusy )
+        m_ownHold.Release();
+
+    // Another window's transfer keeps the pane busy until its owner ends it, and its status replaces
+    // whatever this pane's own work showed
+    if( !aBusy && othersBusy() )
+    {
+        m_showingOthers = true;
+        setBusy( true, othersStatus() );
+        m_pullButton->Enable( othersCanCancel() );
+        return;
+    }
+
     m_checklist->Enable( !aBusy );
     m_commitButton->Enable( !aBusy );
     m_amendCheckbox->Enable( !aBusy );
     m_undoCommitButton->Enable( !aBusy && m_canAmend );
     m_signOffCheckbox->Enable( !aBusy );
+    m_finishEditing->Enable( !aBusy );
     m_newBranchCheckbox->Enable( !aBusy );
     m_newBranchName->Enable( !aBusy && m_newBranchCheckbox->IsChecked() );
     m_recentMessages->Enable( !aBusy );
@@ -2201,6 +3099,73 @@ void GIT_COMMIT_PANE::setBusy( bool aBusy, const wxString& aStatus )
 }
 
 
+bool GIT_COMMIT_PANE::deferForSecret( const std::shared_ptr<KIGIT_COMMON>& aCommon, const wxString& aStatus,
+                                      std::function<void()> aStart )
+{
+    if( aCommon->SecretRead() )
+        return false;
+
+    // Busy and cancellable through the read, as the transfer it stands for would be
+    unsigned request = ++m_keyringRequest;
+    m_keyringWait = true;
+    m_actionPending = true;
+    setBusy( true, aStatus );
+    m_ownHold.Begin( aCommon, aStatus,
+                     [this]()
+                     {
+                         abandonKeyringWait();
+                     } );
+
+    bool deferred = KIGIT_COMMON::DeferForSecret( aCommon, m_transfer.Alive(),
+                                                  [this, aCommon, request, start = std::move( aStart )]()
+                                                  {
+                                                      if( request != m_keyringRequest || !m_keyringWait )
+                                                          return;
+
+                                                      m_keyringWait = false;
+                                                      m_actionPending = false;
+
+                                                      if( aCommon != m_frame->Prj().GetGitCommon()
+                                                          || aCommon->IsShuttingDown() )
+                                                      {
+                                                          setBusy( false, wxEmptyString );
+                                                          return;
+                                                      }
+
+                                                      start();
+                                                  } );
+
+    if( !deferred && request == m_keyringRequest )
+    {
+        m_keyringWait = false;
+        m_actionPending = false;
+    }
+
+    return deferred;
+}
+
+
+bool GIT_COMMIT_PANE::dropKeyringWait()
+{
+    if( !std::exchange( m_keyringWait, false ) )
+        return false;
+
+    // The read still finishes, and its answer is kept, but nothing starts from it
+    ++m_keyringRequest;
+    return true;
+}
+
+
+void GIT_COMMIT_PANE::abandonKeyringWait()
+{
+    if( !dropKeyringWait() )
+        return;
+
+    m_actionPending = false;
+    setBusy( false, _( "Cancelled." ) );
+}
+
+
 void GIT_COMMIT_PANE::submitPush( std::shared_ptr<KIGIT_COMMON> aCommon, bool aRetriedAfterTrust )
 {
     struct TARGET
@@ -2210,7 +3175,8 @@ void GIT_COMMIT_PANE::submitPush( std::shared_ptr<KIGIT_COMMON> aCommon, bool aR
         wxString head;
     };
 
-    auto target = std::make_shared<TARGET>();
+    auto                         target = std::make_shared<TARGET>();
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
 
     runActionQuery(
             aCommon,
@@ -2220,7 +3186,7 @@ void GIT_COMMIT_PANE::submitPush( std::shared_ptr<KIGIT_COMMON> aCommon, bool aR
                 target->branch = aSession.GetCurrentBranchName();
                 target->head = aSession.GetHeadCommitId();
             },
-            [this, aCommon, target, aRetriedAfterTrust]()
+            [this, aCommon, target, aRetriedAfterTrust, notice]()
             {
                 if( !target->hasRemote )
                 {
@@ -2229,6 +3195,7 @@ void GIT_COMMIT_PANE::submitPush( std::shared_ptr<KIGIT_COMMON> aCommon, bool aR
                     return;
                 }
 
+                m_pushNotice = notice;
                 startPush( aCommon, target->branch, target->head, aRetriedAfterTrust );
             },
             _( "Checking remote..." ) );
@@ -2238,7 +3205,26 @@ void GIT_COMMIT_PANE::submitPush( std::shared_ptr<KIGIT_COMMON> aCommon, bool aR
 void GIT_COMMIT_PANE::startPush( std::shared_ptr<KIGIT_COMMON> aCommon, const wxString& aBranch, const wxString& aHead,
                                  bool aRetriedAfterTrust )
 {
-    setBusy( true, _( "Pushing..." ) );
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
+
+    // Read the keyring here, where an unlock prompt can show, then come back
+    if( deferForSecret( aCommon, _( "Pushing..." ),
+                        [this, aCommon, aBranch, aHead, aRetriedAfterTrust, notice]()
+                        {
+                            m_pushNotice = notice;
+                            startPush( aCommon, aBranch, aHead, aRetriedAfterTrust );
+                        } ) )
+    {
+        return;
+    }
+
+    m_transferStatus = _( "Pushing..." );
+    setBusy( true, m_transferStatus );
+    m_ownHold.Begin( aCommon, m_transferStatus,
+                     [this]()
+                     {
+                         m_transfer.Cancel();
+                     } );
 
     // Carried rather than captured by reference, because Start returns before the work runs.
     struct OUTCOME
@@ -2290,8 +3276,9 @@ void GIT_COMMIT_PANE::startPush( std::shared_ptr<KIGIT_COMMON> aCommon, const wx
                             } );
                 }
             },
-            [this, aCommon, outcome, aRetriedAfterTrust]()
+            [this, aCommon, outcome, aRetriedAfterTrust, notice]()
             {
+                m_pushNotice = notice;
                 onPushDone( aCommon, static_cast<int>( outcome->result ), outcome->error, outcome->details,
                             outcome->authFailure, outcome->hostKey, aRetriedAfterTrust, outcome->cancelled );
             } );
@@ -2306,13 +3293,23 @@ void GIT_COMMIT_PANE::onPushDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
                                   const std::optional<KIGIT::HOST_KEY_FAILURE>& aHostKey, bool aRetriedAfterTrust,
                                   bool aCancelled )
 {
-    PushResult result = static_cast<PushResult>( aResult );
+    PushResult                   result = static_cast<PushResult>( aResult );
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
 
     if( result == PushResult::Success )
     {
-        // The shared refresh already ran in the completion.
+        m_credentialPrompts = 0;
+
         setBusy( false, _( "Pushed to remote." ) );
         KIGIT::ClearSyncWarnings( aCommon.get() );
+
+        // The completion's refresh may already have read the tree, so this one is the one that counts
+        if( !m_finishPending.empty() )
+        {
+            m_finishOnRefresh = true;
+            RefreshFileList();
+        }
+
         return;
     }
 
@@ -2323,38 +3320,40 @@ void GIT_COMMIT_PANE::onPushDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
         return;
     }
 
-    if( aCancelled )
+    KIGIT::TRANSFER_FAILURE failure;
+    failure.cancelled = aCancelled;
+    failure.authFailure = aAuthFailure;
+    failure.hostKey = aHostKey;
+    failure.error = aError;
+
+    switch( KIGIT::AnswerTransferFailure( this, m_transfer.Alive(), aCommon.get(), &m_frame->Prj(), failure,
+                                          aRetriedAfterTrust, m_credentialPrompts ) )
     {
-        setBusy( false, _( "Cancelled." ) );
+    case KIGIT::TRANSFER_RETRY::RETRY:
+        m_pushNotice = notice;
+        submitPush( aCommon, aRetriedAfterTrust );
         return;
-    }
 
-    if( aHostKey )
-    {
-        if( KIGIT::PromptToTrustHost( this, *aHostKey, aRetriedAfterTrust ) )
-            submitPush( aCommon, true );
-        else
-            setBusy( false, wxEmptyString );
-
+    case KIGIT::TRANSFER_RETRY::RETRY_TRUSTED:
+        m_pushNotice = notice;
+        submitPush( aCommon, true );
         return;
-    }
 
-    if( aAuthFailure )
-    {
-        if( KIGIT::PromptForCredentials( this, aCommon.get(), &m_frame->Prj(), aError ) )
-            submitPush( aCommon, aRetriedAfterTrust );
-        else
-            setBusy( false, _( "Cancelled." ) );
+    case KIGIT::TRANSFER_RETRY::CANCELLED: setBusy( false, _( "Cancelled." ) ); return;
 
-        return;
+    case KIGIT::TRANSFER_RETRY::HOST_DECLINED: setBusy( false, wxEmptyString ); return;
+
+    case KIGIT::TRANSFER_RETRY::GONE: return;
+
+    case KIGIT::TRANSFER_RETRY::REPORT: break;
     }
 
     // The remote moved on since the last sync. Offer to bring those changes in and push
     // again, rather than force over them.
     if( result == PushResult::NonFastForward )
     {
-        // Getting their changes needs a clean tree. Files left unticked at the commit, or edits
-        // still in an editor, block it, and offering the click anyway would only fail later.
+        // Edits still in an editor block getting their changes, and offering the click anyway would only fail
+        // later. Uncommitted files are left to the pull, as a merge keeps unrelated ones and a rebase refuses
         auto     worktree = std::make_shared<GIT_WORKTREE_STATUS>();
         wxString projectPath = m_frame->Prj().GetProjectPath();
 
@@ -2364,9 +3363,9 @@ void GIT_COMMIT_PANE::onPushDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
                 {
                     *worktree = ReadGitWorktreeStatus( aSession, projectPath );
                 },
-                [this, aCommon, worktree]()
+                [this, aCommon, worktree, notice]()
                 {
-                    if( !ProjectSafeToRewrite( m_frame, this, *worktree ) )
+                    if( !ProjectSafeToRewrite( m_frame, this, *worktree, true ) )
                         return;
 
                     if( IsOK( this, _( "Someone else pushed changes first.\n\n"
@@ -2374,6 +3373,7 @@ void GIT_COMMIT_PANE::onPushDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
                         && aCommon == m_frame->Prj().GetGitCommon() && !aCommon->IsShuttingDown()
                         && Pgm().GetCommonSettings()->m_Git.enableGit )
                     {
+                        m_pushNotice = notice;
                         submitPull( aCommon, true );
                     }
                 },
@@ -2407,7 +3407,8 @@ struct GIT_COMMIT_PANE::MERGE_PREPARATION
 
 void GIT_COMMIT_PANE::resolvePullConflicts( std::shared_ptr<KIGIT_COMMON> aCommon, bool aThenPush )
 {
-    auto preparation = std::make_shared<MERGE_PREPARATION>();
+    auto                         preparation = std::make_shared<MERGE_PREPARATION>();
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
 
     runActionQuery(
             aCommon,
@@ -2424,8 +3425,9 @@ void GIT_COMMIT_PANE::resolvePullConflicts( std::shared_ptr<KIGIT_COMMON> aCommo
                         preparation->workspace->Root() + wxFileName::GetPathSeparator() + wxS( "stages" ),
                         preparation->headOid, preparation->theirsOid, preparation->conflicts, preparation->error );
             },
-            [this, aCommon, aThenPush, preparation]()
+            [this, aCommon, aThenPush, preparation, notice]()
             {
+                m_pushNotice = notice;
                 finishPullConflictPreparation( aCommon, aThenPush, preparation );
             },
             _( "Preparing the merge..." ) );
@@ -2435,6 +3437,8 @@ void GIT_COMMIT_PANE::resolvePullConflicts( std::shared_ptr<KIGIT_COMMON> aCommo
 void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMON> aCommon, bool aThenPush,
                                                      std::shared_ptr<MERGE_PREPARATION> aPreparation )
 {
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
+
     if( !aPreparation->workspace || !aPreparation->workspace->IsOk() )
     {
         DisplayErrorMessage( this, _( "Could not create a temporary directory for the merge." ) );
@@ -2473,13 +3477,18 @@ void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMO
     // A conflicted rebase was already abandoned by the time it got here, and settling it from
     // this window can only produce a merge commit. Someone who asked for rebases is told that
     // before one is made.
-    if( aPreparation->rebaseConfigured
-        && !IsOK( this, _( "This project is set to rebase when getting changes, but a conflict can only be "
-                           "settled here by merging. Carry on and make a merge commit, or cancel and rebase "
-                           "from a git command line?" ) ) )
+    if( aPreparation->rebaseConfigured )
     {
-        setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
-        return;
+        if( OKOrCancelDialog( this, _( "Get Changes" ),
+                              _( "This project is set to rebase when getting changes, but a conflict can only be "
+                                 "settled here by merging. Make a merge commit, or cancel and rebase from a git "
+                                 "command line." ),
+                              wxEmptyString, _( "Make Merge Commit" ) )
+            != wxID_OK )
+        {
+            setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
+            return;
+        }
     }
 
     if( !canResolve() )
@@ -2497,165 +3506,61 @@ void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMO
         return;
 
     GIT_DIFF_WORKSPACE&                      workspace = *aPreparation->workspace;
-    const wxString                           sep = wxFileName::GetPathSeparator();
     const wxString&                          headOid = aPreparation->headOid;
     const wxString&                          theirsOid = aPreparation->theirsOid;
     const std::vector<KIGIT_CONFLICT_SIDES>& conflicts = aPreparation->conflicts;
     KIGIT_ERROR_MESSAGE                      error;
 
+    std::vector<MERGE_CONFLICT> sides;
+
+    for( const KIGIT_CONFLICT_SIDES& conflict : conflicts )
+    {
+        sides.push_back( { conflict.path, conflict.path, conflict.ancestorFile, conflict.oursFile, conflict.theirsFile,
+                           conflict.hasAncestor, conflict.hasOurs, conflict.hasTheirs } );
+    }
+
+    MERGE_CONFLICT_TEXT text;
+    text.onlyTheirs = _( "'%s' exists only on the remote (%zu of %zu).\n\n"
+                         "How should it be resolved?" );
+    text.deletedHere = _( "'%s' was deleted here but changed on the remote (%zu of %zu).\n\n"
+                          "How should it be resolved?" );
+    text.onlyOurs = _( "'%s' exists only here (%zu of %zu).\n\n"
+                       "How should it be resolved?" );
+    text.deletedThere = _( "'%s' was changed here but deleted on the remote (%zu of %zu).\n\n"
+                           "How should it be resolved?" );
+    text.changedBoth = _( "'%s' was changed both here and on the remote (%zu of %zu).\n\n"
+                          "How should it be resolved?" );
+    text.useTheirs = _( "Use the remote version" );
+    text.deleteAsTheirs = _( "Delete it, as on the remote" );
+    text.leaveOutAsTheirs = _( "Leave it out, as on the remote" );
+
+    // The discarded version is still somebody's work, so it goes to the project's backups, and only once every
+    // conflict is answered so a cancel changes nothing
+    std::vector<MERGE_ANSWER>      answers;
+    std::vector<MERGE_LOSING_COPY> losingCopies;
+
+    switch( PromptMergeConflicts( this, m_frame->Kiway(), sides, text, workspace.Root(), answers, losingCopies,
+                                  canResolve ) )
+    {
+    case MERGE_PROMPT_RESULT::RESOLVED: break;
+    case MERGE_PROMPT_RESULT::STOPPED: return;
+    case MERGE_PROMPT_RESULT::CANCELLED:
+        setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
+        return;
+    }
+
     std::vector<std::pair<wxString, wxString>> resolved;
 
-    // The version the user does not keep is still somebody's work, so it is saved under the
-    // project's backups. Written only once every conflict is answered, so cancelling changes nothing.
-    struct LOSING_COPY
-    {
-        wxString source;
-        wxString relativeDest;
-    };
-
-    std::vector<LOSING_COPY> losingCopies;
-
-    // Files the user merged by hand. The scratch directory holding them goes when this returns.
-    int handMerged = 0;
-
-    for( size_t ii = 0; ii < conflicts.size(); )
-    {
-        if( !canResolve() )
-            return;
-
-        const KIGIT_CONFLICT_SIDES& conflict = conflicts[ii];
-        KICAD_DIFF::DOC_KIND        kind = KICAD_DIFF::DocKindFromExtension( conflict.path );
-
-        // The merge tool needs all three sides. A deletion is kept or undone whole, and two files
-        // created independently have no base to merge from, so they are kept or taken whole too.
-        const bool mergeable = kind != KICAD_DIFF::DOC_KIND::UNKNOWN && conflict.hasAncestor && conflict.hasOurs
-                               && conflict.hasTheirs;
-
-        wxArrayString choices;
-
-        if( mergeable )
-            choices.Add( _( "Open the merge tool" ) );
-
-        // A side with no base was added, not deleted. A renamed file arrives as two such entries.
-        choices.Add( conflict.hasOurs       ? _( "Keep my version" )
-                     : conflict.hasAncestor ? _( "Keep it deleted" )
-                                            : _( "Leave it out" ) );
-        choices.Add( conflict.hasTheirs     ? _( "Use the remote version" )
-                     : conflict.hasAncestor ? _( "Delete it, as on the remote" )
-                                            : _( "Leave it out, as on the remote" ) );
-
-        wxString situation;
-
-        if( !conflict.hasOurs && !conflict.hasAncestor )
-        {
-            situation = _( "'%s' exists only on the remote (%zu of %zu).\n\n"
-                           "How should it be resolved?" );
-        }
-        else if( !conflict.hasOurs )
-        {
-            situation = _( "'%s' was deleted here but changed on the remote (%zu of %zu).\n\n"
-                           "How should it be resolved?" );
-        }
-        else if( !conflict.hasTheirs && !conflict.hasAncestor )
-        {
-            situation = _( "'%s' exists only here (%zu of %zu).\n\n"
-                           "How should it be resolved?" );
-        }
-        else if( !conflict.hasTheirs )
-        {
-            situation = _( "'%s' was changed here but deleted on the remote (%zu of %zu).\n\n"
-                           "How should it be resolved?" );
-        }
-        else
-        {
-            situation = _( "'%s' was changed both here and on the remote (%zu of %zu).\n\n"
-                           "How should it be resolved?" );
-        }
-
-        int sel = wxGetSingleChoiceIndex( wxString::Format( situation, conflict.path, ii + 1, conflicts.size() ),
-                                          _( "Resolve Conflict" ), choices, this );
-
-        if( sel < 0 )
-        {
-            wxString warning = handMerged == 1
-                                       ? _( "Stop resolving? The file you merged by hand is discarded "
-                                            "with the rest." )
-                                       : wxString::Format( _( "Stop resolving? The %d files you merged by "
-                                                              "hand are discarded with the rest." ),
-                                                           handMerged );
-
-            if( handMerged > 0 && !IsOK( this, warning ) )
-                continue;
-
-            // Nothing was touched yet, so cancelling really does leave everything as it was.
-            setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
-            return;
-        }
-
-        int action = mergeable ? sel : sel + 1;
-
-        if( action == 0 )
-        {
-            wxString mergedOut = workspace.Root() + sep + wxString::Format( wxS( "m%zu_" ), ii )
-                                 + wxFileName( conflict.path ).GetFullName();
-
-            WX_STRING_REPORTER reporter;
-            int                rc = KICAD_DIFF::DispatchMerge(
-                    m_frame->Kiway(), kind, conflict.ancestorFile, conflict.oursFile, conflict.theirsFile, mergedOut,
-                    /* interactive */ true, kind == KICAD_DIFF::DOC_KIND::FOOTPRINT, &reporter );
-
-            if( rc != 0 )
-            {
-                // Cancelled or failed. Offer the choices for this file again.
-                if( rc != CLI::EXIT_CODES::ERR_CANCELLED && reporter.HasMessage() )
-                    DisplayErrorMessage( this, _( "The merge tool did not produce a result." ),
-                                         reporter.GetMessages() );
-
-                continue;
-            }
-
-            resolved.emplace_back( conflict.path, mergedOut );
-            ++handMerged;
-
-            // A merged result replaces both originals, so both are kept.
-            if( conflict.hasOurs )
-                losingCopies.push_back( { conflict.oursFile, conflict.path + wxS( ".mine" ) } );
-
-            if( conflict.hasTheirs )
-                losingCopies.push_back( { conflict.theirsFile, conflict.path + wxS( ".theirs" ) } );
-        }
-        else if( action == 1 )
-        {
-            // An empty path records the resolution "the file is deleted".
-            resolved.emplace_back( conflict.path, conflict.hasOurs ? conflict.oursFile : wxString() );
-
-            if( conflict.hasTheirs )
-                losingCopies.push_back( { conflict.theirsFile, conflict.path + wxS( ".theirs" ) } );
-        }
-        else
-        {
-            resolved.emplace_back( conflict.path, conflict.hasTheirs ? conflict.theirsFile : wxString() );
-
-            if( conflict.hasOurs )
-                losingCopies.push_back( { conflict.oursFile, conflict.path + wxS( ".mine" ) } );
-        }
-
-        ++ii;
-    }
+    for( size_t ii = 0; ii < answers.size(); ++ii )
+        resolved.emplace_back( conflicts[ii].path, answers[ii].file );
 
     if( !canResolve() )
         return;
 
     // Written before the merge is published, so a copy that cannot be made stops the merge
-    // rather than losing the version it was meant to protect. Each merge gets its own folder,
-    // so copies from different conflicts never meet.
+    // rather than losing the version it was meant to protect
     wxString backupDir;
-
-    if( !losingCopies.empty() )
-    {
-        backupDir = Pgm().GetSettingsManager().GetBackupRootForProject( &m_frame->Prj() ) + sep + wxS( "merge-" )
-                    + wxDateTime::UNow().Format( wxS( "%Y-%m-%dT%H-%M-%S-%l" ) );
-    }
+    wxString failedCopy;
 
     // Undoing the copies keeps every later abort honest when it says the files are unchanged.
     auto discardSavedCopies = [&backupDir]()
@@ -2664,19 +3569,14 @@ void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMO
             wxFileName::Rmdir( backupDir, wxPATH_RMDIR_RECURSIVE );
     };
 
-    for( const LOSING_COPY& copy : losingCopies )
+    if( !SaveLosingCopies( Pgm().GetSettingsManager().GetBackupRootForProject( &m_frame->Prj() ), losingCopies,
+                           backupDir, failedCopy ) )
     {
-        wxFileName dest( backupDir + sep + copy.relativeDest );
-
-        if( !dest.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) || !wxCopyFile( copy.source, dest.GetFullPath(), false ) )
-        {
-            discardSavedCopies();
-            setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
-            DisplayErrorMessage( this, wxString::Format( _( "Could not save the version you are replacing "
-                                                            "as '%s', so the merge was stopped." ),
-                                                         dest.GetFullPath() ) );
-            return;
-        }
+        setBusy( false, _( "Getting changes was cancelled. Your files are unchanged." ) );
+        DisplayErrorMessage( this, wxString::Format( _( "Could not save the version you are replacing "
+                                                        "as '%s', so the merge was stopped." ),
+                                                     failedCopy ) );
+        return;
     }
 
     MergeCommitResult result = MergeCommitResult::FailedCleanly;
@@ -2691,7 +3591,7 @@ void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMO
             return;
         }
 
-        std::unique_lock<std::mutex> lock;
+        KIGIT::ACTION_LOCK lock;
 
         // Saving the copies into the project wakes a status read, so give it time to let go
         {
@@ -2734,16 +3634,26 @@ void GIT_COMMIT_PANE::finishPullConflictPreparation( std::shared_ptr<KIGIT_COMMO
     }
 
     if( aThenPush )
+    {
+        m_pushNotice = notice;
         submitPush( aCommon );
-    else if( backupDir.IsEmpty() )
-        setBusy( false, _( "Changes merged." ) );
+    }
     else
-        setBusy( false, wxString::Format( _( "Changes merged. The versions you replaced are in '%s'." ), backupDir ) );
+    {
+        setBusy( false, backupDir.IsEmpty() ? _( "Changes merged." )
+                                            : wxString::Format( _( "Changes merged. The versions you did not "
+                                                                   "keep are saved in '%s'." ),
+                                                                backupDir ) );
+
+        noticeTeamLibraries( m_frame );
+    }
 }
 
 
 void GIT_COMMIT_PANE::submitPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aThenPush, bool aRetriedAfterTrust )
 {
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
+
     // Version control can be removed while a transfer runs, and leaving the busy state behind
     // would disable the panel for good.
     if( !aCommon->GetRepo() )
@@ -2768,9 +3678,10 @@ void GIT_COMMIT_PANE::submitPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aT
                 result->identity = KIGIT::ReadGitIdentity( aSession );
                 result->worktree = ReadGitWorktreeStatus( aSession, projectPath );
             },
-            [this, aCommon, aThenPush, aRetriedAfterTrust, result]()
+            [this, aCommon, aThenPush, aRetriedAfterTrust, result, notice]()
             {
-                if( !ProjectSafeToRewrite( m_frame, this, result->worktree ) )
+                // The backend decides, refusing a fast-forward only over files it changes
+                if( !ProjectSafeToRewrite( m_frame, this, result->worktree, true ) )
                     return;
 
                 // A non-fast-forward pull creates a commit, so obtain its identity before
@@ -2782,9 +3693,10 @@ void GIT_COMMIT_PANE::submitPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aT
                     return;
 
                 // The identity prompt can allow new editor changes while it is open.
-                if( !ProjectSafeToRewrite( m_frame, this, result->worktree ) )
+                if( !ProjectSafeToRewrite( m_frame, this, result->worktree, true ) )
                     return;
 
+                m_pushNotice = notice;
                 startPull( aCommon, aThenPush, aRetriedAfterTrust );
             },
             _( "Checking changes..." ) );
@@ -2793,7 +3705,26 @@ void GIT_COMMIT_PANE::submitPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aT
 
 void GIT_COMMIT_PANE::startPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aThenPush, bool aRetriedAfterTrust )
 {
-    setBusy( true, _( "Getting changes..." ) );
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
+
+    // Read the keyring here, where an unlock prompt can show, then come back
+    if( deferForSecret( aCommon, _( "Getting changes..." ),
+                        [this, aCommon, aThenPush, aRetriedAfterTrust, notice]()
+                        {
+                            m_pushNotice = notice;
+                            startPull( aCommon, aThenPush, aRetriedAfterTrust );
+                        } ) )
+    {
+        return;
+    }
+
+    m_transferStatus = _( "Getting changes..." );
+    setBusy( true, m_transferStatus );
+    m_ownHold.Begin( aCommon, m_transferStatus,
+                     [this]()
+                     {
+                         m_transfer.Cancel();
+                     } );
 
     // Record what the open documents look like on disk now, so only the ones the merge actually
     // rewrites are reloaded afterwards.
@@ -2857,8 +3788,9 @@ void GIT_COMMIT_PANE::startPull( std::shared_ptr<KIGIT_COMMON> aCommon, bool aTh
                                 aCommon->NotifyRefreshListeners();
                         } );
             },
-            [this, aCommon, aThenPush, aRetriedAfterTrust, outcome]()
+            [this, aCommon, aThenPush, aRetriedAfterTrust, outcome, notice]()
             {
+                m_pushNotice = notice;
                 onPullDone( aCommon, static_cast<int>( outcome->result ), outcome->error, outcome->details,
                             outcome->authFailure, outcome->hostKey, aRetriedAfterTrust, aThenPush, outcome->cancelled );
             } );
@@ -2873,10 +3805,12 @@ void GIT_COMMIT_PANE::onPullDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
                                   const std::optional<KIGIT::HOST_KEY_FAILURE>& aHostKey, bool aRetriedAfterTrust,
                                   bool aThenPush, bool aCancelled )
 {
-    PullResult result = static_cast<PullResult>( aResult );
+    PullResult                   result = static_cast<PullResult>( aResult );
+    std::shared_ptr<DONE_NOTICE> notice = std::exchange( m_pushNotice, nullptr );
 
     if( result == PullResult::Success || result == PullResult::FastForward || result == PullResult::UpToDate )
     {
+        m_credentialPrompts = 0;
         KIGIT::ClearSyncWarnings( aCommon.get() );
 
         // The editor reloads and the panel refresh already ran in the completion, before the
@@ -2887,51 +3821,60 @@ void GIT_COMMIT_PANE::onPullDone( std::shared_ptr<KIGIT_COMMON> aCommon, int aRe
         // Pushing afterwards belongs only to the push-was-rejected recovery. A plain Get
         // Changes must not publish local commits the user chose to keep local.
         if( aThenPush )
+        {
+            m_pushNotice = notice;
             submitPush( aCommon );
+        }
         else
+        {
             setBusy( false, result == PullResult::UpToDate ? _( "Already up to date." ) : _( "Changes received." ) );
+            noticeTeamLibraries( m_frame );
+        }
 
         return;
     }
+
+    KIGIT::TRANSFER_FAILURE failure;
+    failure.cancelled = aCancelled;
+    failure.authFailure = aAuthFailure;
+    failure.hostKey = aHostKey;
+    failure.error = aError;
 
     // A rejected login is not a merge problem, so offer the credentials prompt and retry,
     // matching the push path.
-    if( aCancelled )
+    switch( KIGIT::AnswerTransferFailure( this, m_transfer.Alive(), aCommon.get(), &m_frame->Prj(), failure,
+                                          aRetriedAfterTrust, m_credentialPrompts ) )
     {
-        setBusy( false, _( "Cancelled." ) );
+    case KIGIT::TRANSFER_RETRY::RETRY:
+        m_pushNotice = notice;
+        submitPull( aCommon, aThenPush, aRetriedAfterTrust );
         return;
-    }
 
-    if( aHostKey )
-    {
-        if( KIGIT::PromptToTrustHost( this, *aHostKey, aRetriedAfterTrust ) )
-            submitPull( aCommon, aThenPush, true );
-        else
-            setBusy( false, wxEmptyString );
-
+    case KIGIT::TRANSFER_RETRY::RETRY_TRUSTED:
+        m_pushNotice = notice;
+        submitPull( aCommon, aThenPush, true );
         return;
-    }
 
-    if( aAuthFailure )
-    {
-        if( KIGIT::PromptForCredentials( this, aCommon.get(), &m_frame->Prj(), aError ) )
-            submitPull( aCommon, aThenPush, aRetriedAfterTrust );
-        else
-            setBusy( false, _( "Cancelled." ) );
+    case KIGIT::TRANSFER_RETRY::CANCELLED: setBusy( false, _( "Cancelled." ) ); return;
 
-        return;
+    case KIGIT::TRANSFER_RETRY::HOST_DECLINED: setBusy( false, wxEmptyString ); return;
+
+    case KIGIT::TRANSFER_RETRY::GONE: return;
+
+    case KIGIT::TRANSFER_RETRY::REPORT: break;
     }
 
     // Conflicting changes are resolved file by file, with the visual merge for design files.
     // The failed merge already restored the pre-pull state, so cancelling costs nothing.
     if( result == PullResult::Conflict )
     {
+        m_pushNotice = notice;
         resolvePullConflicts( aCommon, aThenPush );
         return;
     }
 
-    // Something uncommitted appeared after the pre-pull check, or an untracked file collides
-    // with an incoming one. This is the panel's own job to fix, not the command line's.
+    // An uncommitted change is in the way of the incoming files, or an untracked file collides
+    // with an incoming one. This is the panel's own job to fix, not the command line's
     if( result == PullResult::DirtyWorkdir )
     {
         setBusy( false, _( "Commit your changes first." ) );

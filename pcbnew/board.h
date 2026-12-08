@@ -813,6 +813,15 @@ public:
     std::vector<PCB_MARKER*> ResolveDRCExclusions( bool aCreateMarkers );
 
     /**
+     * Resolve exclusions again after the project file was reread.
+     *
+     * @param aStale receives the markers whose exclusion the file no longer holds.  A fresh load
+     *               would not have them, so the caller removes them.
+     * @return the markers created for exclusions that had none, as ResolveDRCExclusions( true ).
+     */
+    std::vector<PCB_MARKER*> ReloadDRCExclusions( std::vector<PCB_MARKER*>& aStale );
+
+    /**
      * Scan existing markers and record data from any that are Excluded.
      */
     void RecordDRCExclusions();
@@ -1401,6 +1410,9 @@ public:
      * Must be called after a Design Rules edit, or after reading a netlist (or editing
      * the list of nets)  Also this function removes the non existing nets in netclasses
      * and add net nets in default netclass (this happens after reading a netlist)
+     *
+     * Listeners hear OnBoardNetSettingsChanged only when something they display changed: a net's
+     * netclasses, or the name, priority, color or tuning profile of a netclass, or a net color.
      */
     void SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes );
 
@@ -1783,6 +1795,11 @@ public:
         bool operator()( const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond ) const;
     };
 
+    struct cmp_zones
+    {
+        bool operator()( const ZONE* aFirst, const ZONE* aSecond ) const;
+    };
+
     BOARD_TEXT_VAR_ADAPTER* GetTextVarAdapter() const { return m_textVarAdapter.get(); }
 
 public:
@@ -1801,9 +1818,9 @@ public:
     mutable std::shared_mutex                             m_CachesMutex;
     // These predicate caches are written per item-pair from every DRC worker thread, so they
     // carry their own internal sharded locks and are NOT covered by m_CachesMutex.
-    SHARDED_CACHE<PTR_PTR_CACHE_KEY, bool>                m_IntersectsCourtyardCache;
-    SHARDED_CACHE<PTR_PTR_CACHE_KEY, bool>                m_IntersectsFCourtyardCache;
-    SHARDED_CACHE<PTR_PTR_CACHE_KEY, bool>                m_IntersectsBCourtyardCache;
+    SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_IntersectsCourtyardCache;
+    SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_IntersectsFCourtyardCache;
+    SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_IntersectsBCourtyardCache;
     SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_IntersectsAreaCache;
     SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_IntersectsKeepoutCache;
     SHARDED_CACHE<PTR_PTR_LAYER_CACHE_KEY, bool>          m_EnclosedByAreaCache;
@@ -1967,6 +1984,23 @@ private:
     NETINFO_LIST                              m_NetInfo;   // net info list (name, design constraints...
 
     std::vector<BOARD_LISTENER*>              m_listeners;
+
+    /// What OnBoardNetSettingsChanged listeners display
+    struct NET_LISTENER_VIEW
+    {
+        /// Net code, name, chain and newline-joined constituent netclass names
+        std::vector<std::tuple<int, wxString, wxString, wxString>> nets;
+
+        /// Netclass name, priority, PCB color and tuning profile
+        std::vector<std::tuple<wxString, int, KIGFX::COLOR4D, wxString>> netclasses;
+
+        std::map<wxString, KIGFX::COLOR4D> netColors;
+
+        bool operator==( const NET_LISTENER_VIEW& aOther ) const = default;
+    };
+
+    /// The view listeners were last notified of
+    NET_LISTENER_VIEW m_notifiedNetView;
 
     bool                                      m_embedFonts;
 

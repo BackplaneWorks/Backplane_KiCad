@@ -28,6 +28,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #if defined( __SSE2__ )
@@ -40,11 +41,40 @@ namespace KIRTREE
 {
 
 /**
+ * Spread the low 32 bits of a value so bit i moves to bit 2i.
+ */
+inline uint64_t InterleaveZero32( uint64_t aValue )
+{
+    aValue = ( aValue | ( aValue << 16 ) ) & 0x0000FFFF0000FFFFull;
+    aValue = ( aValue | ( aValue << 8 ) ) & 0x00FF00FF00FF00FFull;
+    aValue = ( aValue | ( aValue << 4 ) ) & 0x0F0F0F0F0F0F0F0Full;
+    aValue = ( aValue | ( aValue << 2 ) ) & 0x3333333333333333ull;
+    aValue = ( aValue | ( aValue << 1 ) ) & 0x5555555555555555ull;
+    return aValue;
+}
+
+
+/**
+ * Spread the low 21 bits of a value so bit i moves to bit 3i.
+ */
+inline uint64_t InterleaveZero21x3( uint64_t aValue )
+{
+    aValue &= 0x1FFFFFull;
+    aValue = ( aValue | ( aValue << 32 ) ) & 0x001F00000000FFFFull;
+    aValue = ( aValue | ( aValue << 16 ) ) & 0x001F0000FF0000FFull;
+    aValue = ( aValue | ( aValue << 8 ) ) & 0x100F00F00F00F00Full;
+    aValue = ( aValue | ( aValue << 4 ) ) & 0x10C30C30C30C30C3ull;
+    aValue = ( aValue | ( aValue << 2 ) ) & 0x1249249249249249ull;
+    return aValue;
+}
+
+
+/**
  * Compute a 64-bit Hilbert curve index from 2D unsigned coordinates.
  *
- * Uses the standard iterative bit-manipulation algorithm for order-32 Hilbert curve,
- * mapping 2 uint32 coordinates to a single uint64 index. This provides excellent spatial
- * locality for R-tree bulk loading.
+ * Even orders use the branchless prefix-scan form from rawrunprotected/hilbert_curves (public domain),
+ * widened to 32 bits per axis.  It matches the iterative algorithm for coordinates below 2^aOrder
+ * because each unused top level swaps x and y, and an even number of swaps cancels.
  *
  * @param aOrder Hilbert curve order (bits per axis, typically 32)
  * @param aX     X coordinate in [0, 2^aOrder)
@@ -53,6 +83,42 @@ namespace KIRTREE
  */
 inline uint64_t HilbertXY2D( int aOrder, uint32_t aX, uint32_t aY )
 {
+    if( aOrder % 2 == 0 )
+    {
+        const uint32_t ones = 0xFFFFFFFFu;
+
+        uint32_t a = aX ^ aY;
+        uint32_t b = ones ^ a;
+        uint32_t c = ones ^ ( aX | aY );
+        uint32_t d = aX & ( aY ^ ones );
+
+        uint32_t A = a | ( b >> 1 );
+        uint32_t B = ( a >> 1 ) ^ a;
+        uint32_t C = ( ( c >> 1 ) ^ ( b & ( d >> 1 ) ) ) ^ c;
+        uint32_t D = ( ( a & ( c >> 1 ) ) ^ ( d >> 1 ) ) ^ d;
+
+        for( int shift = 2; shift <= 16; shift <<= 1 )
+        {
+            a = A;
+            b = B;
+            c = C;
+            d = D;
+
+            A = ( a & ( a >> shift ) ) ^ ( b & ( b >> shift ) );
+            B = ( a & ( b >> shift ) ) ^ ( b & ( ( a ^ b ) >> shift ) );
+            C ^= ( a & ( c >> shift ) ) ^ ( b & ( d >> shift ) );
+            D ^= ( b & ( c >> shift ) ) ^ ( ( a ^ b ) & ( d >> shift ) );
+        }
+
+        a = C ^ ( C >> 1 );
+        b = D ^ ( D >> 1 );
+
+        uint32_t i0 = aX ^ aY;
+        uint32_t i1 = b | ( ones ^ ( i0 | a ) );
+
+        return ( InterleaveZero32( i1 ) << 1 ) | InterleaveZero32( i0 );
+    }
+
     uint64_t d = 0;
     uint32_t x = aX;
     uint32_t y = aY;
@@ -80,6 +146,57 @@ inline uint64_t HilbertXY2D( int aOrder, uint32_t aX, uint32_t aY )
     }
 
     return d;
+}
+
+
+/// Radix setup costs more than it saves below this size, where a comparison sort stays in cache
+constexpr size_t RADIX_SORT_MIN_ITEMS = 2048;
+
+
+/**
+ * Stable LSD radix sort of (key, index) pairs by key, in 11-bit digits.
+ *
+ * Ties keep their input order, so the result matches std::sort on pairs whose indices ascend.
+ */
+inline void RadixSortPairs( std::vector<std::pair<uint64_t, size_t>>& aPairs )
+{
+    constexpr int    BITS = 11;
+    constexpr size_t BUCKETS = size_t{ 1 } << BITS;
+    constexpr int    PASSES = ( 64 + BITS - 1 ) / BITS;
+
+    std::vector<uint32_t> counts( BUCKETS * PASSES, 0 );
+
+    for( const auto& e : aPairs )
+    {
+        for( int p = 0; p < PASSES; ++p )
+            counts[p * BUCKETS + ( ( e.first >> ( p * BITS ) ) & ( BUCKETS - 1 ) )]++;
+    }
+
+    std::vector<std::pair<uint64_t, size_t>> scratch( aPairs.size() );
+    const size_t                             n = aPairs.size();
+
+    for( int p = 0; p < PASSES; ++p )
+    {
+        uint32_t* c = &counts[p * BUCKETS];
+
+        // Nearby items share their high curve digits, and a pass where every key lands in one bucket moves nothing
+        if( std::find( c, c + BUCKETS, static_cast<uint32_t>( n ) ) != c + BUCKETS )
+            continue;
+
+        uint32_t sum = 0;
+
+        for( size_t b = 0; b < BUCKETS; ++b )
+        {
+            uint32_t v = c[b];
+            c[b] = sum;
+            sum += v;
+        }
+
+        for( const auto& e : aPairs )
+            scratch[c[( e.first >> ( p * BITS ) ) & ( BUCKETS - 1 )]++] = e;
+
+        aPairs.swap( scratch );
+    }
 }
 
 
@@ -111,6 +228,15 @@ inline uint64_t HilbertND2D( int aOrder, const uint32_t aCoords[NUMDIMS] )
         // shifts the significant ones back out of the index, so take the high bits.
         const int bits = std::min( aOrder, 64 / NUMDIMS );
         const int drop = aOrder - bits;
+
+        if constexpr( NUMDIMS == 3 )
+        {
+            const uint64_t mask = ( uint64_t{ 1 } << bits ) - 1;
+
+            return ( InterleaveZero21x3( ( aCoords[2] >> drop ) & mask ) << 2 )
+                   | ( InterleaveZero21x3( ( aCoords[1] >> drop ) & mask ) << 1 )
+                   | InterleaveZero21x3( ( aCoords[0] >> drop ) & mask );
+        }
 
         uint64_t d = 0;
 

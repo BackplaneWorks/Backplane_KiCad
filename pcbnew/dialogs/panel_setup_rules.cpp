@@ -17,11 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <backplane_merge.h>
-#include <fstream>
+#include <drc/rule_editor/drc_rule_document.h>
 #include <bitmaps.h>
 #include <common.h>
-#include <kiplatform/io.h>
 #include <widgets/std_bitmap_button.h>
 #include <widgets/paged_dialog.h>
 #include <pcb_edit_frame.h>
@@ -43,18 +41,22 @@
 #include <drc/drc_rule_parser.h>
 #include <tools/drc_tool.h>
 #include <pgm_base.h>
-#include <wildcards_and_files_ext.h>
 #include <regex>
 #include <unordered_map>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
 
-PANEL_SETUP_RULES::PANEL_SETUP_RULES( wxWindow* aParentWindow, PCB_EDIT_FRAME* aFrame ) :
+PANEL_SETUP_RULES::PANEL_SETUP_RULES( wxWindow* aParentWindow, PCB_EDIT_FRAME* aFrame, DRC_RULE_DOCUMENT* aDocument ) :
         PANEL_SETUP_RULES_BASE( aParentWindow ),
         m_frame( aFrame ),
+        m_document( aDocument ),
         m_scintillaTricks( nullptr ),
         m_helpWindow( nullptr )
 {
+    // The editor keeps its own undo, and a refresh from the rule pages must not become a dialog undo step
+    if( DIALOG_SHIM* dlg = dynamic_cast<DIALOG_SHIM*>( wxGetTopLevelParent( aParentWindow ) ) )
+        dlg->ExcludeFromControlUndoRedo( m_textEditor );
+
     m_scintillaTricks = new SCINTILLA_TRICKS( m_textEditor, wxT( "()" ), false,
             // onAcceptFn
             [this]( wxKeyEvent& aEvent )
@@ -126,6 +128,20 @@ bool PANEL_SETUP_RULES::IsModified() const
         return false;
 
     return m_originalText != m_textEditor->GetText();
+}
+
+
+const DRC_RULE_DOCUMENT& PANEL_SETUP_RULES::GetSearchDocument() const
+{
+    if( !IsModified() )
+        return *m_document;
+
+    // Parse a separate snapshot so search does not apply the raw editor's draft.
+    if( !m_searchSnapshot )
+        m_searchSnapshot = std::make_unique<DRC_RULE_DOCUMENT>( m_frame->GetBoard() );
+
+    m_searchSnapshot->SetText( m_textEditor->GetText() );
+    return *m_searchSnapshot;
 }
 
 
@@ -483,6 +499,7 @@ void PANEL_SETUP_RULES::onScintillaCharAdded( wxStyledTextEvent &aEvent )
                     || token == wxT( "disallow" )
                     || token == wxT( "edge_clearance" )
                     || token == wxT( "length" )
+                    || token == wxT( "line_width" )
                     || token == wxT( "hole_clearance" )
                     || token == wxT( "hole_size" )
                     || token == wxT( "hole_to_hole" )
@@ -705,6 +722,7 @@ void PANEL_SETUP_RULES::onScintillaCharAdded( wxStyledTextEvent &aEvent )
                           "disallow|"
                           "edge_clearance|"
                           "length|"
+                          "line_width|"
                           "hole_clearance|"
                           "hole_size|"
                           "hole_to_hole|"
@@ -717,7 +735,6 @@ void PANEL_SETUP_RULES::onScintillaCharAdded( wxStyledTextEvent &aEvent )
                           "solder_paste_abs_margin|"
                           "solder_paste_rel_margin|"
                           "text_height|"
-                          "text_thickness|"
                           "thermal_relief_gap|"
                           "thermal_spoke_width|"
                           "track_width|"
@@ -1081,32 +1098,7 @@ bool PANEL_SETUP_RULES::TransferDataToWindow()
     if( !m_frame->GetBoard() )
         return true;
 
-    wxFileName rulesFile( m_frame->GetBoard()->GetDesignRulesPath() );
-
-    if( rulesFile.FileExists() )
-    {
-        wxTextFile file( rulesFile.GetFullPath() );
-
-        if( file.Open() )
-        {
-            for ( wxString str = file.GetFirstLine(); !file.Eof(); str = file.GetNextLine() )
-            {
-                ConvertSmartQuotesAndDashes( &str );
-                m_textEditor->AddText( str << '\n' );
-            }
-
-            m_textEditor->EmptyUndoBuffer();
-
-            wxCommandEvent dummy;
-            OnCompile( dummy );
-        }
-    }
-    else
-    {
-        m_textEditor->AddText( wxT( "(version 2)\n" ) );
-    }
-
-    m_originalText = m_textEditor->GetText();
+    RefreshFromDocument();
 
     if( m_frame->Prj().IsNullProject() )
     {
@@ -1121,47 +1113,13 @@ bool PANEL_SETUP_RULES::TransferDataToWindow()
 
 bool PANEL_SETUP_RULES::TransferDataFromWindow()
 {
-    if( !IsModified() )
-        return true;
-
-    wxString rulesFilepath = m_frame->GetBoard()->GetDesignRulesPath();
-
-    wxString    content = m_textEditor->GetText();
-    std::string utf8 = std::string( content.mb_str( wxConvUTF8 ) );
-    wxString    writeError;
-
-    // Co-editing (docs/backplane/coedit.md): the agent may have changed rules since this panel
-    // read the file.  Merge per rule from what the panel started with; never overwrite theirs.
-    if( wxFileName::FileExists( rulesFilepath ) )
+    if( IsModified() )
     {
-        std::ifstream in( rulesFilepath.fn_str(), std::ios::in | std::ios::binary );
-        std::string   disk( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
-        std::string   base = std::string( m_originalText.mb_str( wxConvUTF8 ) );
-
-        if( disk != base )
-        {
-            std::vector<BACKPLANE_MERGE::CONFLICT> conflicts;
-            utf8 = BACKPLANE_MERGE::MergeRules( base, utf8, disk, conflicts );
-        }
+        m_document->SetText( m_textEditor->GetText() );
+        m_originalText = m_textEditor->GetText();
     }
 
-    if( !KIPLATFORM::IO::AtomicWriteFile( rulesFilepath, utf8.data(), utf8.size(), &writeError ) )
-    {
-        wxLogError( _( "Cannot save design rules to '%s': %s" ), rulesFilepath, writeError );
-        return false;
-    }
-
-    try
-    {
-        m_frame->GetBoard()->GetDesignSettings().m_DRCEngine->InitEngine( rulesFilepath );
-        return true;
-    }
-    catch( PARSE_ERROR& )
-    {
-        // Don't lock them in to the Setup dialog if they have bad rules.  They've already
-        // saved them so we can allow an exit.
-        return true;
-    }
+    return true;
 }
 
 
@@ -1239,34 +1197,18 @@ void PANEL_SETUP_RULES::OnSyntaxHelp( wxHyperlinkEvent& aEvent )
 }
 
 
-void PANEL_SETUP_RULES::ImportSettingsFrom( BOARD* aBoard )
+void PANEL_SETUP_RULES::RefreshFromDocument()
 {
-    if( !m_frame->Prj().IsNullProject() )
+    wxString text = m_document->GetText();
+
+    if( text != m_textEditor->GetText() )
     {
-        wxFileName relFile = aBoard->GetFileName();
-        relFile.SetExt( FILEEXT::DesignRulesFileExtension );
+        m_textEditor->SetText( text );
+        m_textEditor->EmptyUndoBuffer();
 
-        wxFileName absFile( aBoard->GetProject()->AbsolutePath( relFile.GetFullName() ) );
-
-        if( absFile.FileExists() )
-        {
-            wxTextFile file( absFile.GetFullPath() );
-
-            if( file.Open() )
-            {
-                m_textEditor->ClearAll();
-
-                for ( wxString str = file.GetFirstLine(); !file.Eof(); str = file.GetNextLine() )
-                {
-                    ConvertSmartQuotesAndDashes( &str );
-                    m_textEditor->AddText( str << '\n' );
-                }
-
-                m_textEditor->EmptyUndoBuffer();
-
-                wxCommandEvent dummy;
-                OnCompile( dummy );
-            }
-        }
+        wxCommandEvent dummy;
+        OnCompile( dummy );
     }
+
+    m_originalText = m_textEditor->GetText();
 }

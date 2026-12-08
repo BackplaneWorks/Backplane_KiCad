@@ -20,6 +20,7 @@
 #ifndef KICAD_API_TASK_GUI_REPORTER_H
 #define KICAD_API_TASK_GUI_REPORTER_H
 
+#include <api/api_server.h>
 #include <widgets/wx_progress_reporters.h>
 
 /**
@@ -34,7 +35,19 @@ public:
             WX_PROGRESS_REPORTER( aParent, aTitle, aNumPhases, aCanAbort )
     {}
 
-    bool updateUI() override;
+protected:
+    long drainCategories() const override { return wxEVT_CATEGORY_TIMER | wxEVT_CATEGORY_THREAD; }
+
+    bool updateUI() override
+    {
+        const bool result = WX_PROGRESS_REPORTER::updateUI();
+
+        // Serve the API requests that came in while the task ran (the server's own queue: wx's
+        // YieldFor( wxEVT_CATEGORY_THREAD ) never ran them, so every request waited for the whole task)
+        KICAD_API_SERVER::ServeDuringTask();
+
+        return result;
+    }
 };
 
 #endif //KICAD_API_TASK_GUI_REPORTER_H

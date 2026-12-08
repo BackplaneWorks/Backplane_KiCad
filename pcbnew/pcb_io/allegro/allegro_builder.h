@@ -69,6 +69,14 @@ private:
     int scale( int aVal ) const;
 
     /**
+     * Convert the line width a segment block carries into KiCad units.
+     *
+     * Allegro stores the width on each 0x01 arc and 0x15/0x16/0x17 segment.
+     * A block with no width of its own gets the layer's default.
+     */
+    int shapeWidth( uint32_t aAllegroWidth, PCB_LAYER_ID aLayer ) const;
+
+    /**
      * Get a block by its key, and check that it is of the expected type.
      *
      * @tparam T must be a BLOCK_DATA struct with a BLOCK_TYPE_CODE member
@@ -177,6 +185,17 @@ private:
     std::unique_ptr<PCB_TEXT>  buildPcbText( const BLK_0x30_STR_WRAPPER& aStrWrapper, BOARD_ITEM_CONTAINER& aParent );
 
     /**
+     * Add a 0x30 text object to a footprint, either as one of the built-in fields or as a
+     * graphic, depending on the Allegro class it is on.
+     *
+     * The text whose key matches @a aRefDesFieldKey becomes the REFERENCE field, and the one
+     * matching @a aValueFieldKey becomes the VALUE field.
+     * Every other text becomes text items.
+     */
+    void addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics, const BLK_0x30_STR_WRAPPER& aStrWrapper,
+                           uint32_t aRefDesFieldKey, uint32_t aValueFieldKey );
+
+    /**
      * Build a rectangular shape from a 0x24 RECT block.
      */
     std::unique_ptr<PCB_SHAPE> buildRect( const BLK_0x24_RECT& aRect, BOARD_ITEM_CONTAINER& aParent );
@@ -189,13 +208,16 @@ private:
 
     /**
      * Build a graphic polygon from a 0x28 SHAPE block.
+     *
+     * A shape that encloses an area becomes one polygon, with holes from its 0x34 keepout
+     * chain, so that it can be filled.
      */
-    std::unique_ptr<PCB_SHAPE> buildPolygon( const BLK_0x28_SHAPE& aShape, BOARD_ITEM_CONTAINER& aParent );
+    std::vector<std::unique_ptr<PCB_SHAPE>> buildShape( const BLK_0x28_SHAPE& aShape, BOARD_ITEM_CONTAINER& aParent );
 
     /**
-     * Build graphics from an 0x28 SHAPE, with separate items per segment/arc
+     * Build the segments of a 0x28 SHAPE as individual items, for edge contours.
      */
-    std::vector<std::unique_ptr<PCB_SHAPE>> buildPolygonShapes( const BLK_0x28_SHAPE& aShape,
+    std::vector<std::unique_ptr<PCB_SHAPE>> buildShapeSegments( const BLK_0x28_SHAPE& aShape, PCB_LAYER_ID aLayer,
                                                                 BOARD_ITEM_CONTAINER& aParent );
 
     /**
@@ -256,9 +278,14 @@ private:
                                         const TRANSFORM_TRS& aXform = TRANSFORM_TRS() ) const;
 
     /**
-     * Get blocks that are related to the BOUNDARY shape, i.e. NET and SHAPE (fill) info.
+     * Follow a BOUNDARY shape's table pointer (including 0x26 group indirection) to its 0x2C TABLE.
      */
-    std::vector<const BLOCK_BASE*> getShapeRelatedBlocks( const BLK_0x28_SHAPE& aShape ) const;
+    const BLK_0x2C_TABLE* resolveBoundaryTable( const BLK_0x28_SHAPE& aShape ) const;
+
+    /**
+     * Get blocks that are related to a BOUNDARY shape's 0x2C TABLE, i.e. NET and SHAPE (fill) info.
+     */
+    std::vector<const BLOCK_BASE*> getShapeRelatedBlocks( const BLK_0x2C_TABLE* aTable ) const;
 
     /**
      * Follow m_MatchGroupPtr through the 0x26/0x2C pointer chain to get
@@ -270,6 +297,13 @@ private:
      * @return the group name, or empty string if none
      */
     wxString resolveMatchGroupName( const BLK_0x1B_NET& aNet ) const;
+
+    /**
+     * Follow a net's match group pointer to its 0x2C TABLE.
+     *
+     * @return the table, or nullptr if the net is in no match group
+     */
+    const BLK_0x2C_TABLE* resolveMatchGroupTable( const BLK_0x1B_NET& aNet ) const;
 
     /**
      * Extract constraint set name from a 0x03 FIELD block pointer.

@@ -160,7 +160,7 @@ std::vector<PART> collectParts( SCHEMATIC* aSchematic )
     std::sort( parts.begin(), parts.end(),
                []( const PART& a, const PART& b )
                {
-                   return StrNumCmp( a.ref, b.ref, true ) < 0;
+                   return StrNumCmp( a.ref, b.ref, CMP_T::IGNORE_CASE ) < 0;
                } );
 
     return parts;
@@ -177,7 +177,7 @@ std::vector<wxString> sortedPinNumbers( const SCH_SYMBOL& aSymbol )
     std::sort( pins.begin(), pins.end(),
                []( const wxString& lhs, const wxString& rhs )
                {
-                   return StrNumCmp( lhs, rhs, true ) < 0;
+                   return StrNumCmp( lhs, rhs, CMP_T::IGNORE_CASE ) < 0;
                } );
 
     return pins;

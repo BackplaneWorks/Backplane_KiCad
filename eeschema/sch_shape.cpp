@@ -66,7 +66,9 @@ void SCH_SHAPE::Serialize( google::protobuf::Any& aContainer ) const
     EDA_SHAPE::Serialize( *msg.mutable_shape(), schIUScale );
 
     kiapi::common::PackCustomProperties( msg.mutable_custom_properties(), *this );
-    aContainer.PackFrom( msg );
+
+    if( !aContainer.PackFrom( msg ) )
+        wxFAIL_MSG( wxT( "Failed to pack SCH_SHAPE" ) );
 }
 
 
@@ -276,10 +278,11 @@ void SCH_SHAPE::Plot( PLOTTER* aPlotter, bool aBackground, const SCH_PLOT_OPTS& 
         case FILL_T::HATCH:
         case FILL_T::REVERSE_HATCH:
         case FILL_T::CROSS_HATCH:
+            color = GetFillColor();
+
             if( !aPlotter->GetColorMode() || color == COLOR4D::UNSPECIFIED )
                 color = renderSettings->GetLayerColor( m_layer );
 
-            color.a = color.a * 0.4;
             break;
 
         case FILL_T::FILLED_WITH_COLOR:
@@ -467,10 +470,18 @@ void SCH_SHAPE::Plot( PLOTTER* aPlotter, bool aBackground, const SCH_PLOT_OPTS& 
     {
         ptList.clear();     // clear every time; it's static
 
-        SHAPE_LINE_CHAIN chain = buildShapeEllipse().ConvertToPolyline( getMaxError() );
+        const SHAPE_LINE_CHAIN ellipsePoly = buildShapeEllipse().ConvertToPolyline( getMaxError() );
 
-        if( GetShortenedBodyPolyPoints( chain, 0, ptList, pen_size ) )
+        for( const VECTOR2I& pt : ellipsePoly.CPoints() )
+            ptList.push_back( renderSettings->TransformCoordinate( pt ) + aOffset );
+
+        if( ShortenBodyPolyPoints( ptList, 0, pen_size ) )
+        {
+            if( GetShape() == SHAPE_T::ELLIPSE )
+                ptList.push_back( ptList.front() );
+
             aPlotter->PlotPoly( ptList, fill, pen_size, nullptr );
+        }
 
         break;
     }

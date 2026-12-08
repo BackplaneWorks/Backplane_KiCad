@@ -21,8 +21,12 @@
 
 #include <filesystem>
 
+#include <boost/test/detail/global_typedef.hpp>
+#include <boost/test/tools/assertion_result.hpp>
+
 #include <wx/string.h>
 
+#include <gestfich.h>
 #include <wx_filename.h>
 
 
@@ -61,7 +65,7 @@ public:
     const std::filesystem::path& Path() const { return m_path; }
 
     /// Get the path to the temporary directory as a wxString.
-    wxString PathStr() const { return wxString::FromUTF8( m_path.string() ); }
+    wxString PathStr() const { return FromFsPath( m_path ); }
 
     /**
      * Get the path to a direct child of the temporary directory as a wxString,
@@ -198,5 +202,10 @@ public:
 private:
     SCOPED_TEMP_DIR m_dir;
 };
+
+/**
+ * A Boost precondition for a test that makes a save fail by clearing a file's write bits, which the superuser ignores.
+ */
+boost::test_tools::assertion_result WriteBitsBind( boost::unit_test::test_unit_id );
 
 } // namespace KI_TEST

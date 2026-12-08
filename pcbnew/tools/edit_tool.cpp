@@ -1055,7 +1055,7 @@ bool EDIT_TOOL::invokeInlineRouter( int aDragMode )
     if( theRouter->IsToolActive() )
         return false;
 
-    if( theRouter->CanInlineDrag( aDragMode ) )
+    if( theRouter->CanInlineDrag() )
     {
         m_toolMgr->RunAction( PCB_ACTIONS::routerInlineDrag, aDragMode );
         return true;
@@ -1071,6 +1071,25 @@ bool EDIT_TOOL::isRouterActive() const
     ROUTER_TOOL* router = m_toolMgr->GetTool<ROUTER_TOOL>();
 
     return router && router->RoutingInProgress();
+}
+
+
+// The router drags a footprint by its copper, so one with no copper pad gives it nothing to do
+static bool routerHasWork( const PCB_SELECTION& aSelection )
+{
+    for( EDA_ITEM* item : aSelection )
+    {
+        if( item->Type() != PCB_FOOTPRINT_T )
+            return true;
+
+        for( PAD* pad : static_cast<FOOTPRINT*>( item )->Pads() )
+        {
+            if( !pad->GetLayerSet().CuStack().empty() || pad->GetDrillSize().x > 0 )
+                return true;
+        }
+    }
+
+    return false;
 }
 
 
@@ -1213,6 +1232,10 @@ int EDIT_TOOL::Drag( const TOOL_EVENT& aEvent )
 
     if( selection.Empty() )
         return 0;
+
+    // A drag with nothing to route is a move
+    if( !routerHasWork( selection ) )
+        return Move( aEvent );
 
     invokeInlineRouter( mode );
 
@@ -3325,7 +3348,7 @@ void EDIT_TOOL::DeleteItems( const PCB_SELECTION& aItems, bool aIsCut )
         {
             PCB_FIELD* field = static_cast<PCB_FIELD*>( board_item );
 
-            wxASSERT( parentFP );
+            wxCHECK2( parentFP, continue );
             commit.Modify( parentFP );
 
             if( field->IsVisible() )
@@ -3845,9 +3868,10 @@ int EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
                 break;
 
             case PCB_DRILL_CHART_T:
+            case PCB_DRILL_MAP_T:
             case PCB_STACKUP_TABLE_T:
-                // A second copy of a generated table says nothing the first does not, and it
-                // would land on top of it
+                // A second copy of a generated table or drill map says nothing the first does not,
+                // and it would land on top of it
                 break;
 
             case PCB_GENERATOR_T:

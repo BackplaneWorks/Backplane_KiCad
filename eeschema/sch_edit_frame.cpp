@@ -62,6 +62,7 @@
 #include <project/project_file.h>
 #include <project/net_settings.h>
 #include <sch_edit_frame.h>
+#include <eeschema_helpers.h>
 #include <symbol_chooser_frame.h>
 #include <sch_painter.h>
 #include <sch_marker.h>
@@ -70,10 +71,14 @@
 #include <sch_rule_area.h>
 #include <variant_proxy_undo_item.h>
 #include <settings/settings_manager.h>
+#include <settings/common_settings.h>
+#include <widgets/mdw_library_notice.h>
+#include <widgets/mdw_status_pill.h>
 #include <advanced_config.h>
 #include <connectivity/conn_facade.h>
 #include <sim/simulator_frame.h>
 #include <tool/host_markers_tool.h>
+#include <sim/operating_point.h>
 #include <tool/action_manager.h>
 #include <tool/action_toolbar.h>
 #include <tool/common_control.h>
@@ -91,6 +96,7 @@
 #include <tools/ee_grid_helper.h>
 #include <tools/ee_graphic_tool.h>
 #include <tools/sch_inspection_tool.h>
+#include <tools/sch_mdw_part_tool.h>
 #include <tools/sch_point_editor.h>
 #include <tools/sch_design_block_control.h>
 #include <sch_io/sch_io_mgr.h>
@@ -473,6 +479,15 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     updateTitle();
     m_toolManager->GetTool<SCH_NAVIGATE_TOOL>()->ResetHistory();
 
+    if( GetStatusBar() )
+    {
+        m_workspacePill = new MDW_STATUS_PILL( GetStatusBar() );
+        m_workspacePill->PlaceInStatusBar( 7 );
+        UpdateWorkspacePill();
+    }
+
+    m_libraryUpdates = WatchTeamLibraryUpdates( this );
+
     m_apiHandler = std::make_unique<API_HANDLER_SCH>( this );
     Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
     subscribeConnectivity();
@@ -613,6 +628,9 @@ void SCH_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
 
 SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
 {
+    // The loader hands this frame's schematic to callers, so it must not outlive the frame
+    EESCHEMA_HELPERS::SetSchEditFrame( nullptr );
+
     m_crossProbeFlashing = false;
     m_crossProbeFlashTimer.Stop();
 
@@ -752,6 +770,7 @@ void SCH_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new SCH_EDIT_TABLE_TOOL );
     m_toolManager->RegisterTool( new SCH_GROUP_TOOL );
     m_toolManager->RegisterTool( new SCH_INSPECTION_TOOL );
+    m_toolManager->RegisterTool( new SCH_MDW_PART_TOOL );
     m_toolManager->RegisterTool( new SCH_DESIGN_BLOCK_CONTROL );
     m_toolManager->RegisterTool( new SCH_EDITOR_CONTROL );
     m_toolManager->RegisterTool( new SCH_FIND_REPLACE_TOOL );
@@ -775,7 +794,7 @@ void SCH_EDIT_FRAME::setupUIConditions()
     ACTION_MANAGER*       mgr = m_toolManager->GetActionManager();
     SCH_EDITOR_CONDITIONS cond( this );
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
     auto hasElements =
             [ this ] ( const SELECTION& aSel )
@@ -1132,6 +1151,11 @@ wxString SCH_EDIT_FRAME::GetFullScreenDesc() const
 
 void SCH_EDIT_FRAME::CreateDefaultScreens()
 {
+    // Resetting the schematic frees its hierarchy, so tools must let go of it first
+    if( m_toolManager )
+        m_toolManager->ResetTools( TOOL_BASE::SUPERMODEL_RELOAD );
+
+    releaseSchematic();
     m_schematic->CreateDefaultScreens();
     SetScreen( Schematic().RootScreen() );
 
@@ -1140,6 +1164,24 @@ void SCH_EDIT_FRAME::CreateDefaultScreens()
         SCH_SCREEN* screen = new SCH_SCREEN( m_schematic );
         SetScreen( screen );
     }
+}
+
+
+void SCH_EDIT_FRAME::destroySymbolFieldsTable()
+{
+    if( !m_symbolFieldsTableDialog )
+        return;
+
+    // A destroyed window lives on until the next idle, so it must stop reaching into the schematic now
+    m_symbolFieldsTableDialog->DetachFromSchematic();
+    m_symbolFieldsTableDialog->Destroy();
+    m_symbolFieldsTableDialog = nullptr;
+}
+
+
+void SCH_EDIT_FRAME::releaseSchematic()
+{
+    destroySymbolFieldsTable();
 }
 
 
@@ -1209,11 +1251,8 @@ bool SCH_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
         m_toolManager->RunAction( ACTIONS::cancelInteractive );
 
     // Shutdown blocks must be determined and vetoed as early as possible
-    if( KIPLATFORM::APP::SupportsShutdownBlockReason() && aEvent.GetId() == wxEVT_QUERY_END_SESSION
-            && IsContentModified() )
-    {
+    if( isBlockableSessionEnd() && IsContentModified() )
         return false;
-    }
 
     if( Kiface().IsSingle() )
     {
@@ -1246,6 +1285,10 @@ bool SCH_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
     }
 
     if( !Kiway().PlayerClose( FRAME_SIMULATOR, false ) )   // Can close the simulator?
+        return false;
+
+    // CvPcb saves its assignments back into this schematic, so it closes first and asks about unsaved ones
+    if( !Kiway().PlayerClose( FRAME_CVPCB, false ) )
         return false;
 
     if( m_symbolFieldsTableDialog
@@ -1344,11 +1387,7 @@ void SCH_EDIT_FRAME::doCloseWindow()
         m_ercDialog = nullptr;
     }
 
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 
     // Make sure local settings are persisted
     if( Prj().GetLocalSettings().ShouldAutoSave() )
@@ -1402,6 +1441,15 @@ SEVERITY SCH_EDIT_FRAME::GetSeverity( int aErrorCode ) const
 }
 
 
+bool SCH_EDIT_FRAME::HandleApiRequest( const std::string& aRequest, std::string& aResponse )
+{
+    if( !m_apiHandler )
+        return false;
+
+    return m_apiHandler->HandleInternalApiRequest( aRequest, aResponse );
+}
+
+
 void SCH_EDIT_FRAME::OnModify()
 {
     EDA_BASE_FRAME::OnModify();
@@ -1420,6 +1468,15 @@ void SCH_EDIT_FRAME::OnModify()
 
     if( GetScreen() && !GetTitle().StartsWith( wxS( "*" ) ) )
         updateTitle();
+}
+
+
+void SCH_EDIT_FRAME::SetContentModified( bool aModified )
+{
+    if( SCH_SCREEN* screen = GetScreen() )
+        screen->SetContentModified( aModified );
+
+    updateTitle();
 }
 
 
@@ -1579,13 +1636,15 @@ void SCH_EDIT_FRAME::ProjectChanged()
     SCH_BASE_FRAME::ProjectChanged();
 
     // Drop the symbol fields table so export paths re-bind to the new project (#22395).
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 
-    // Register schematic saver for autosave history
+    registerHistorySaver();
+    m_designBlocksPane->ProjectChanged();
+}
+
+
+void SCH_EDIT_FRAME::registerHistorySaver()
+{
     Kiway().LocalHistory().RegisterSaver( m_schematic,
             [this]( const wxString& aProjectPath, std::vector<HISTORY_FILE_DATA>& aFileData )
             {
@@ -1593,7 +1652,8 @@ void SCH_EDIT_FRAME::ProjectChanged()
             },
             m_schematic->GetHistoryLifetimeToken() );
 
-    m_designBlocksPane->ProjectChanged();
+    // A standalone editor has no project manager to record the project's own files
+    Kiway().LocalHistory().RegisterProjectSaver( &Prj() );
 }
 
 
@@ -1814,11 +1874,11 @@ void SCH_EDIT_FRAME::RefreshOperatingPointDisplay()
                 std::vector<EMBEDDED_FILES*> embeddedFilesStack;
                 embeddedFilesStack.push_back( m_schematic->GetEmbeddedFiles() );
 
-                if( EMBEDDED_FILES* symbolEmbeddedFiles = symbol->GetEmbeddedFiles() )
-                {
-                    embeddedFilesStack.push_back( symbolEmbeddedFiles );
+                if( symbol->GetLibSymbolRef() )
                     symbol->GetLibSymbolRef()->AppendParentEmbeddedFiles( embeddedFilesStack );
-                }
+
+                if( EMBEDDED_FILES* symbolEmbeddedFiles = symbol->GetEmbeddedFiles() )
+                    embeddedFilesStack.push_back( symbolEmbeddedFiles );
 
                 simLibMgr.SetFilesStack( std::move( embeddedFilesStack ) );
 
@@ -1845,42 +1905,11 @@ void SCH_EDIT_FRAME::RefreshOperatingPointDisplay()
         }
     }
 
-    for( const auto& [ key, subgraphList ] : m_schematic->m_connectionGraph->GetNetMap() )
-    {
-        wxString op = m_schematic->GetOperatingPoint( key.Name, settings.m_OPO_VPrecision, settings.m_OPO_VRange );
-
-        if( !op.IsEmpty() && op != wxS( "--" ) && op != wxS( "?" ) )
-        {
-            for( CONNECTION_SUBGRAPH* subgraph : subgraphList )
+    UpdateOperatingPointVoltages( *m_schematic,
+            [this]( SCH_LINE* aWire )
             {
-                SCH_LINE* longestWire = nullptr;
-                double    length = 0.0;
-
-                if( subgraph->GetSheet().GetExcludedFromSim( variant ) )
-                    continue;
-
-                for( SCH_ITEM* item : subgraph->GetItems() )
-                {
-                    if( item->Type() == SCH_LINE_T )
-                    {
-                        SCH_LINE* line = static_cast<SCH_LINE*>( item );
-
-                        if( line->IsWire() && line->GetLength() > length )
-                        {
-                            longestWire = line;
-                            length = line->GetLength();
-                        }
-                    }
-                }
-
-                if( longestWire )
-                {
-                    longestWire->SetOperatingPoint( op );
-                    GetCanvas()->GetView()->Update( longestWire );
-                }
-            }
-        }
-    }
+                GetCanvas()->GetView()->Update( aWire );
+            } );
 }
 
 
@@ -1909,6 +1938,23 @@ void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
             }
         }
     }
+}
+
+
+void SCH_EDIT_FRAME::UpdateWorkspacePill()
+{
+    if( !m_workspacePill )
+        return;
+
+    // Resolved at each refresh, so moving to another sheet only needs the refresh
+    m_workspacePill->TrackProject( Prj().GetProjectFullName(),
+                                   Pgm().MdwFrameworkOrNull() != nullptr,
+                                   [this]() -> wxString
+                                   {
+                                       SCH_SCREEN* screen = GetScreen();
+
+                                       return screen ? screen->GetFileName() : wxString();
+                                   } );
 }
 
 
@@ -1979,6 +2025,12 @@ bool SCH_EDIT_FRAME::RecalculateConnections( SCH_COMMIT* aCommit, SCH_CLEANUP_FL
             {
                 itemsChanged = true;
                 GetCanvas()->GetView()->Update( aChangedItem, KIGFX::REPAINT );
+
+                if( aChangedItem->Type() == SCH_PIN_T || aChangedItem->Type() == SCH_SHEET_PIN_T )
+                {
+                    if( EDA_ITEM* parent = aChangedItem->GetParent() )
+                        GetCanvas()->GetView()->Update( parent, KIGFX::REPAINT );
+                }
 
                 if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
                     return;
@@ -2193,6 +2245,8 @@ void SCH_EDIT_FRAME::CommonSettingsChanged( int aFlags )
 {
     SCH_BASE_FRAME::CommonSettingsChanged( aFlags );
 
+    UpdateWorkspacePill();
+
     SCHEMATIC_SETTINGS& settings = Schematic().Settings();
 
     ShowAllIntersheetRefs( settings.m_IntersheetRefsShow );
@@ -2334,7 +2388,10 @@ void SCH_EDIT_FRAME::SetScreen( BASE_SCREEN* aScreen )
     // SetSheetNumberAndCount() dereferences the current sheet's screen, which is absent on the
     // unload paths that pass a null screen.
     if( aScreen )
+    {
         SetSheetNumberAndCount();
+        sendCurrentSheetPath();
+    }
 
     GetCanvas()->DisplaySheet( static_cast<SCH_SCREEN*>( aScreen ) );
 
@@ -2404,6 +2461,10 @@ void SCH_EDIT_FRAME::FocusOnItem( EDA_ITEM* aItem, bool aAllowScroll )
 
         UpdateItem( lastItem );
         lastBrightenedItemID = niluuid;
+
+        // Focusing a new item repaints as it moves the view, but clearing alone has to ask
+        if( !aItem )
+            GetCanvas()->Refresh();
     }
 
     if( aItem )
@@ -2586,6 +2647,7 @@ void SCH_EDIT_FRAME::DisplayCurrentSheet()
     }
 
     updateTitle();
+    UpdateWorkspacePill();
 
     HardRedraw();   // Ensure all items are redrawn (especially the drawing-sheet items)
 
@@ -2603,6 +2665,12 @@ void SCH_EDIT_FRAME::DisplayCurrentSheet()
 
     m_schematic->OnSchSheetChanged();
 
+    sendCurrentSheetPath();
+}
+
+
+void SCH_EDIT_FRAME::sendCurrentSheetPath()
+{
     std::string sheetPath = TO_UTF8( GetCurrentSheet().PathAsString() );
     Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SCH_SHEET_CHANGED, sheetPath, this );
 }
@@ -2731,11 +2799,7 @@ wxGenericTreeCtrl* SCH_EDIT_FRAME::GetNetNavigator()
 
 void SCH_EDIT_FRAME::onCloseSymbolFieldsTableDialog( wxCommandEvent& aEvent )
 {
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 }
 
 
@@ -3309,6 +3373,12 @@ void SCH_EDIT_FRAME::SetSchematic( SCHEMATIC* aSchematic )
         ClearUndoRedoList();
         ClearRepeatItemsList();
         SetScreen( nullptr );
+
+        // Tools must let go of the outgoing schematic before it is freed
+        if( m_toolManager )
+            m_toolManager->ResetTools( TOOL_BASE::SUPERMODEL_RELOAD );
+
+        releaseSchematic();
         m_schematic->SetProject( nullptr );
 
         // Detach before the outgoing schematic (and its tracker) is freed.
@@ -3329,6 +3399,7 @@ void SCH_EDIT_FRAME::SetSchematic( SCHEMATIC* aSchematic )
     m_toolManager->SetEnvironment( m_schematic, GetCanvas()->GetView(), GetCanvas()->GetViewControls(), config(),
                                    this );
     subscribeConnectivity();
+    registerHistorySaver();
 }
 
 
@@ -3452,7 +3523,7 @@ void SCH_EDIT_FRAME::RemoveVariant()
     if( Schematic().GetCurrentVariant() == variantName )
         SetCurrentVariant( wxEmptyString );
 
-    UpdateVariantSelectionCtrl( Schematic().GetVariantNamesForUI() );
+    SyncVariantUI();
 
     GetCanvas()->Refresh();
 }
@@ -3551,11 +3622,9 @@ void SCH_EDIT_FRAME::RenameVariant()
     // The registry entry changes even when no symbol carries an override, so always mark dirty.
     OnModify();
 
-    UpdateVariantSelectionCtrl( Schematic().GetVariantNamesForUI() );
+    SyncVariantUI();
 
-    // The renamed label just disappeared from the control, so a plain repopulate falls back to the
-    // default selection.  Re-selecting the new name resyncs the toolbar and (via SetCurrentVariant)
-    // repaints ${VARIANT} text; a non-current rename needs no redraw.
+    // Repaint ${VARIANT} text under the new name; a non-current rename needs no redraw
     if( wasCurrent )
         SetCurrentVariant( newName );
 }
@@ -3617,7 +3686,7 @@ void SCH_EDIT_FRAME::CopyVariant()
     // The new registry entry changes project state even when no symbol carries an override.
     OnModify();
 
-    UpdateVariantSelectionCtrl( Schematic().GetVariantNamesForUI() );
+    SyncVariantUI();
 
     // Switching to the freshly-created variant already refreshes properties and redraws.
     SetCurrentVariant( newName );

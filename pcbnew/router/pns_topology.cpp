@@ -21,6 +21,8 @@
 
 #include <wx/log.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <stack>
 
@@ -548,6 +550,7 @@ std::vector<LINE> TOPOLOGY::findLinesFromVia( ROUTER_IFACE* aRouterIface, VIA* a
 
     opts.m_differentNetsOnly = false;
     opts.SetFixedClearanceOverride( 0 );
+    opts.m_overrideExemptPairs = true;
     opts.m_kindMask = ITEM::SEGMENT_T | ITEM::ARC_T;
 
     m_world->QueryColliding( aVia, obstacles, opts );
@@ -1189,7 +1192,51 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
     return true;
 }
 
-const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit, NET_HANDLE aExcludedNet, int aOverrideClearance )
+namespace
+{
+
+using CLUSTER_ORDER_KEY = std::array<int64_t, 8>;
+
+
+CLUSTER_ORDER_KEY clusterOrderKey( const ITEM* aItem, int aLayer, RULE_RESOLVER* aResolver )
+{
+    const SHAPE* shape = aItem->Shape( aLayer );
+    const BOX2I  bbox = shape ? shape->BBox() : BOX2I();
+
+    return { aItem->Kind(), aItem->Layers().Start(), aItem->Layers().End(), aResolver->NetCode( aItem->Net() ),
+             bbox.GetX(), bbox.GetY(), bbox.GetWidth(), bbox.GetHeight() };
+}
+
+
+// Parentless items that tie here too are identical copies, so their order cannot change the result
+bool clusterOrderTieLess( const ITEM* aA, const ITEM* aB )
+{
+    const int count = aA->AnchorCount();
+
+    if( count != aB->AnchorCount() )
+        return count < aB->AnchorCount();
+
+    for( int i = 0; i < count; i++ )
+    {
+        const VECTOR2I anchorA = aA->Anchor( i );
+        const VECTOR2I anchorB = aB->Anchor( i );
+
+        if( anchorA != anchorB )
+            return anchorA < anchorB;
+    }
+
+    const KIID& idA = aA->Parent() ? aA->Parent()->m_Uuid : niluuid;
+    const KIID& idB = aB->Parent() ? aB->Parent()->m_Uuid : niluuid;
+
+    return idA < idB;
+}
+
+} // namespace
+
+
+const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit,
+                                                  NET_HANDLE aExcludedNet, int aOverrideClearance,
+                                                  size_t aMaxItems )
 {
     CLUSTER cluster;
     std::deque<ITEM*> pending;
@@ -1201,9 +1248,22 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
 
     pending.push_back( aStart );
 
-    BOX2I clusterBBox = aStart->Shape( aLayer )->BBox();
-    int64_t initialArea = clusterBBox.GetArea();
+    // Without an expansion limit the bounding box is never read, and growing it costs a full
+    // line assembly per obstacle
+    const bool limitArea = aAreaExpansionLimit > 0.0;
+    BOX2I      clusterBBox;
+    int64_t    initialArea = 0;
+
+    if( limitArea )
+    {
+        clusterBBox = aStart->Shape( aLayer )->BBox();
+        initialArea = clusterBBox.GetArea();
+    }
+
     std::unordered_set<ITEM*> processed;
+
+    RULE_RESOLVER* resolver = m_world->GetRuleResolver();
+    std::vector<std::pair<CLUSTER_ORDER_KEY, const OBSTACLE*>> sortedObstacles;
 
     while( !pending.empty() )
     {
@@ -1221,8 +1281,31 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
 
         m_world->QueryColliding( top, obstacles, opts ); // only query touching objects
 
+        // OBSTACLES follows heap addresses, which would make the area cap and the walk order vary per run
+        sortedObstacles.clear();
+
         for( const OBSTACLE& obs : obstacles )
         {
+            // Uncapped clusters ignore known items, so only new ones need ordering
+            if( aAreaExpansionLimit <= 0.0 && processed.count( obs.m_item ) )
+                continue;
+
+            sortedObstacles.emplace_back( clusterOrderKey( obs.m_item, aLayer, resolver ), &obs );
+        }
+
+        std::sort( sortedObstacles.begin(), sortedObstacles.end(),
+                   []( const auto& aA, const auto& aB )
+                   {
+                       if( aA.first != aB.first )
+                           return aA.first < aB.first;
+
+                       return clusterOrderTieLess( aA.second->m_item, aB.second->m_item );
+                   } );
+
+        for( const auto& [key, obsPtr] : sortedObstacles )
+        {
+            const OBSTACLE& obs = *obsPtr;
+
             bool trackOnTrack = ( obs.m_item->Net() != top->Net() ) &&  obs.m_item->OfKind( ITEM::SEGMENT_T ) && top->OfKind( ITEM::SEGMENT_T );
 
             if( trackOnTrack )
@@ -1231,21 +1314,24 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
             if( aExcludedNet && obs.m_item->Net() == aExcludedNet )
                 continue;
 
-            if( obs.m_item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) && obs.m_item->Layers().Overlaps( aLayer ) )
+            if( limitArea )
             {
-                auto line = m_world->AssembleLine( static_cast<LINKED_ITEM*>(obs.m_item) );
-                clusterBBox.Merge( line.CLine().BBox() );
-            }
-            else
-            {
-                clusterBBox.Merge( obs.m_item->Shape( aLayer )->BBox() );
-            }
+                if( obs.m_item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) && obs.m_item->Layers().Overlaps( aLayer ) )
+                {
+                    auto line = m_world->AssembleLine( static_cast<LINKED_ITEM*>(obs.m_item) );
+                    clusterBBox.Merge( line.CLine().BBox() );
+                }
+                else
+                {
+                    clusterBBox.Merge( obs.m_item->Shape( aLayer )->BBox() );
+                }
 
-            const int64_t currentArea = clusterBBox.GetArea();
-            const double areaRatio = (double) currentArea / (double) ( initialArea + 1 );
+                const int64_t currentArea = clusterBBox.GetArea();
+                const double areaRatio = (double) currentArea / (double) ( initialArea + 1 );
 
-            if( aAreaExpansionLimit > 0.0 && areaRatio > aAreaExpansionLimit )
-                break;
+                if( areaRatio > aAreaExpansionLimit )
+                    break;
+            }
 
             if( processed.find( obs.m_item ) == processed.end() &&
                 obs.m_item->Layers().Overlaps( aLayer ) && !( obs.m_item->Marker() & MK_HEAD ) )
@@ -1253,6 +1339,12 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
                 processed.insert( obs.m_item );
                 cluster.m_items.push_back( obs.m_item );
                 pending.push_back( obs.m_item );
+
+                if( aMaxItems && cluster.m_items.size() > aMaxItems )
+                {
+                    cluster.m_truncated = true;
+                    return cluster;
+                }
             }
         }
     }

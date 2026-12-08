@@ -77,13 +77,19 @@
 #include <filename_resolver.h>
 #include <3d_cache/3d_cache.h>
 #include <embedded_files.h>
+#include <embedded_files_undo_item.h>
+#include <embedded_model_extractor.h>
+#include <gestfich.h>
+#include <paths.h>
 #include <zone.h>
 #include <confirm.h>
 #include <kidialog.h>
+#include <wx/dirdlg.h>
 #include <connectivity/connectivity_data.h>
 #include <core/kicad_algo.h>
 #include <dialogs/hotkey_cycle_popup.h>
 #include <dialogs/dialog_map_layers.h>
+#include <pcbnew_settings.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_rule.h>
 #include <pcb_io/common/plugin_common_layer_mapping.h>
@@ -92,6 +98,7 @@
 #include <pcb_edit_frame.h>
 #include <pcb_painter.h>
 #include <settings/color_settings.h>
+#include <filesystem>
 #include <string>
 #include <tool/tool_manager.h>
 #include <tools/multichannel_tool.h>
@@ -1480,6 +1487,24 @@ int PCB_CONTROL::AppendDesignBlock( const TOOL_EVENT& aEvent )
     return ret;
 }
 
+// Reverting the temporary design block append drops its items but not its nets
+void PCB_CONTROL::PruneOrphanNets( BOARD* aBoard, BOARD_COMMIT* aCommit )
+{
+    for( NETINFO_ITEM* net : aBoard->GetNetInfo() )
+        net->SetIsCurrent( net->GetNetCode() == 0 );
+
+    // Tracks, vias and zones keep a net alive too, not just pads
+    for( BOARD_CONNECTED_ITEM* item : aBoard->AllConnectedItems() )
+    {
+        if( item->GetNet() )
+            item->GetNet()->SetIsCurrent( true );
+    }
+
+    aBoard->BuildConnectivity();
+    aBoard->RemoveUnusedNets( aCommit );
+}
+
+
 int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( m_frame );
@@ -1743,6 +1768,12 @@ int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
         for( NETINFO_ITEM* net : isolatedNets )
             tempCommit.Added( net );
 
+        for( const auto& [item, change] : tempCommit.StagedItems() )
+        {
+            if( item && ( change & CHT_TYPE ) == CHT_ADD && item->Type() == PCB_NETINFO_T )
+                dbRA.m_temporaryNets.insert( static_cast<NETINFO_ITEM*>( item ) );
+        }
+
         wxString repeatErr;
         int      result = mct->RepeatLayout( aEvent, dbRA, destRA, options, &sharedCommit, &repeatErr );
 
@@ -1801,6 +1832,8 @@ int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
 
     if( applied > 0 )
     {
+        PruneOrphanNets( brd, &sharedCommit );
+
         sharedCommit.Push( _( "Apply Design Block Layout" ) );
 
         if( netlessCopperPlaced )
@@ -2176,6 +2209,13 @@ int PCB_CONTROL::AppendBoard( PCB_IO& pi, const wxString& fileName, DESIGN_BLOCK
     // Keep also the count of copper layers, to adjust if necessary
     int  initialCopperLayerCount = brd->GetCopperLayerCount();
     LSET initialEnabledLayers = brd->GetEnabledLayers();
+    std::map<PCB_LAYER_ID, wxString> initialLayerNames;
+
+    for( PCB_LAYER_ID layer : initialEnabledLayers )
+        initialLayerNames.emplace( layer, brd->GetLayerName( layer ) );
+
+    bool                             layerMappingShown = false;
+    std::map<PCB_LAYER_ID, wxString> renamedLayers;
 
     // Load the data
     try
@@ -2205,9 +2245,11 @@ int PCB_CONTROL::AppendBoard( PCB_IO& pi, const wxString& fileName, DESIGN_BLOCK
         if( LAYER_MAPPABLE_PLUGIN* mappable = dynamic_cast<LAYER_MAPPABLE_PLUGIN*>( &pi ) )
         {
             mappable->RegisterCallback(
-                    [editFrame]( const std::vector<INPUT_LAYER_DESC>& aLayerDescs )
+                    [editFrame, brd, &layerMappingShown,
+                     &renamedLayers]( const std::vector<INPUT_LAYER_DESC>& aLayerDescs )
                     {
-                        return DIALOG_MAP_LAYERS::RunModal( editFrame, aLayerDescs );
+                        layerMappingShown = true;
+                        return DIALOG_MAP_LAYERS::RunModal( editFrame, aLayerDescs, &renamedLayers, brd );
                     } );
         }
 
@@ -2215,6 +2257,31 @@ int PCB_CONTROL::AppendBoard( PCB_IO& pi, const wxString& fileName, DESIGN_BLOCK
 
         pi.SetProgressReporter( &progressReporter );
         pi.LoadAndAppendBoard( fileName, *brd, &props, nullptr );
+
+        if( layerMappingShown && editFrame->GetPcbNewSettings()->m_ImportKeepKiCadLayerNames )
+        {
+            for( PCB_LAYER_ID layer : brd->GetEnabledLayers() )
+            {
+                auto it = initialLayerNames.find( layer );
+                brd->SetLayerName( layer, it != initialLayerNames.end() ? it->second : wxString() );
+            }
+        }
+        else
+        {
+            for( const auto& [layer, name] : renamedLayers )
+                brd->SetLayerName( layer, name );
+        }
+    }
+    catch( const IO_CANCELLED& )
+    {
+        if( brd->GetCopperLayerCount() != initialCopperLayerCount )
+            brd->SetCopperLayerCount( initialCopperLayerCount );
+
+        if( brd->GetEnabledLayers() != initialEnabledLayers )
+            brd->SetEnabledLayers( initialEnabledLayers );
+        clearSkipStructOnExistingItems();
+
+        return 1;
     }
     catch( const IO_ERROR& ioe )
     {
@@ -2388,6 +2455,13 @@ int PCB_CONTROL::Undo( const TOOL_EVENT& aEvent )
     PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
     wxCommandEvent       dummy;
 
+    // Undo restores items without a commit, so it would get past a read-only footprint
+    if( editFrame && editFrame->IsContentReadOnly() )
+    {
+        wxBell();
+        return 0;
+    }
+
     if( editFrame )
         editFrame->RestoreCopyFromUndoList( dummy );
 
@@ -2399,6 +2473,13 @@ int PCB_CONTROL::Redo( const TOOL_EVENT& aEvent )
 {
     PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
     wxCommandEvent       dummy;
+
+    // Undo restores items without a commit, so it would get past a read-only footprint
+    if( editFrame && editFrame->IsContentReadOnly() )
+    {
+        wxBell();
+        return 0;
+    }
 
     if( editFrame )
         editFrame->RestoreCopyFromRedoList( dummy );
@@ -2865,9 +2946,9 @@ int PCB_CONTROL::UpdateMessagePanel( const TOOL_EVENT& aEvent )
                             return;
                         }
 
-                        // An image has no physical area to contribute and no polygon
-                        // representation, so leave it out without invalidating the total.
-                        if( aItem->Type() == PCB_REFERENCE_IMAGE_T )
+                        // An image or a drill map has no physical area to contribute and no polygon
+                        // representation, so leave it out without invalidating the total
+                        if( aItem->Type() == PCB_REFERENCE_IMAGE_T || aItem->Type() == PCB_DRILL_MAP_T )
                             return;
 
                         if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( aItem ) )
@@ -3316,9 +3397,164 @@ int PCB_CONTROL::CollectAndEmbed3DModels( const TOOL_EVENT& aEvent )
     {
         commit.Push( _( "Embed 3D Models" ) );
         wxString msg = wxString::Format( _( "%d 3D model(s) successfully embedded." ), embeddedCount );
-        m_frame->GetInfoBar()->ShowMessageFor( msg, 5000 );
+        m_frame->ShowInfoBarMsg( msg );
     }
 
+    return 0;
+}
+
+
+int PCB_CONTROL::ExtractEmbedded3DModels( const TOOL_EVENT& aEvent )
+{
+    // ${KIPRJMOD} means nothing in the footprint editor
+    if( !m_frame->IsType( FRAME_PCB_EDITOR ) )
+        return 0;
+
+    BOARD* brd = board();
+
+    if( !brd )
+        return 0;
+
+    EMBEDDED_MODEL_EXTRACTOR extractor( brd );
+
+    if( extractor.ModelCount() == 0 )
+    {
+        m_frame->ShowInfoBarMsg( _( "The board has no embedded 3D models." ) );
+        return 0;
+    }
+
+    PROJECT&         prj = m_frame->Prj();
+    const wxFileName boardFile( brd->GetFileName() );
+
+    // A board never saved has no folder for the default to sit in, even when opened under a new name
+    if( !boardFile.IsAbsolute() || !boardFile.FileExists() )
+    {
+        DisplayErrorMessage( m_frame, _( "Save the board before extracting its 3D models." ) );
+        return 0;
+    }
+
+    wxFileName boardProject( boardFile );
+    boardProject.SetExt( FILEEXT::ProjectFileExtension );
+
+    wxString sessionDir;
+    wxGetEnv( PROJECT_VAR_NAME, &sessionDir );
+
+    // Links and payloads are judged by the variables of the open project, so they must be the ones the board
+    // reopens with, which a first save or Save As leaves behind until the project is loaded again
+    if( prj.IsNullProject() || !boardProject.SameAs( wxFileName( prj.GetProjectFullName() ) ) || sessionDir.IsEmpty()
+        || !wxFileName( sessionDir, wxEmptyString ).SameAs( wxFileName( prj.GetProjectPath(), wxEmptyString ) ) )
+    {
+        DisplayErrorMessage( m_frame, _( "Open the saved board again before extracting its 3D models." ),
+                             _( "The board was saved under a different project than the one loaded. Close the "
+                                "project, or the standalone PCB Editor, and open the saved board again." ) );
+        return 0;
+    }
+
+    const wxString baseDir = prj.GetProjectPath();
+    wxFileName     defaultDir( baseDir, wxEmptyString );
+    defaultDir.AppendDir( wxS( "3dmodels" ) );
+
+    // Nothing is created before the user accepts, and the chooser only opens on a folder that exists
+    wxDirDialog dirDlg( m_frame, _( "Select Folder for Extracted 3D Models" ),
+                        defaultDir.DirExists() ? defaultDir.GetPath() : baseDir, wxDD_DEFAULT_STYLE );
+
+    if( dirDlg.ShowModal() != wxID_OK )
+        return 0;
+
+    const wxFileName modelDir( dirDlg.GetPath(), wxEmptyString );
+
+    if( !PATHS::EnsurePathExists( modelDir.GetPath() ) || !modelDir.IsDirWritable() )
+    {
+        DisplayErrorMessage( m_frame, _( "Cannot extract the 3D models." ),
+                             wxString::Format( _( "'%s' cannot be written to." ), modelDir.GetPath() ) );
+        return 0;
+    }
+
+    S3D_CACHE*         cache = PROJECT_PCB::Get3DCacheManager( &prj );
+    FILENAME_RESOLVER* resolver = cache ? cache->GetResolver() : nullptr;
+
+    auto makeLink =
+            [resolver]( const wxString& aPath )
+            {
+                wxString link = aPath;
+
+                // A project variable can name another folder than the configured path the link was shortened with
+                if( resolver )
+                {
+                    link = resolver->ShortenPath( aPath );
+
+                    const wxString  resolved = resolver->ResolvePath( link, wxEmptyString, {} );
+                    std::error_code ec;
+
+                    if( resolved.IsEmpty()
+                        || !std::filesystem::equivalent( ToFsPath( resolved ), ToFsPath( aPath ), ec ) )
+                    {
+                        link = aPath;
+                    }
+                }
+
+#ifdef __WINDOWS__
+                link.Replace( wxS( "\\" ), wxS( "/" ) );
+#endif
+
+                return link;
+            };
+
+    std::unique_ptr<WX_PROGRESS_REPORTER> progress;
+
+    if( extractor.FileSetCount() > 4 )
+        progress = std::make_unique<WX_PROGRESS_REPORTER>( m_frame, _( "Extract 3D Models" ), 1, PR_CAN_ABORT );
+
+    BOARD_COMMIT commit( m_frame );
+
+    extractor.Extract( modelDir.GetPath(), makeLink, commit, progress.get() );
+    progress.reset();
+
+    if( !commit.Empty() )
+    {
+        commit.Push( _( "Extract 3D Models" ) );
+
+        // Footprint images restore their own stores, the board's needs a record of its own
+        if( !extractor.RemovedBoardFiles().empty() )
+        {
+            PICKED_ITEMS_LIST undoCmd;
+            undoCmd.PushItem( ITEM_PICKER( nullptr, new EMBEDDED_FILES_UNDO_ITEM( extractor.RemovedBoardFiles() ),
+                                           UNDO_REDO::EMBEDDED_FILES ) );
+            undoCmd.GetItemWrapper( 0 ).SetFlags( UR_TRANSIENT );
+            getEditFrame<PCB_BASE_EDIT_FRAME>()->AppendCopyToUndoList( undoCmd, UNDO_REDO::EMBEDDED_FILES );
+        }
+    }
+
+    const int extracted = extractor.ExtractedCount();
+    const int total = (int) extractor.ModelCount();
+    wxString  msg;
+
+    if( extracted == total )
+    {
+        msg = wxString::Format( wxPLURAL( "Extracted %d 3D model to '%s'.", "Extracted %d 3D models to '%s'.", total ),
+                                total, modelDir.GetPath() );
+    }
+    else
+    {
+        msg = wxString::Format( _( "Extracted %d of %d 3D models to '%s'." ), extracted, total, modelDir.GetPath() );
+    }
+
+    if( !extractor.FailedNames().empty() )
+    {
+        wxString names;
+
+        for( const wxString& name : extractor.FailedNames() )
+        {
+            if( !names.IsEmpty() )
+                names += wxS( ", " );
+
+            names += name;
+        }
+
+        DisplayErrorMessage( m_frame, msg, wxString::Format( _( "These models stay embedded: %s" ), names ) );
+    }
+
+    m_frame->ShowInfoBarMsg( msg );
     return 0;
 }
 
@@ -3412,6 +3648,7 @@ void PCB_CONTROL::setTransitions()
     // Miscellaneous
     Go( &PCB_CONTROL::InteractiveDelete,       ACTIONS::deleteTool.MakeEvent() );
     Go( &PCB_CONTROL::CollectAndEmbed3DModels, PCB_ACTIONS::collect3DModels.MakeEvent() );
+    Go( &PCB_CONTROL::ExtractEmbedded3DModels, PCB_ACTIONS::extract3DModels.MakeEvent() );
 
     // Append control
     Go( &PCB_CONTROL::AppendDesignBlock,    PCB_ACTIONS::placeDesignBlock.MakeEvent() );

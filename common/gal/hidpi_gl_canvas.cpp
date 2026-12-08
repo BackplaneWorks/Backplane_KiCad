@@ -23,6 +23,7 @@
 #include <gal/hidpi_gl_canvas.h>
 
 #include <dpi_scaling.h>
+#include <kiplatform/ui.h>
 
 
 HIDPI_GL_CANVAS::HIDPI_GL_CANVAS( const KIGFX::VC_SETTINGS& aSettings, wxWindow* aParent,
@@ -32,6 +33,8 @@ HIDPI_GL_CANVAS::HIDPI_GL_CANVAS( const KIGFX::VC_SETTINGS& aSettings, wxWindow*
         wxGLCanvas( aParent, aGLAttribs, aId, aPos, aSize, aStyle, aName, aPalette ),
         m_settings( aSettings )
 {
+    // Otherwise an EGL canvas created in a shown dialog keeps its surface on a destroyed window
+    KIPLATFORM::UI::RebindOnRealize( this );
 }
 
 
@@ -56,6 +59,18 @@ wxPoint HIDPI_GL_CANVAS::GetNativePosition( const wxPoint& aPoint ) const
     nativePoint.y *= scaleFactor;
 
     return nativePoint;
+}
+
+
+bool HIDPI_GL_CANVAS::SwapBuffers()
+{
+#if defined( __WXGTK__ ) && wxCHECK_VERSION( 3, 3, 2 )
+    // wx recreates the EGL surface on realize without reapplying the interval, and a new surface defaults to 1
+    if( GetEGLVersion( nullptr, nullptr ) )
+        SetSwapInterval( 0 );
+#endif
+
+    return wxGLCanvas::SwapBuffers();
 }
 
 

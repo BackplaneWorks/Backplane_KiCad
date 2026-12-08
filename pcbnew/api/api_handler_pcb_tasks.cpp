@@ -349,7 +349,11 @@ public:
         m_board->DeleteMARKERs( true, true );
 
         if( reporter )
+        {
+            // Some providers never refresh after entry, so serve API queries as each one starts
+            reporter->SetRefreshOnPhaseChange( true );
             drcEngine->SetProgressReporter( reporter.get() );
+        }
 
         if( frame && m_embed.on && m_embed.refillZones )
         {

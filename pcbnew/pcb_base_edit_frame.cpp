@@ -220,33 +220,39 @@ void PCB_BASE_EDIT_FRAME::SetBoard( BOARD* aBoard, PROGRESS_REPORTER* aReporter 
     }
 
     laps.Lap( "reset_tools_clear_view" );
-    PCB_BASE_FRAME::SetBoard( aBoard, aReporter );
-    laps.Lap( "delete_old_board_changed_event" );
 
-    GetCanvas()->GetGAL()->SetGridOrigin( VECTOR2D( aBoard->GetDesignSettings().GetGridOrigin() ) );
-
-    if( is_new_board )
     {
-        BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
-        bds.m_DRCEngine            = std::make_shared<DRC_ENGINE>( aBoard, &bds );
-    }
+        // Tools hold the old board until the last reset, and DisplayBoard() yields to the event loop
+        TOOL_MANAGER::DISPATCH_BLOCKER dispatchBlocker( is_new_board ? m_toolManager : nullptr );
 
-    // update the tool manager with the new board and its view.
-    if( m_toolManager )
-    {
-        laps.Lap( "drc_engine" );
-        GetCanvas()->DisplayBoard( aBoard, aReporter );
-        laps.Lap( "display_board" );
+        PCB_BASE_FRAME::SetBoard( aBoard, aReporter );
+        laps.Lap( "delete_old_board_changed_event" );
 
-        GetCanvas()->UpdateColors();
-        m_toolManager->SetEnvironment( aBoard, GetCanvas()->GetView(),
-                                       GetCanvas()->GetViewControls(), config(), this );
+        GetCanvas()->GetGAL()->SetGridOrigin( VECTOR2D( aBoard->GetDesignSettings().GetGridOrigin() ) );
 
         if( is_new_board )
-            m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
+        {
+            BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();
+            bds.m_DRCEngine = std::make_shared<DRC_ENGINE>( aBoard, &bds );
+        }
 
-        laps.Lap( "colors_reset_tools" );
+        // update the tool manager with the new board and its view.
+        if( m_toolManager )
+        {
+            laps.Lap( "drc_engine" );
+            GetCanvas()->DisplayBoard( aBoard, aReporter );
+            laps.Lap( "display_board" );
+
+            GetCanvas()->UpdateColors();
+            m_toolManager->SetEnvironment( aBoard, GetCanvas()->GetView(), GetCanvas()->GetViewControls(), config(),
+                                           this );
+        }
     }
+
+    if( m_toolManager && is_new_board )
+        m_toolManager->ResetTools( TOOL_BASE::MODEL_RELOAD );
+
+    laps.Lap( "colors_reset_tools" );
 }
 
 

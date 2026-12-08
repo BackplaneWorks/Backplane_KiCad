@@ -1058,6 +1058,54 @@ BOOST_AUTO_TEST_CASE( RectsZoneVsCopperPolygon )
 
 
 /**
+ * Calculated fills absent from a boundary's pointer array still join their source zone
+ * through the shared 0x2C table.
+ */
+BOOST_AUTO_TEST_CASE( UnlinkedCalculatedFillsJoinZones )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "ABX00162_UNOQ/20250806_UNOQ.brd" );
+    BOOST_REQUIRE( board );
+
+    int fixedCopperPolygons = 0;
+
+    for( const BOARD_ITEM* item : board->Drawings() )
+    {
+        if( item->Type() == PCB_SHAPE_T && IsCopperLayer( item->GetLayer() )
+            && static_cast<const PCB_SHAPE*>( item )->GetShape() == SHAPE_T::POLY )
+        {
+            fixedCopperPolygons++;
+        }
+    }
+
+    // 62 of these are calculated fills with no confirmed zone owner in this fixture. The other
+    // 3 are copper 0x28 blocks that sit on the board's shape lists.
+    BOOST_CHECK_EQUAL( fixedCopperPolygons, 62 + 3 );
+}
+
+
+BOOST_AUTO_TEST_CASE( CopperZonesInheritNetClearance )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "ABX00162_UNOQ/20250806_UNOQ.brd" );
+    BOOST_REQUIRE( board );
+
+    int copperZones = 0;
+    int unexpectedClearances = 0;
+
+    for( const ZONE* zone : board->Zones() )
+    {
+        if( zone->GetIsRuleArea() || !zone->IsOnCopperLayer() )
+            continue;
+
+        copperZones++;
+        unexpectedClearances += zone->GetLocalClearance().value_or( -1 ) != 0;
+    }
+
+    BOOST_CHECK_GT( copperZones, 0 );
+    BOOST_CHECK_EQUAL( unexpectedClearances, 0 );
+}
+
+
+/**
  * Test that copper_text.brd imports the "TESTING" text on F.Cu.
  */
 BOOST_AUTO_TEST_CASE( CopperText )
@@ -1229,6 +1277,29 @@ BOOST_AUTO_TEST_CASE( Footprint3DModels )
     BOOST_CHECK_CLOSE( conn.m_Rotation.x, -90.0, 1e-6 );
     BOOST_CHECK_SMALL( conn.m_Rotation.y, 1e-9 );
     BOOST_CHECK_CLOSE( conn.m_Rotation.z, -90.0, 1e-6 );
+}
+
+
+/**
+ * Constraint set netclasses must be assigned to nets and inherited by the diff pair classes.
+ * https://gitlab.com/kicad/code/kicad/-/issues/25654
+ */
+BOOST_AUTO_TEST_CASE( ConstraintSetsAreAssigned )
+{
+    std::unique_ptr<BOARD> board = LoadAllegroBoard( "issue25654/MIPI_Camera_Sub.brd" );
+
+    BOOST_REQUIRE( board != nullptr );
+
+    std::shared_ptr<NET_SETTINGS> netSettings = board->GetDesignSettings().m_NetSettings;
+
+    BOOST_REQUIRE( netSettings->HasNetclass( wxS( "DP_CSI_A_CLK" ) ) );
+    BOOST_CHECK_EQUAL( netSettings->GetNetclasses().at( wxS( "DP_CSI_A_CLK" ) )->GetClearance(), 177800 );
+
+    for( NETINFO_ITEM* net : board->GetNetInfo() )
+    {
+        if( net->GetNetCode() > 0 )
+            BOOST_CHECK_NE( net->GetNetClass()->GetName(), NETCLASS::Default );
+    }
 }
 
 
@@ -2364,72 +2435,7 @@ struct ALG_OUTLINE_DATA
 
         return data;
     }
-
-    /**
-     * Expected number of Edge_Cuts segments when translating to KiCad.
-     * Each LINE/ARC = 1 segment. Each RECTANGLE = 4 segments.
-     */
-    int expectedEdgeCutsSegments() const
-    {
-        int count = 0;
-
-        for( const auto& seg : designOutlineSegments )
-        {
-            if( seg.type == SEGMENT_TYPE::RECTANGLE )
-                count += 4;
-            else
-                count += 1;
-        }
-
-        return count;
-    }
 };
-
-
-/**
- * Compare board outline segment count from binary import against .alg reference.
- * Uses DESIGN_OUTLINE records since those are what the binary importer targets.
- */
-BOOST_AUTO_TEST_CASE( OutlineSegmentCount )
-{
-    std::vector<BRD_ALG_PAIR> testBoards = getBoardsWithAlg();
-
-    BOOST_REQUIRE_GT( testBoards.size(), 0u );
-
-    for( const auto& [brdFile, algFile] : testBoards )
-    {
-        BOOST_TEST_CONTEXT( "Board: " << brdFile )
-        {
-            const ALG_OUTLINE_DATA& algOutlines = ALG_OUTLINE_DATA::GetCached( algFile );
-
-            if( algOutlines.designOutlineCount == 0 && algOutlines.outlineCount == 0 )
-            {
-                BOOST_TEST_MESSAGE( "  No outline records in .alg, skipping" );
-                continue;
-            }
-
-            BOARD* board = GetCachedBoard( brdFile );
-            BOOST_REQUIRE( board );
-
-            int edgeCutsCount = 0;
-
-            for( BOARD_ITEM* item : board->Drawings() )
-            {
-                if( item->Type() == PCB_SHAPE_T && item->GetLayer() == Edge_Cuts )
-                    edgeCutsCount++;
-            }
-
-            int expectedCount = algOutlines.expectedEdgeCutsSegments();
-
-            BOOST_TEST_MESSAGE( "  .alg DESIGN_OUTLINE records: " << algOutlines.designOutlineCount
-                                << " -> expected Edge_Cuts segments: " << expectedCount );
-            BOOST_TEST_MESSAGE( "  .alg OUTLINE records: " << algOutlines.outlineCount );
-            BOOST_TEST_MESSAGE( "  Binary import Edge_Cuts segments: " << edgeCutsCount );
-
-            BOOST_CHECK_EQUAL( edgeCutsCount, expectedCount );
-        }
-    }
-}
 
 
 /**
@@ -2532,6 +2538,29 @@ BOOST_AUTO_TEST_CASE( OutlineEndpoints )
     const double milToNm = 25400.0;
     const int    toleranceNm = static_cast<int>( 2.0 * milToNm );
 
+    struct EDGE
+    {
+        VECTOR2I start;
+        VECTOR2I end;
+    };
+
+    struct ARC_EDGE
+    {
+        VECTOR2I start;
+        VECTOR2I end;
+        VECTOR2I center;
+        double   radius;
+    };
+
+    // Compute the Manhattan distance between an Allegro point and a board point.
+    // The importer negates Y, so the .alg Y is compared with the negated board Y.
+    const auto dist = []( const VECTOR2I& aAlgPt, const VECTOR2I& aBoardPt ) -> int64_t
+    {
+        int64_t dx = std::abs( static_cast<int64_t>( aAlgPt.x ) - static_cast<int64_t>( aBoardPt.x ) );
+        int64_t dy = std::abs( static_cast<int64_t>( aAlgPt.y ) + static_cast<int64_t>( aBoardPt.y ) );
+        return dx + dy;
+    };
+
     for( const auto& [brdFile, algFile] : testBoards )
     {
         BOOST_TEST_CONTEXT( "Board: " << brdFile )
@@ -2541,36 +2570,11 @@ BOOST_AUTO_TEST_CASE( OutlineEndpoints )
             if( algOutlines.designOutlineCount == 0 )
                 continue;
 
-            // Only validate endpoint-by-endpoint for pure-LINE outlines
-            bool allLines = true;
-
-            for( const auto& seg : algOutlines.designOutlineSegments )
-            {
-                if( seg.type != ALG_OUTLINE_DATA::SEGMENT_TYPE::LINE
-                    && seg.type != ALG_OUTLINE_DATA::SEGMENT_TYPE::RECTANGLE )
-                {
-                    allLines = false;
-                    break;
-                }
-            }
-
-            if( !allLines )
-            {
-                BOOST_TEST_MESSAGE( "  Outline has arcs, skipping endpoint-level validation" );
-                continue;
-            }
-
             BOARD* board = GetCachedBoard( brdFile );
             BOOST_REQUIRE( board );
 
-            // Collect all Edge_Cuts segment endpoints
-            struct ENDPOINT_PAIR
-            {
-                VECTOR2I start;
-                VECTOR2I end;
-            };
-
-            std::vector<ENDPOINT_PAIR> boardSegments;
+            std::vector<EDGE>     boardLines;
+            std::vector<ARC_EDGE> boardArcs;
 
             for( BOARD_ITEM* item : board->Drawings() )
             {
@@ -2580,21 +2584,72 @@ BOOST_AUTO_TEST_CASE( OutlineEndpoints )
                 PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item );
 
                 if( shape->GetShape() == SHAPE_T::SEGMENT )
-                    boardSegments.push_back( { shape->GetStart(), shape->GetEnd() } );
+                {
+                    boardLines.push_back( { shape->GetStart(), shape->GetEnd() } );
+                }
+                else if( shape->GetShape() == SHAPE_T::ARC )
+                {
+                    boardArcs.push_back( {
+                            shape->GetStart(),
+                            shape->GetEnd(),
+                            shape->GetCenter(),
+                            static_cast<double>( shape->GetRadius() ),
+                    } );
+                }
+                else if( shape->GetShape() == SHAPE_T::POLY )
+                {
+                    // The outline may be a single polygon, in which case the shapes have to be
+                    // walked rather than the segments: one arc spans many segments.
+                    const SHAPE_LINE_CHAIN& chain = shape->GetPolyShape().COutline( 0 );
+
+                    for( int i = 0; i != -1 && i < chain.PointCount(); i = chain.NextShape( i ) )
+                    {
+                        // The final shape of a closed chain wraps back to the first point
+                        int endIdx = chain.NextShape( i );
+
+                        if( endIdx < 0 )
+                            endIdx = chain.IsClosed() ? 0 : chain.PointCount() - 1;
+
+                        // A closed chain can carry duplicate points at the join, which would
+                        // otherwise be counted as a zero-length edge
+                        if( i == endIdx || chain.CPoint( i ) == chain.CPoint( endIdx ) )
+                            continue;
+
+                        if( chain.IsArcStart( i ) )
+                        {
+                            const SHAPE_ARC& arc = chain.Arc( chain.ArcIndex( i ) );
+
+                            boardArcs.push_back( { arc.GetStart(), arc.GetEnd(), arc.GetCenter(), arc.GetRadius() } );
+                        }
+                        else
+                        {
+                            boardLines.push_back( { chain.CPoint( i ), chain.CPoint( endIdx ) } );
+                        }
+                    }
+                }
             }
 
-            // Build expected segments from .alg, expanding RECTANGLEs into 4 segments
-            std::vector<ENDPOINT_PAIR> algSegments;
+            // Build the expected shapes from .alg, expanding RECTANGLEs into 4 segments.
+            std::vector<EDGE>     algLines;
+            std::vector<ARC_EDGE> algArcs;
 
             for( const auto& seg : algOutlines.designOutlineSegments )
             {
-                if( seg.type == ALG_OUTLINE_DATA::SEGMENT_TYPE::LINE )
+                if( seg.type == ALG_OUTLINE_DATA::SEGMENT_TYPE::ARC )
                 {
-                    VECTOR2I start( static_cast<int>( seg.x1 * milToNm ),
-                                    static_cast<int>( seg.y1 * milToNm ) );
-                    VECTOR2I end( static_cast<int>( seg.x2 * milToNm ),
-                                  static_cast<int>( seg.y2 * milToNm ) );
-                    algSegments.push_back( { start, end } );
+                    algArcs.push_back( {
+                            { static_cast<int>( seg.x1 * milToNm ), static_cast<int>( seg.y1 * milToNm ) },
+                            { static_cast<int>( seg.x2 * milToNm ), static_cast<int>( seg.y2 * milToNm ) },
+                            { static_cast<int>( seg.centerX * milToNm ), static_cast<int>( seg.centerY * milToNm ) },
+                            seg.radius * milToNm,
+                    } );
+                }
+                else if( seg.type == ALG_OUTLINE_DATA::SEGMENT_TYPE::LINE )
+                {
+                    algLines.push_back( {
+                            { static_cast<int>( seg.x1 * milToNm ), static_cast<int>( seg.y1 * milToNm ) },
+                            { static_cast<int>( seg.x2 * milToNm ), static_cast<int>( seg.y2 * milToNm ) },
+                    } );
                 }
                 else if( seg.type == ALG_OUTLINE_DATA::SEGMENT_TYPE::RECTANGLE )
                 {
@@ -2603,51 +2658,38 @@ BOOST_AUTO_TEST_CASE( OutlineEndpoints )
                     int x2 = static_cast<int>( seg.x2 * milToNm );
                     int y2 = static_cast<int>( seg.y2 * milToNm );
 
-                    algSegments.push_back( { { x1, y1 }, { x2, y1 } } );
-                    algSegments.push_back( { { x2, y1 }, { x2, y2 } } );
-                    algSegments.push_back( { { x2, y2 }, { x1, y2 } } );
-                    algSegments.push_back( { { x1, y2 }, { x1, y1 } } );
+                    algLines.push_back( { { x1, y1 }, { x2, y1 } } );
+                    algLines.push_back( { { x2, y1 }, { x2, y2 } } );
+                    algLines.push_back( { { x2, y2 }, { x1, y2 } } );
+                    algLines.push_back( { { x1, y2 }, { x1, y1 } } );
                 }
             }
 
-            BOOST_CHECK_EQUAL( boardSegments.size(), algSegments.size() );
+            BOOST_TEST_MESSAGE( "  board: " << boardLines.size() << " lines, " << boardArcs.size() << " arcs; .alg: "
+                                            << algLines.size() << " lines, " << algArcs.size() << " arcs" );
 
-            if( boardSegments.size() != algSegments.size() )
-                continue;
 
-            // Match each .alg segment to a board segment by finding closest start/end pair.
-            // Allegro and KiCad may have opposite Y axis, so we compare using absolute
-            // coordinate deltas.
-            int matchedCount = 0;
+            BOOST_CHECK_EQUAL( boardLines.size(), algLines.size() );
+            BOOST_CHECK_EQUAL( boardArcs.size(), algArcs.size() );
 
-            std::vector<bool> used( boardSegments.size(), false );
+            // Match each .alg line to a board line, either orientation, by closest endpoints
+            std::vector<bool> usedLines( boardLines.size(), false );
+            int               matchedLines = 0;
 
-            for( size_t ai = 0; ai < algSegments.size(); ++ai )
+            for( const EDGE& algLine : algLines )
             {
-                const auto& algSeg = algSegments[ai];
-                int         bestIdx = -1;
-                int64_t     bestDist = std::numeric_limits<int64_t>::max();
+                int64_t bestDist = std::numeric_limits<int64_t>::max();
+                int     bestIdx = -1;
 
-                for( size_t bi = 0; bi < boardSegments.size(); ++bi )
+                for( size_t bi = 0; bi < boardLines.size(); ++bi )
                 {
-                    if( used[bi] )
+                    if( usedLines[bi] )
                         continue;
 
-                    const auto& bSeg = boardSegments[bi];
+                    const EDGE& bLine = boardLines[bi];
 
-                    // Try both orientations (start-start or start-end swap)
-                    auto dist = [&]( const VECTOR2I& aAlgPt, const VECTOR2I& aBoardPt ) -> int64_t
-                    {
-                        int64_t dx = std::abs( static_cast<int64_t>( aAlgPt.x )
-                                               - static_cast<int64_t>( aBoardPt.x ) );
-                        int64_t dy = std::abs( static_cast<int64_t>( aAlgPt.y )
-                                               - static_cast<int64_t>( aBoardPt.y ) );
-                        return dx + dy;
-                    };
-
-                    int64_t d1 = dist( algSeg.start, bSeg.start ) + dist( algSeg.end, bSeg.end );
-                    int64_t d2 = dist( algSeg.start, bSeg.end ) + dist( algSeg.end, bSeg.start );
-                    int64_t d = std::min( d1, d2 );
+                    int64_t d = std::min( dist( algLine.start, bLine.start ) + dist( algLine.end, bLine.end ),
+                                          dist( algLine.start, bLine.end ) + dist( algLine.end, bLine.start ) );
 
                     if( d < bestDist )
                     {
@@ -2658,24 +2700,70 @@ BOOST_AUTO_TEST_CASE( OutlineEndpoints )
 
                 if( bestIdx >= 0 && bestDist < 2LL * toleranceNm )
                 {
-                    used[bestIdx] = true;
-                    matchedCount++;
+                    usedLines[bestIdx] = true;
+                    matchedLines++;
                 }
                 else
                 {
-                    BOOST_TEST_MESSAGE( "  Unmatched .alg segment " << ai << ": ("
-                                        << algSeg.start.x / 1000000.0 << ", "
-                                        << algSeg.start.y / 1000000.0 << ") -> ("
-                                        << algSeg.end.x / 1000000.0 << ", "
-                                        << algSeg.end.y / 1000000.0 << ") mm"
-                                        << " bestDist=" << bestDist );
+                    BOOST_TEST_MESSAGE( "  Unmatched .alg line: ("
+                                        << algLine.start.x / 1000000.0
+                                        << ", " << algLine.start.y / 1000000.0
+                                        << ") -> (" << algLine.end.x / 1000000.0
+                                        << ", " << algLine.end.y / 1000000.0
+                                        << ") mm, bestDist=" << bestDist );
                 }
             }
 
-            BOOST_TEST_MESSAGE( "  Matched " << matchedCount << " / " << algSegments.size()
-                                << " outline segments" );
+            // Arcs are matched by endpoints and by centre, and the radius must agree too
+            std::vector<bool> usedArcs( boardArcs.size(), false );
+            int               matchedArcs = 0;
 
-            BOOST_CHECK_EQUAL( matchedCount, static_cast<int>( algSegments.size() ) );
+            for( const ARC_EDGE& algArc : algArcs )
+            {
+                int64_t bestDist = std::numeric_limits<int64_t>::max();
+                int     bestIdx = -1;
+
+                for( size_t bi = 0; bi < boardArcs.size(); ++bi )
+                {
+                    if( usedArcs[bi] )
+                        continue;
+
+                    const ARC_EDGE& bArc = boardArcs[bi];
+
+                    int64_t d = std::min( dist( algArc.start, bArc.start ) + dist( algArc.end, bArc.end ),
+                                          dist( algArc.start, bArc.end ) + dist( algArc.end, bArc.start ) )
+                                + dist( algArc.center, bArc.center );
+
+                    if( d < bestDist )
+                    {
+                        bestDist = d;
+                        bestIdx = static_cast<int>( bi );
+                    }
+                }
+
+                if( bestIdx >= 0 && bestDist < 3LL * toleranceNm )
+                {
+                    usedArcs[bestIdx] = true;
+                    matchedArcs++;
+
+                    BOOST_CHECK_CLOSE( algArc.radius, boardArcs[bestIdx].radius, 1.0 );
+                }
+                else
+                {
+                    BOOST_TEST_MESSAGE( "  Unmatched .alg arc: centre ("
+                                        << algArc.center.x / 1000000.0
+                                        << ", " << algArc.center.y / 1000000.0
+                                        << ") mm, r="
+                                        << algArc.radius / 1000000.0
+                                        << " mm, bestDist=" << bestDist );
+                }
+            }
+
+            BOOST_TEST_MESSAGE( "  Matched " << matchedLines << " / " << algLines.size() << " lines and " << matchedArcs
+                                             << " / " << algArcs.size() << " arcs" );
+
+            BOOST_CHECK_EQUAL( matchedLines, static_cast<int>( algLines.size() ) );
+            BOOST_CHECK_EQUAL( matchedArcs, static_cast<int>( algArcs.size() ) );
         }
     }
 }
@@ -2743,6 +2831,20 @@ BOOST_AUTO_TEST_CASE( PadDrillConsistency )
 
 
 /**
+ * Not every KiCad zone comes from an Allegro entity that produces a BOUNDARY record in the .alg file.
+ *
+ * Use this function to skip them when counting zones against the .alg file.
+ */
+const bool ZoneExpectsNoBoundaryRecord( const ZONE& zone )
+{
+    // Dynamic copper (pad and via fillets, teardrops) has no BOUNDARY record in the .alg
+    // (it is represented as an ETCH shape instead)
+    // Rule areas are also not represented as BOUNDARY records in the .alg, they are
+    return ( zone.GetIsRuleArea() || zone.IsTeardropArea() );
+}
+
+
+/**
  * Cross-validate the number of copper zones against .alg ETCH SHAPE records.
  */
 BOOST_AUTO_TEST_CASE( ZoneCountMatchesAlg )
@@ -2764,8 +2866,10 @@ BOOST_AUTO_TEST_CASE( ZoneCountMatchesAlg )
 
             for( const ZONE* zone : board->Zones() )
             {
-                if( !zone->GetIsRuleArea() )
-                    boardCopperZoneLayers += ( zone->GetLayerSet() & LSET::AllCuMask() ).count();
+                if( ZoneExpectsNoBoundaryRecord( *zone ) )
+                    continue;
+
+                boardCopperZoneLayers += ( zone->GetLayerSet() & LSET::AllCuMask() ).count();
             }
 
             size_t algZoneCount = algData.zonePolygons.size();
@@ -2807,7 +2911,7 @@ BOOST_AUTO_TEST_CASE( ZoneLayerDistribution )
 
             for( const ZONE* zone : board->Zones() )
             {
-                if( zone->GetIsRuleArea() )
+                if( ZoneExpectsNoBoundaryRecord( *zone ) )
                     continue;
 
                 for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
@@ -2867,7 +2971,7 @@ BOOST_AUTO_TEST_CASE( ZoneBoundingBoxes )
 
             for( const ZONE* zone : board->Zones() )
             {
-                if( zone->GetIsRuleArea() )
+                if( ZoneExpectsNoBoundaryRecord( *zone ) )
                     continue;
 
                 BOX2I  bbox = zone->GetBoundingBox();
@@ -3644,6 +3748,368 @@ BOOST_AUTO_TEST_CASE( NetclassesCreatedForAllBoards )
             }
         }
     }
+}
+
+
+/**
+ * Verify that non-rule-area zones only occupy copper layers (skipping non-copper BOUNDARY
+ * subclasses such as Team Design partitions) and that grouped BOUNDARY shapes (0x28 -> 0x26 -> 0x2C)
+ * resolve their nets.
+ */
+BOOST_AUTO_TEST_CASE( CopperZonesAndGroupedBoundaries )
+{
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string boardName = std::filesystem::path( boardPath ).filename().string();
+        BOARD*      board = GetCachedBoard( boardPath );
+
+        if( !board )
+            continue;
+
+        BOOST_TEST_CONTEXT( "Testing board: " << boardName )
+        {
+            int copperZones = 0;
+            int nonCopperZoneLayers = 0;
+            int netlessCopperZones = 0;
+
+            for( const ZONE* zone : board->Zones() )
+            {
+                if( zone->GetIsRuleArea() )
+                    continue;
+
+                BOOST_CHECK( zone->IsOnCopperLayer() );
+                copperZones++;
+
+                for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+                {
+                    if( !IsCopperLayer( layer ) )
+                        nonCopperZoneLayers++;
+                }
+
+                if( !zone->IsTeardropArea() && zone->GetNetCode() <= 0 )
+                    netlessCopperZones++;
+            }
+
+            BOOST_CHECK_EQUAL( nonCopperZoneLayers, 0 );
+
+            if( boardName == "8851_HW-U1-VCU118_REV2-0_071417.brd" )
+            {
+                // 158 of VCU118's copper boundaries reach their net through a 0x26 group block.
+                // The zone count is golden so that losing those zones cannot pass as a net fix.
+                BOOST_CHECK_EQUAL( copperZones, 304 );
+                BOOST_CHECK_EQUAL( netlessCopperZones, 0 );
+            }
+        }
+    }
+}
+
+
+/**
+ * Verify that enabled layer names across all imported Allegro boards are non-empty, unique,
+ * and free of forbidden filename characters or reserved names.
+ */
+BOOST_AUTO_TEST_CASE( LayerNamesValidForAllBoards )
+{
+    const wxString badChars = ForbiddenLayerNameChars();
+
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string boardName = std::filesystem::path( boardPath ).filename().string();
+        BOARD*      board = GetCachedBoard( boardPath );
+
+        if( !board )
+            continue;
+
+        BOOST_TEST_CONTEXT( "Testing board: " << boardName )
+        {
+            std::set<wxString> seenLayerNames;
+
+            for( PCB_LAYER_ID layer : LSET::AllLayersMask().Seq() )
+            {
+                if( !board->IsLayerEnabled( layer ) )
+                    continue;
+
+                const wxString layerName = board->GetLayerName( layer );
+                BOOST_CHECK( !layerName.IsEmpty() );
+                BOOST_CHECK_EQUAL( layerName.find_first_of( badChars ), wxString::npos );
+                BOOST_CHECK_NE( layerName, wxS( "signal" ) );
+                BOOST_CHECK_MESSAGE( seenLayerNames.insert( layerName ).second,
+                                     "Duplicate enabled layer name '" << layerName.ToStdString() << "' on "
+                                                                      << boardName );
+            }
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( LayerMappingDialogNamesValid )
+{
+    const wxString badChars = ForbiddenLayerNameChars();
+
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string boardName = std::filesystem::path( boardPath ).filename().string();
+
+        BOOST_TEST_CONTEXT( "Testing board: " << boardName )
+        {
+            bool           callbackInvoked = false;
+            PCB_IO_ALLEGRO plugin;
+
+            plugin.RegisterCallback(
+                    [&]( const std::vector<INPUT_LAYER_DESC>& aLayers ) -> std::map<wxString, PCB_LAYER_ID>
+                    {
+                        callbackInvoked = true;
+                        std::set<wxString>               seenInputNames;
+                        std::map<wxString, PCB_LAYER_ID> mapping;
+
+                        for( const INPUT_LAYER_DESC& desc : aLayers )
+                        {
+                            BOOST_CHECK( !desc.Name.IsEmpty() );
+                            BOOST_CHECK_EQUAL( desc.Name.find_first_of( badChars ), wxString::npos );
+                            BOOST_CHECK_NE( desc.Name, wxS( "signal" ) );
+                            BOOST_CHECK_MESSAGE( seenInputNames.insert( desc.Name ).second,
+                                                 "Duplicate input layer descriptor '" << desc.Name.ToStdString()
+                                                                                      << "'" );
+
+                            if( desc.AutoMapLayer != PCB_LAYER_ID::UNDEFINED_LAYER )
+                                mapping.emplace( desc.Name, desc.AutoMapLayer );
+                        }
+
+                        return mapping;
+                    } );
+
+            std::unique_ptr<BOARD> board = plugin.LoadBoard( boardPath );
+            BOOST_REQUIRE( board != nullptr );
+            BOOST_CHECK( callbackInvoked );
+        }
+    }
+}
+
+
+/**
+ * DESIGN_OUTLINE is put on a user layer before the mapping dialog runs. Moving it in the dialog
+ * must take its name along rather than leave a copy behind on the layer it came from.
+ */
+BOOST_AUTO_TEST_CASE( MovedPreMappedLayerLeavesNoNameBehind )
+{
+    const wxString preMappedName = wxS( "Board Geometry.Design Outline" );
+
+    int boardsMoved = 0;
+
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string    boardName = std::filesystem::path( boardPath ).filename().string();
+        PCB_LAYER_ID   movedTo = PCB_LAYER_ID::UNDEFINED_LAYER;
+        PCB_IO_ALLEGRO plugin;
+
+        plugin.RegisterCallback(
+                [&]( const std::vector<INPUT_LAYER_DESC>& aLayers ) -> std::map<wxString, PCB_LAYER_ID>
+                {
+                    std::map<wxString, PCB_LAYER_ID> mapping;
+                    LSET                             taken;
+                    bool                             preMapped = false;
+
+                    for( const INPUT_LAYER_DESC& desc : aLayers )
+                    {
+                        taken |= LSET{ desc.AutoMapLayer };
+                        preMapped |= desc.Name == preMappedName;
+                    }
+
+                    for( PCB_LAYER_ID layer : LSET::UserDefinedLayersMask().Seq() )
+                    {
+                        if( preMapped && !taken.Contains( layer ) )
+                        {
+                            movedTo = layer;
+                            break;
+                        }
+                    }
+
+                    for( const INPUT_LAYER_DESC& desc : aLayers )
+                    {
+                        if( desc.Name == preMappedName && movedTo != PCB_LAYER_ID::UNDEFINED_LAYER )
+                            mapping.emplace( desc.Name, movedTo );
+                        else if( desc.AutoMapLayer != PCB_LAYER_ID::UNDEFINED_LAYER )
+                            mapping.emplace( desc.Name, desc.AutoMapLayer );
+                    }
+
+                    return mapping;
+                } );
+
+        std::unique_ptr<BOARD> board = plugin.LoadBoard( boardPath );
+        BOOST_REQUIRE( board != nullptr );
+
+        if( movedTo == PCB_LAYER_ID::UNDEFINED_LAYER )
+            continue;
+
+        boardsMoved++;
+
+        BOOST_TEST_CONTEXT( "Testing board: " << boardName )
+        {
+            BOOST_CHECK_EQUAL( board->GetLayerName( movedTo ), preMappedName );
+
+            int namedWithIt = 0;
+
+            for( PCB_LAYER_ID layer : LSET::AllLayersMask().Seq() )
+            {
+                if( board->IsLayerEnabled( layer ) && board->GetLayerName( layer ) == preMappedName )
+                    namedWithIt++;
+            }
+
+            BOOST_CHECK_MESSAGE( namedWithIt == 1, namedWithIt << " layers are called '"
+                                                               << preMappedName.ToStdString() << "'" );
+        }
+    }
+
+    BOOST_CHECK_MESSAGE( boardsMoved > 0, "No test board pre-maps a layer before the dialog any more" );
+}
+
+
+/**
+ * Appending onto a board that already has its own user layers must leave those layers alone.
+ */
+BOOST_AUTO_TEST_CASE( AppendKeepsExistingUserLayerName )
+{
+    BOARD board;
+
+    board.SetEnabledLayers( board.GetEnabledLayers() | LSET{ User_1 } );
+    BOOST_REQUIRE( board.SetLayerName( User_1, wxS( "ASSY" ) ) );
+
+    PCB_IO_ALLEGRO plugin;
+    plugin.LoadAndAppendBoard( KI_TEST::AllegroBoardFile( "TRS80_POWER/TRS80_POWER.brd" ), board );
+
+    BOOST_CHECK( board.IsLayerEnabled( User_1 ) );
+    BOOST_CHECK_EQUAL( board.GetLayerName( User_1 ), wxS( "ASSY" ) );
+
+    std::set<wxString> seenLayerNames;
+
+    for( PCB_LAYER_ID layer : LSET::AllLayersMask().Seq() )
+    {
+        if( !board.IsLayerEnabled( layer ) )
+            continue;
+
+        const wxString layerName = board.GetLayerName( layer );
+        BOOST_CHECK_MESSAGE( seenLayerNames.insert( layerName ).second,
+                             "Duplicate enabled layer name '" << layerName.ToStdString() << "' after append" );
+    }
+}
+
+
+/**
+ * Boards with more layers than KiCad has user layers end up with layers sharing the last one.
+ * That has to be reported, because nothing else makes it visible.
+ */
+BOOST_AUTO_TEST_CASE( UserLayerLimitIsReported )
+{
+    int boardsAtLimit = 0;
+
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string        boardName = std::filesystem::path( boardPath ).filename().string();
+        PCB_IO_ALLEGRO     plugin;
+        CAPTURING_REPORTER reporter;
+
+        plugin.SetReporter( &reporter );
+
+        std::unique_ptr<BOARD> board = plugin.LoadBoard( boardPath );
+        BOOST_REQUIRE( board != nullptr );
+
+        int userLayers = 0;
+
+        for( PCB_LAYER_ID layer : LSET::UserDefinedLayersMask().Seq() )
+        {
+            if( board->IsLayerEnabled( layer ) )
+                userLayers++;
+        }
+
+        if( userLayers < MAX_USER_DEFINED_LAYERS )
+            continue;
+
+        boardsAtLimit++;
+
+        bool reported = false;
+
+        for( const CAPTURING_REPORTER::MESSAGE& message : reporter.GetMessages() )
+        {
+            if( message.severity == RPT_SEVERITY_WARNING && message.text.Contains( wxS( "user layers" ) ) )
+                reported = true;
+        }
+
+        BOOST_CHECK_MESSAGE( reported, "No warning about the user layer limit on " << boardName );
+    }
+
+    BOOST_CHECK_MESSAGE( boardsAtLimit > 0, "No test board reaches the user layer limit any more" );
+}
+
+
+/**
+ * An import should only enable the user layers it actually mapped something onto, so no empty
+ * User.N layers are left behind from the default board.
+ */
+BOOST_AUTO_TEST_CASE( NoEmptyUserLayersAfterImport )
+{
+    for( const std::string& boardPath : GetAllBoardFiles() )
+    {
+        std::string boardName = std::filesystem::path( boardPath ).filename().string();
+        BOARD*      board = GetCachedBoard( boardPath );
+
+        if( !board )
+            continue;
+
+        BOOST_TEST_CONTEXT( "Testing board: " << boardName )
+        {
+            for( PCB_LAYER_ID layer : LSET::UserDefinedLayersMask().Seq() )
+            {
+                if( !board->IsLayerEnabled( layer ) )
+                    continue;
+
+                BOOST_CHECK_MESSAGE( board->GetLayerName( layer ) != board->GetStandardLayerName( layer ),
+                                     "Unused layer " << board->GetStandardLayerName( layer ).ToStdString()
+                                                     << " left enabled on " << boardName );
+            }
+        }
+    }
+}
+
+
+/**
+ * A layer put on a high user layer by hand must stay enabled and keep its name, even when the
+ * lower user layers are unused.
+ */
+BOOST_AUTO_TEST_CASE( LayerMappingHonoursHighUserLayer )
+{
+    const PCB_LAYER_ID targetLayer = User_20;
+
+    wxString       mappedName;
+    PCB_IO_ALLEGRO plugin;
+
+    plugin.RegisterCallback(
+            [&]( const std::vector<INPUT_LAYER_DESC>& aLayers ) -> std::map<wxString, PCB_LAYER_ID>
+            {
+                std::map<wxString, PCB_LAYER_ID> mapping;
+
+                for( const INPUT_LAYER_DESC& desc : aLayers )
+                {
+                    if( mappedName.IsEmpty() && !desc.Required )
+                    {
+                        mappedName = desc.Name;
+                        mapping.emplace( desc.Name, targetLayer );
+                    }
+                    else if( desc.AutoMapLayer != PCB_LAYER_ID::UNDEFINED_LAYER )
+                    {
+                        mapping.emplace( desc.Name, desc.AutoMapLayer );
+                    }
+                }
+
+                return mapping;
+            } );
+
+    std::unique_ptr<BOARD> board = plugin.LoadBoard( KI_TEST::AllegroBoardFile( "TRS80_POWER/TRS80_POWER.brd" ) );
+
+    BOOST_REQUIRE( board != nullptr );
+    BOOST_REQUIRE( !mappedName.IsEmpty() );
+    BOOST_CHECK_MESSAGE( board->IsLayerEnabled( targetLayer ),
+                         "Hand-mapped layer '" << mappedName.ToStdString() << "' was not enabled" );
+    BOOST_CHECK_EQUAL( board->GetLayerName( targetLayer ), mappedName );
 }
 
 

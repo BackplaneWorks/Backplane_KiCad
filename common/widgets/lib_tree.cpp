@@ -36,6 +36,7 @@
 #include <wx/sizer.h>
 #include <wx/srchctrl.h>
 #include <wx/statline.h>
+#include <wx/tooltip.h>
 #include <wx/popupwin.h>
 
 #include <eda_doc.h>                    // for GetAssociatedDocument()
@@ -372,7 +373,7 @@ void LIB_TREE::SelectLibId( const LIB_ID& aLibId )
     wxDataViewItem item = m_adapter->FindItem( aLibId );
 
     // Expand the parent library so the row is visible and can be selected/scrolled to.
-    if( item.IsOk() )
+    if( isShown( item ) )
         m_tree_ctrl->ExpandAncestors( item );
 
     selectIfValid( item );
@@ -486,12 +487,98 @@ void LIB_TREE::Regenerate( bool aKeepState )
     // Restore the state
     if( aKeepState )
         setState( current );
+
+    expandResultsGroups();
+
+    if( m_queryChanged && filter != m_reportedQuery )
+    {
+        m_reportedQuery = filter;
+        m_queryChanged( filter );
+    }
+}
+
+
+void LIB_TREE::RefillGroup( LIB_TREE_NODE_LIBRARY& aGroup, const std::function<void( LIB_TREE_NODE_LIBRARY& )>& aFill )
+{
+    STATE          current = getState();
+    LIB_TREE_NODE* selected = GetCurrentTreeNode();
+    LIB_TREE_NODE* selectedGroup = selected;
+
+    while( selectedGroup && selectedGroup->m_Type != LIB_TREE_NODE::TYPE::LIBRARY )
+        selectedGroup = selectedGroup->m_Parent;
+
+    {
+        // The selection only blinks, and Cocoa reports every native change, so a pending choice must not see it
+        wxEventBlocker blocker( m_tree_ctrl, wxEVT_DATAVIEW_SELECTION_CHANGED );
+
+        m_adapter->RefillGroup( aGroup, aFill );
+        setState( current );
+
+        // getState cannot name a row in another outside-search group, though the row survives the refill
+        if( selectedGroup && selectedGroup != &aGroup && selectedGroup->m_IsExternalResultsGroup )
+            m_tree_ctrl->Select( wxDataViewItem( selected ) );
+    }
+
+    // The selected row itself was replaced, which the blocker hid
+    if( selectedGroup == &aGroup )
+        postPreselectEvent();
+
+    expandResultsGroups();
+}
+
+
+void LIB_TREE::expandResultsGroups()
+{
+    wxDataViewItemArray libraries;
+    m_adapter->GetChildren( wxDataViewItem( nullptr ), libraries );
+
+    for( const wxDataViewItem& item : libraries )
+    {
+        LIB_TREE_NODE* group = m_adapter->GetTreeNodeFor( item );
+
+        // GTK ignores expanding a row that had no children before a reset, but follows a path to a leaf
+        if( group && group->m_IsExternalResultsGroup && !group->m_Children.empty() )
+            m_tree_ctrl->ExpandAncestors( wxDataViewItem( group->m_Children.front().get() ) );
+    }
 }
 
 
 void LIB_TREE::RefreshLibTree()
 {
     m_adapter->RefreshTree();
+}
+
+
+void LIB_TREE::RefreshFiltered()
+{
+    if( !m_query_ctrl || m_query_ctrl->IsEmpty() )
+    {
+        RefreshLibTree();
+        return;
+    }
+
+    std::vector<LIB_ID> selection;
+    GetSelectedLibIds( selection );
+
+    Regenerate( true );
+
+    // Regenerate keeps one row at most and selects the best match when nothing was selected
+    wxDataViewItemArray items;
+
+    for( const LIB_ID& libId : selection )
+    {
+        if( wxDataViewItem item = m_adapter->FindItem( libId ); isShown( item ) )
+            items.push_back( item );
+    }
+
+    m_tree_ctrl->SetSelections( items );
+}
+
+
+bool LIB_TREE::isShown( const wxDataViewItem& aTreeId ) const
+{
+    // A row the filter hides has no native row to select
+    return aTreeId.IsOk() && m_adapter->GetTreeNodeFor( aTreeId )->m_Score > 0;
 }
 
 
@@ -525,7 +612,7 @@ void LIB_TREE::toggleExpand( const wxDataViewItem& aTreeId )
 
 void LIB_TREE::selectIfValid( const wxDataViewItem& aTreeId )
 {
-    if( aTreeId.IsOk() )
+    if( isShown( aTreeId ) )
     {
         EnsureVisibleIfEnabled( m_tree_ctrl, aTreeId );
         m_tree_ctrl->UnselectAll();
@@ -544,7 +631,7 @@ void LIB_TREE::centerIfValid( const wxDataViewItem& aTreeId )
      * It does try to keep the given item a bit off the top or bottom of the window.
      */
 
-    if( aTreeId.IsOk() )
+    if( isShown( aTreeId ) )
     {
         LIB_TREE_NODE* node = m_adapter->GetTreeNodeFor( aTreeId );
         LIB_TREE_NODE* parent = node->m_Parent;
@@ -585,7 +672,7 @@ void LIB_TREE::centerIfValid( const wxDataViewItem& aTreeId )
 
 void LIB_TREE::expandIfValid( const wxDataViewItem& aTreeId )
 {
-    if( aTreeId.IsOk() && !m_tree_ctrl->IsExpanded( aTreeId ) )
+    if( isShown( aTreeId ) && !m_tree_ctrl->IsExpanded( aTreeId ) )
         m_tree_ctrl->Expand( aTreeId );
 }
 
@@ -616,7 +703,14 @@ LIB_TREE::STATE LIB_TREE::getState() const
             state.expanded.push_back( item );
     }
 
-    state.selection = GetSelectedLibId();
+    LIB_TREE_NODE* group = GetCurrentTreeNode();
+
+    while( group && group->m_Type != LIB_TREE_NODE::TYPE::LIBRARY )
+        group = group->m_Parent;
+
+    // A row of an outside search shares its LIB_ID with the library copy, which is all setState can find
+    if( !group || !group->m_IsExternalResultsGroup )
+        state.selection = GetSelectedLibId();
 
     state.scrollpos = {
         m_tree_ctrl->HasScrollbar( wxHORIZONTAL ) ? m_tree_ctrl->GetScrollPos( wxHORIZONTAL ) : 0,
@@ -642,8 +736,7 @@ void LIB_TREE::setState( const STATE& aState )
     // command is issued, otherwise it selects a random item (Windows)
     m_tree_ctrl->Thaw();
 
-    if( !aState.selection.GetLibItemName().empty() || !aState.selection.GetLibNickname().empty() )
-        SelectLibId( aState.selection );
+    SelectLibId( aState.selection );
 }
 
 
@@ -836,18 +929,38 @@ void LIB_TREE::onIdle( wxIdleEvent& aEvent )
     if( m_tree_ctrl->IsShownOnScreen() )
         mouseOverWindow |= m_tree_ctrl->GetScreenRect().Contains( screenPos );
 
+    m_adapter->FitOfferedColumn();
+
+    wxPoint           clientPos = m_tree_ctrl->ScreenToClient( screenPos );
+    wxDataViewItem    item;
+    wxDataViewColumn* col = nullptr;
+
+    if( mouseOverWindow )
+        m_tree_ctrl->HitTest( clientPos, item, col );
+
+    // A state clipped by a narrow pane is still readable in full, measured only once the mouse moves
+    // WX_DATAVIEWCTRL ignores text tooltips, hence the wxToolTip
+    if( clientPos != m_tipPos )
+    {
+        m_tipPos = clientPos;
+
+        wxString clipped = m_adapter->ClippedLifecycle( item, col );
+
+        if( clipped != m_tree_ctrl->GetToolTipText() )
+        {
+            if( clipped.IsEmpty() )
+                m_tree_ctrl->UnsetToolTip();
+            else
+                m_tree_ctrl->SetToolTip( new wxToolTip( clipped ) );
+        }
+    }
+
     if( m_previewDisabled || topLevelFocus != topLevelParent || !mouseOverWindow )
     {
         m_hoverDebounce.Cancel();
         hidePreview();
         return;
     }
-
-    wxPoint           clientPos = m_tree_ctrl->ScreenToClient( screenPos );
-    wxDataViewItem    item;
-    wxDataViewColumn* col = nullptr;
-
-    m_tree_ctrl->HitTest( clientPos, item, col );
 
     if( m_previewItem.IsOk() )
     {
@@ -922,6 +1035,15 @@ void LIB_TREE::onTreeCharHook( wxKeyEvent& aKeyStroke )
                 m_tree_ctrl->Collapse( sel );
         }
 
+        return;
+    }
+
+    // Let the native control extend the selection on Shift+Up/Down
+    if( aKeyStroke.GetEventObject() == m_tree_ctrl && m_tree_ctrl->HasFlag( wxDV_MULTIPLE )
+        && aKeyStroke.GetModifiers() == wxMOD_SHIFT
+        && ( aKeyStroke.GetKeyCode() == WXK_UP || aKeyStroke.GetKeyCode() == WXK_DOWN ) )
+    {
+        aKeyStroke.Skip();
         return;
     }
 

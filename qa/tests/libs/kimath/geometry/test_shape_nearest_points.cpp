@@ -374,6 +374,21 @@ BOOST_AUTO_TEST_CASE( NearestPoints_ArcToRect )
 
 }
 
+BOOST_AUTO_TEST_CASE( NearestPoints_ArcToRect_InsideStroke )
+{
+    SHAPE_ARC  arc( VECTOR2I( -250, 0 ), VECTOR2I( 0, 250 ), VECTOR2I( 250, 0 ), 200 );
+    SHAPE_RECT rect( VECTOR2I( -10, 190 ), VECTOR2I( 10, 210 ) );
+
+    VECTOR2I ptA, ptB;
+    int64_t  distSq;
+    bool     result = arc.NearestPoints( rect, ptA, ptB, distSq );
+
+    BOOST_CHECK( result );
+    // Inside the stroke the points meet instead of passing each other
+    BOOST_CHECK_EQUAL( distSq, 0 );
+    BOOST_CHECK_MESSAGE( ptA == ptB, "Expected: " << ptB << " Actual: " << ptA );
+}
+
 BOOST_AUTO_TEST_CASE( NearestPoints_ArcToSegment )
 {
     SHAPE_ARC arc( VECTOR2I( 0, 0 ), VECTOR2I( 0, 10 ), VECTOR2I( 0, 20 ), 0 );  // Semicircle
@@ -387,6 +402,23 @@ BOOST_AUTO_TEST_CASE( NearestPoints_ArcToSegment )
     // Arc point should be on the rightmost part of the arc
     BOOST_CHECK( ptA.x >= 0 );
     BOOST_CHECK_MESSAGE( ptB == VECTOR2I( 15, 10 ), "Expected: " << VECTOR2I( 15, 10 ) << " Actual: " << ptB );
+}
+
+BOOST_AUTO_TEST_CASE( NearestPoints_ArcToSegment_OutsideStroke )
+{
+    // A segment clear of the stroke is reached by projecting the centre, which must still put the
+    // arc point in A so the stroke adjustment moves the right one
+    SHAPE_ARC arc( VECTOR2I( -1000000, 0 ), VECTOR2I( 0, 1000000 ), VECTOR2I( 1000000, 0 ), 400000 );
+    SEG       segment( VECTOR2I( -1000000, 1800000 ), VECTOR2I( 1000000, 1800000 ) );
+
+    VECTOR2I ptA, ptB;
+    int64_t  distSq;
+    bool     result = arc.NearestPoints( segment, ptA, ptB, distSq );
+
+    BOOST_CHECK( result );
+    BOOST_CHECK_MESSAGE( ptA == VECTOR2I( 0, 1200000 ), "Expected: " << VECTOR2I( 0, 1200000 ) << " Actual: " << ptA );
+    BOOST_CHECK_MESSAGE( ptB == VECTOR2I( 0, 1800000 ), "Expected: " << VECTOR2I( 0, 1800000 ) << " Actual: " << ptB );
+    BOOST_CHECK_EQUAL( distSq, SEG::Square( 600000 ) );
 }
 
 BOOST_AUTO_TEST_CASE( NearestPoints_ArcToLineChain )

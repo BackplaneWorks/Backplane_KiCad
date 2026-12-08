@@ -782,13 +782,23 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
         {
             vars.kind = shape->GetShape() == SHAPE_T::ELLIPSE ? SHAPE_KIND::ELLIPSE : SHAPE_KIND::ELLIPSE_ARC;
 
-            VECTOR2I center = shape->GetEllipseCenter();
-            double   major = shape->GetEllipseMajorRadius();
-            double   minor = shape->GetEllipseMinorRadius();
-            double   phi = shape->GetEllipseRotation().AsRadians();
+            VECTOR2I  center = shape->GetEllipseCenter();
+            double    major = shape->GetEllipseMajorRadius();
+            double    minor = shape->GetEllipseMinorRadius();
+            double    phi = shape->GetEllipseRotation().AsRadians();
+            EDA_ANGLE startAngle = shape->GetEllipseStartAngle();
+            EDA_ANGLE endAngle = shape->GetEllipseEndAngle();
+
+            if( minor > major )
+            {
+                std::swap( major, minor );
+                phi += M_PI / 2;
+                startAngle -= ANGLE_90;
+                endAngle -= ANGLE_90;
+            }
 
             // GCS parameterizes an ellipse as center + first focus + minor radius.
-            double focal = major > minor ? std::sqrt( major * major - minor * minor ) : 0.0;
+            double focal = std::sqrt( major * major - minor * minor );
             double cx = normalizeX( center.x );
             double cy = normalizeY( center.y );
 
@@ -796,7 +806,7 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
             pushParam( cy );
             vars.focusX = pushParam( cx + focal * m_invScale * std::cos( phi ) );
             pushParam( cy + focal * m_invScale * std::sin( phi ) );
-            vars.radius = pushParam( std::min( major, minor ) * m_invScale );
+            vars.radius = pushParam( minor * m_invScale );
 
             // Tie the focus to the center, or a solve moving the center would leave the focus
             // behind and distort the ellipse.
@@ -817,8 +827,8 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
                 pushParam( normalizeY( start.y ) );
                 vars.arcEndX = pushParam( normalizeX( end.x ) );
                 pushParam( normalizeY( end.y ) );
-                vars.startAngle = pushParam( shape->GetEllipseStartAngle().AsRadians() );
-                vars.endAngle = pushParam( shape->GetEllipseEndAngle().AsRadians() );
+                vars.startAngle = pushParam( startAngle.AsRadians() );
+                vars.endAngle = pushParam( endAngle.AsRadians() );
 
                 GCS::ArcOfEllipse arc;
                 arc.center = GCS::Point{ &m_params[vars.startX], &m_params[vars.startX + 1] };
@@ -1486,13 +1496,6 @@ bool BOARD_CONSTRAINT_ADAPTER::Build( const std::vector<PCB_SHAPE*>&          aS
 
     for( const auto& [kiid, vars] : m_shapeVars )
     {
-        if( vars.kind == SHAPE_KIND::PAD_CENTER && !m_rigidMembers.contains( kiid ) )
-        {
-            fixedParams.insert( vars.startX );
-            fixedParams.insert( vars.startX + 1 );
-            continue;
-        }
-
         // A rigid footprint's dimension travels with the footprint instead of staying grounded
         if( vars.kind != SHAPE_KIND::POINT_PAIR || m_rigidMembers.contains( kiid ) )
             continue;
@@ -2352,15 +2355,29 @@ std::optional<VECTOR2I> BOARD_CONSTRAINT_ADAPTER::AnchorPosition( const CONSTRAI
 
 bool BOARD_CONSTRAINT_ADAPTER::solveSucceeded( int aSolveResult )
 {
-    if( aSolveResult == GCS::Success || aSolveResult == GCS::Converged )
+    if( ( aSolveResult == GCS::Success || aSolveResult == GCS::Converged ) && parametersFinite() )
         return true;
 
     return hardRelationsSatisfied();
 }
 
 
+bool BOARD_CONSTRAINT_ADAPTER::parametersFinite() const
+{
+    return std::ranges::all_of( m_params,
+                                []( double aParam )
+                                {
+                                    return std::isfinite( aParam );
+                                } );
+}
+
+
 bool BOARD_CONSTRAINT_ADAPTER::hardRelationsSatisfied() const
 {
+    // Every residual test below is false for NaN, so a diverged state would otherwise read as satisfied
+    if( !parametersFinite() )
+        return false;
+
     // planegcs bases Success only on the hard subsystem residual but the soft stay-put subsystem
     // perturbs the SQP trajectory so a valid solve often still reports Failed judge the hard
     // constraints directly instead a genuine contradiction still leaves a large or non-finite residual
@@ -2817,9 +2834,23 @@ std::vector<PCB_SHAPE*> BOARD_CONSTRAINT_ADAPTER::Apply( const std::function<voi
 
     for( const auto& [kiid, vars] : m_shapeVars )
     {
-        // Rigid children already moved with their footprint and a pad never moves on its own
-        if( m_rigidMembers.contains( kiid ) || vars.kind == SHAPE_KIND::PAD_CENTER )
+        // Rigid children already moved with their footprint
+        if( m_rigidMembers.contains( kiid ) )
             continue;
+
+        if( vars.kind == SHAPE_KIND::PAD_CENTER )
+        {
+            VECTOR2I position = pointAt( vars.startX );
+
+            if( position == vars.pad->GetPosition() )
+                continue;
+
+            if( aBeforeWrite )
+                aBeforeWrite( vars.pad );
+
+            vars.pad->SetPosition( position );
+            continue;
+        }
 
         if( vars.kind == SHAPE_KIND::POINT_PAIR )
         {

@@ -30,11 +30,13 @@
 #include <api/backplane/plan.pb.h>
 #include <api/board/board_jobs.pb.h>
 #include <api/board/board_tasks.pb.h>
+#include <api/common/commands/annotation_commands.pb.h>
 #include <api/common/tasks.pb.h>
-#include <api/common/commands/cross_probe_commands.pb.h>
+#include <api/internal/cross_probe_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
 #include <api/common/commands/variant_commands.pb.h>
 #include <api/common/commands/library_commands.pb.h>
+#include <kiway.h>
 #include <properties/property_mgr.h>
 
 using namespace kiapi::board::jobs;
@@ -71,6 +73,12 @@ public:
     /// kiapi.backplane.embed.Marker for one of the board's DRC markers.
     static void FillEmbedMarker( kiapi::backplane::embed::Marker* aOut, PCB_MARKER* aMarker,
                                  BOARD* aBoard );
+
+    bool HandleInternalApiRequest( const std::string& aRequest, std::string& aResponse ) override;
+
+protected:
+    virtual bool processApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest,
+                                    std::string& aResponse );
 
 private:
     HANDLER_RESULT<kiapi::backplane::BoardStructureResponse> handleGetBoardStructure(
@@ -239,6 +247,10 @@ private:
     HANDLER_RESULT<ImportNetlistResponse> handleImportNetlist(
             const HANDLER_CONTEXT<ImportNetlist>& aCtx );
 
+    HANDLER_RESULT<kiapi::common::commands::ForwardAnnotationResponse>
+    handleUpdateBoardFromSchematic(
+            const HANDLER_CONTEXT<kiapi::common::commands::UpdateBoardFromSchematic>& aCtx );
+
     HANDLER_RESULT<ImportSpecctraSessionResponse> handleImportSpecctraSession(
             const HANDLER_CONTEXT<ImportSpecctraSession>& aCtx );
     HANDLER_RESULT<kiapi::common::tasks::StartTaskResponse> handleStartRefillZonesTask(
@@ -331,8 +343,8 @@ private:
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobExportStats(
             const HANDLER_CONTEXT<RunBoardJobExportStats>& aCtx );
 
-    HANDLER_RESULT<commands::CrossProbeAnnounceResponse> handleCrossProbeAnnounce(
-            const HANDLER_CONTEXT<commands::CrossProbeAnnounce>& aCtx );
+    HANDLER_RESULT<kiapi::internal::CrossProbeAnnounceResponse> handleCrossProbeAnnounce(
+            const HANDLER_CONTEXT<kiapi::internal::CrossProbeAnnounce>& aCtx );
 
     HANDLER_RESULT<kiapi::backplane::embed::SelectItemsResponse> handleSelectItems(
             const HANDLER_CONTEXT<kiapi::backplane::embed::SelectItems>& aCtx );
@@ -363,11 +375,11 @@ private:
     HANDLER_RESULT<kiapi::backplane::embed::CommentSelectionResponse> handleCommentSelection(
             const HANDLER_CONTEXT<kiapi::backplane::embed::CommentSelection>& aCtx );
 
-    HANDLER_RESULT<commands::SyncSelectionResponse> handleSyncSelection(
-            const HANDLER_CONTEXT<commands::SyncSelection>& aCtx );
+    HANDLER_RESULT<kiapi::internal::SyncSelectionResponse> handleSyncSelection(
+            const HANDLER_CONTEXT<kiapi::internal::SyncSelection>& aCtx );
 
-    HANDLER_RESULT<commands::HighlightNetsResponse> handleHighlightNets(
-            const HANDLER_CONTEXT<commands::HighlightNets>& aCtx );
+    HANDLER_RESULT<kiapi::internal::HighlightNetsResponse> handleHighlightNets(
+            const HANDLER_CONTEXT<kiapi::internal::HighlightNets>& aCtx );
 
 protected:
     kiapi::common::types::DocumentType thisDocumentType() const override

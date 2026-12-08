@@ -9,10 +9,10 @@
     {
       "kind": "git",
       "repository": "https://gitlab.com/kicad/packaging/kicad-vcpkg-registry.git",
-      "baseline": "203685d9b41277c7db9830a18ef579c9733969de",
+      "baseline": "d38542442856d0e5f1ff7a84d086f25f305d6161",
       "packages": [
         "opencascade",
-        "wxwidgets-33",
+        "wxwidgets-34",
         "ngspice"
       ]
     }

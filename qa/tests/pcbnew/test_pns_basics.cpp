@@ -22,6 +22,9 @@
 #include <optional>
 
 #include <pcbnew/board.h>
+#include <board_design_settings.h>
+#include <pcbnew/drc/drc_engine.h>
+#include <pcbnew_utils/board_test_utils.h>
 #include <pcbnew/pad.h>
 #include <pcbnew/pcb_track.h>
 #include <pcbnew/pcbexpr_evaluator.h>
@@ -871,6 +874,26 @@ BOOST_AUTO_TEST_CASE( PCBExprGeometryDependentFunctionDetection )
 
 
 /**
+ * A geometry function in one constraint type must not force per-segment rule evaluation for the
+ * clearance queries the router makes while moving.
+ */
+BOOST_AUTO_TEST_CASE( DRCGeometryDependentRulesArePerConstraint )
+{
+    SETTINGS_MANAGER       settingsManager;
+    std::unique_ptr<BOARD> board;
+
+    // Only its assertion rules test geometry
+    KI_TEST::LoadBoard( settingsManager, "component_classes_drc", board );
+
+    const std::shared_ptr<DRC_ENGINE>& engine = board->GetDesignSettings().m_DRCEngine;
+
+    BOOST_CHECK( engine->HasGeometryDependentRules( ASSERTION_CONSTRAINT ) );
+    BOOST_CHECK( !engine->HasGeometryDependentRules( CLEARANCE_CONSTRAINT ) );
+    BOOST_CHECK( !engine->HasGeometryDependentRules( DIFF_PAIR_GAP_CONSTRAINT ) );
+}
+
+
+/**
  * Test that collideSimple handles items with null shapes gracefully.
  *
  * Regression test for https://gitlab.com/kicad/code/kicad/-/issues/23851
@@ -1529,6 +1552,44 @@ BOOST_FIXTURE_TEST_CASE( PNSBlockDraggerReportsArcsHeldAtBothEnds, PNS_TEST_FIXT
     dragger.Drag( arcStart + VECTOR2I( 0, 1000000 ) );
 
     BOOST_CHECK( !dragger.CurrentNode()->Overrides( arc ) );
+
+    world->KillChildren();
+}
+
+
+// A width change gets a virtual via, which must not hold the dragged block back.
+BOOST_FIXTURE_TEST_CASE( PNSBlockDraggerCarriesCopperAcrossAWidthChange, PNS_TEST_FIXTURE )
+{
+    std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+    PNS::NET_HANDLE            net = (PNS::NET_HANDLE) 1;
+    VECTOR2I                   start( 0, 0 );
+    VECTOR2I                   widthChange( 2000000, 0 );
+    VECTOR2I                   end( 4000000, 0 );
+
+    PNS::SEGMENT* thin = makeTestTrack( start, widthChange, net );
+    PNS::SEGMENT* thick = makeTestTrack( widthChange, end, net );
+    thick->SetWidth( 500000 );
+
+    world->AddRaw( thin );
+    world->AddRaw( thick );
+    world->FixupVirtualVias();
+
+    PNS::BLOCK_DRAGGER dragger( m_router );
+    dragger.SetWorld( world.get() );
+
+    PNS::ITEM_SET itemsToDrag;
+    itemsToDrag.Add( thin );
+    itemsToDrag.Add( thick );
+    BOOST_REQUIRE( dragger.Start( start, itemsToDrag ) );
+
+    const VECTOR2I delta( 0, 1000000 );
+    dragger.Drag( start + delta );
+
+    PNS::ITEM_SET traces = dragger.Traces();
+
+    BOOST_CHECK_MESSAGE( tracesTouch( traces, start + delta ), "the free end did not travel" );
+    BOOST_CHECK_MESSAGE( tracesTouch( traces, widthChange + delta ), "the width change did not travel" );
+    BOOST_CHECK_MESSAGE( tracesTouch( traces, end + delta ), "the far end did not travel" );
 
     world->KillChildren();
 }

@@ -104,8 +104,10 @@ void ROUTER::SyncWorld()
     m_world = std::make_unique<NODE>();
     m_world->BeginBulkAdd();
     m_iface->SyncWorld( m_world.get() );
-    m_world->FinalizeBulkAdd();
+
+    // Inside the bulk add the virtual vias join the packed index instead of splitting it later
     m_world->FixupVirtualVias();
+    m_world->FinalizeBulkAdd();
 }
 
 
@@ -117,6 +119,8 @@ void ROUTER::ClearWorld()
         m_world->KillChildren();
         m_world.reset();
     }
+
+    m_clusterOverflowCache.clear();
 
     m_placer.reset();
 }
@@ -148,7 +152,7 @@ const ITEM_SET ROUTER::QueryHoverItems( const VECTOR2I& aP, int aSlopRadius )
         node->QueryColliding( &test, obs, opts );
 
         DIFF_PAIR_PLACER* dpPlacer = static_cast<DIFF_PAIR_PLACER*>( Placer() );
-        auto              currentDP = dpPlacer->CurrentTrace();
+        const DIFF_PAIR   currentDP = dpPlacer->CurrentTrace();
 
         int distP = std::numeric_limits<int>::max();
         int distN = std::numeric_limits<int>::max();
@@ -233,14 +237,14 @@ bool ROUTER::StartDragging( const VECTOR2I& aP, ITEM* aItem, int aDragMode )
 
 bool ROUTER::hasDiffPairMembers( const ITEM_SET& aItems ) const
 {
-     auto rr = GetRuleResolver();
+    RULE_RESOLVER* rr = GetRuleResolver();
 
-    for( auto item : aItems.CItems() )
+    for( ITEM* item : aItems.CItems() )
     {
-
         if( item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T ) )
         {
             NET_HANDLE coupledNet = rr->DpCoupledNet( item->Net() );
+
             if( coupledNet )
             {
                 PNS_DBG( dbg(), Message, wxString::Format( wxT("found DP in itemset: %s/%s"),
@@ -258,12 +262,14 @@ bool ROUTER::hasDiffPairMembers( const ITEM_SET& aItems ) const
 bool ROUTER::StartDragging( const VECTOR2I& aP, ITEM_SET aStartItems, int aDragMode )
 {
     m_leaderSegments.clear();
+    m_clusterOverflowCache.clear();
     SetFailureReason( wxEmptyString );
-    auto dbg = GetInterface()->GetDebugDecorator();
+    DEBUG_DECORATOR* dbg = GetInterface()->GetDebugDecorator();
+
     if( aStartItems.Empty() )
         return false;
 
-    auto rr = GetRuleResolver();
+    RULE_RESOLVER* rr = GetRuleResolver();
     rr->ClearCaches();
 
     bool useMultidragger = aStartItems.Count( ITEM::SEGMENT_T | ITEM::ARC_T ) > 1;
@@ -460,8 +466,7 @@ bool ROUTER::isStartingPointRoutable( const VECTOR2I& aWhere, ITEM* aStartItem, 
         wxString          errorMsg;
 
         
-        if( !dpPlacer.FindDpPrimitivePair( m_world.get(), startPoint, aStartItem, dpPair,
-                                                    &errorMsg ) )
+        if( !dpPlacer.FindDpPrimitivePair( m_world.get(), startPoint, aStartItem, dpPair, &errorMsg ) )
         {
             SetFailureReason( errorMsg );
             return false;
@@ -476,8 +481,14 @@ bool ROUTER::isStartingPointRoutable( const VECTOR2I& aWhere, ITEM* aStartItem, 
 bool ROUTER::StartRouting( const VECTOR2I& aP, ITEM* aStartItem, int aLayer, const ITEM_SET& aAuxItems )
 {
     GetRuleResolver()->ClearCaches();
+    m_clusterOverflowCache.clear();
 
-    if( m_mode != PNS_MODE_SPREAD_TRACKS )
+    if( m_mode == PNS_MODE_SPREAD_TRACKS )
+    {
+        if( !aStartItem )
+            return false;
+    }
+    else
     {
         if( !isStartingPointRoutable( aP, aStartItem, aLayer ) )
             return false;
@@ -532,8 +543,9 @@ bool ROUTER::StartRouting( const VECTOR2I& aP, ITEM* aStartItem, int aLayer, con
 
             if( m_mode == PNS_MODE_SPREAD_TRACKS )
             {
-                auto spreadable = static_cast<TRACKS_SPREADER*>( m_placer.get() )->GetSpreadableItems();
-                for( auto item : spreadable.Items() )
+                ITEM_SET spreadable = static_cast<TRACKS_SPREADER*>( m_placer.get() )->GetSpreadableItems();
+
+                for( ITEM* item : spreadable.Items() )
                     logItems.push_back( item );
             }
 
@@ -576,8 +588,7 @@ bool ROUTER::Move( const VECTOR2I& aP, ITEM* endItem )
 }
 
 
-bool ROUTER::GetNearestRatnestAnchor( VECTOR2I& aOtherEnd, PNS_LAYER_RANGE& aOtherEndLayers,
-                                      ITEM*& aOtherEndItem )
+bool ROUTER::GetNearestRatnestAnchor( VECTOR2I& aOtherEnd, PNS_LAYER_RANGE& aOtherEndLayers, ITEM*& aOtherEndItem )
 {
     // Can't finish something with no connections
     if( GetCurrentNets().empty() )
@@ -598,16 +609,12 @@ bool ROUTER::GetNearestRatnestAnchor( VECTOR2I& aOtherEnd, PNS_LAYER_RANGE& aOth
 
     // If the user has drawn a line, get the anchor nearest to the line end
     if( trace->SegmentCount() > 0 )
-    {
-        return topo.NearestUnconnectedAnchorPoint( trace, aOtherEnd, aOtherEndLayers,
-                                                   aOtherEndItem );
-    }
+        return topo.NearestUnconnectedAnchorPoint( trace, aOtherEnd, aOtherEndLayers, aOtherEndItem );
 
     // Otherwise, find the closest anchor to our start point
 
     // Get joint from placer start item
-    const JOINT* jt = lastNode->FindJoint( placer->CurrentStart(), placer->CurrentLayer(),
-                                           placer->CurrentNets()[0] );
+    const JOINT* jt = lastNode->FindJoint( placer->CurrentStart(), placer->CurrentLayer(), placer->CurrentNets()[0] );
 
     if( !jt )
         return false;
@@ -981,6 +988,7 @@ void ROUTER::CommitRouting( NODE* aNode )
 
     m_iface->Commit();
     m_world->Commit( aNode );
+    m_clusterOverflowCache.clear();
 }
 
 

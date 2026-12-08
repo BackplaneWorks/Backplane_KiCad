@@ -145,7 +145,7 @@ bool PADSTACK::operator==( const PADSTACK& aOther ) const
         if( *m_customName != *aOther.m_customName )
             return false;
     }
-    else if( (bool) m_customName != (bool) m_customName )
+    else if( (bool) m_customName != (bool) aOther.m_customName )
     {
         return false;
     }
@@ -179,6 +179,22 @@ bool PADSTACK::operator==( const PADSTACK& aOther ) const
 
     if( m_backPostMachining != aOther.m_backPostMachining )
         return false;
+
+    // A custom padstack stores some layers and reads the rest through, so compare what every copper
+    // layer resolves to; walking only one side's stored layers makes equality one-sided
+    if( m_mode == MODE::CUSTOM )
+    {
+        if( m_copperProps.empty() || aOther.m_copperProps.empty() )
+            return m_copperProps.empty() == aOther.m_copperProps.empty();
+
+        for( PCB_LAYER_ID layer : LSET::AllCuMask().Seq() )
+        {
+            if( CopperLayer( layer ) != aOther.CopperLayer( layer ) )
+                return false;
+        }
+
+        return true;
+    }
 
     bool copperMatches = true;
 
@@ -233,11 +249,13 @@ bool PADSTACK::unpackCopperLayer( const kiapi::board::types::PadStackLayer& aPro
 
     for( const BoardGraphicShape& shapeProto : aProto.custom_shapes() )
     {
-        a.PackFrom( shapeProto );
-        std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( m_parent );
+        if( a.PackFrom( shapeProto ) )
+        {
+            std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( m_parent );
 
-        if( shape->Deserialize( a ) )
-            AddPrimitive( shape.release(), layer );
+            if( shape->Deserialize( a ) )
+                AddPrimitive( shape.release(), layer );
+        }
     }
 
     return true;
@@ -271,9 +289,9 @@ bool PADSTACK::Deserialize( const kiapi::board::types::PadStack& padstack )
         default: aDest.mode = std::nullopt; break;
         }
 
-        aDest.size = aProto.size();
-        aDest.depth = aProto.depth();
-        aDest.angle = aProto.angle();
+        aDest.size = kiapi::common::UnpackDistance( aProto.size() );
+        aDest.depth = kiapi::common::UnpackDistance( aProto.depth() );
+        aDest.angle = EDA_ANGLE( aProto.angle().value_degrees(), DEGREES_T ).AsTenthsOfADegree();
     };
 
 
@@ -694,9 +712,9 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
             }
         }
 
-        aProto->set_size( aProps.size );
-        aProto->set_depth( aProps.depth );
-        aProto->set_angle( aProps.angle );
+        kiapi::common::PackDistance( *aProto->mutable_size(), aProps.size );
+        kiapi::common::PackDistance( *aProto->mutable_depth(), aProps.depth );
+        aProto->mutable_angle()->set_value_degrees( EDA_ANGLE( aProps.angle / 10.0, DEGREES_T ).AsDegrees() );
     };
 
     if( m_frontPostMachining.mode.has_value() || m_frontPostMachining.size > 0 )
@@ -738,7 +756,9 @@ void PADSTACK::Serialize( kiapi::board::types::PadStack& padstack ) const
                 {
                     google::protobuf::Any a;
                     shape->Serialize( a );
-                    a.UnpackTo( layer->add_custom_shapes() );
+
+                    if( !a.UnpackTo( layer->add_custom_shapes() ) )
+                        wxFAIL_MSG( wxT( "Failed to unpack PADSTACK from internal serialization" ) );
                 }
             } );
 
@@ -860,7 +880,9 @@ void PADSTACK::Serialize( google::protobuf::Any& aContainer ) const
 {
     kiapi::board::types::PadStack padstack;
     Serialize( padstack );
-    aContainer.PackFrom( padstack );
+
+    if( !aContainer.PackFrom( padstack ) )
+        wxFAIL_MSG( wxT( "Failed to pack PADSTACK" ) );
 }
 
 
@@ -1211,6 +1233,11 @@ PADSTACK::COPPER_LAYER_PROPS& PADSTACK::CopperLayer( PCB_LAYER_ID aLayer )
         else
             key = INNER_LAYERS;
     }
+
+    // A write for an undefined non-copper layer must land where the readers look. Copper layers
+    // keep their own entry, which per-layer padstacks rely on.
+    if( m_mode == MODE::CUSTOM && IsNonCopperLayer( aLayer ) )
+        return const_cast<COPPER_LAYER_PROPS&>( std::as_const( *this ).CopperLayer( aLayer ) );
 
     // A layer without an entry reads through to another one, so a new entry starts from what was read
     const bool readsThrough = m_copperProps.contains( ALL_LAYERS )
@@ -1777,8 +1804,12 @@ bool PADSTACK::COPPER_LAYER_PROPS::operator==( const COPPER_LAYER_PROPS& aOther 
 
     if( custom_shapes.size() != aOther.custom_shapes.size() ) return false;
 
-    // Deep compare of shapes?
-    // For now, just check pointers or size
+    for( size_t ii = 0; ii < custom_shapes.size(); ++ii )
+    {
+        if( !( *custom_shapes[ii] == *aOther.custom_shapes[ii] ) )
+            return false;
+    }
+
     return true;
 }
 

@@ -29,6 +29,7 @@
 #include <symbol_edit_frame.h>
 #include <symbol_editor/lib_symbol_library_manager.h>
 #include <wildcards_and_files_ext.h>
+#include <widgets/mdw_member_index.h>
 
 #include <wx/filename.h>
 
@@ -82,6 +83,7 @@ public:
         if( libMgr.IsLibraryReadOnly( libName ) )
             return false;
 
+        MDW_SILENT_SAVE silent;
         return m_frame->SaveLibraryHeadless( libName );
     }
 
@@ -99,7 +101,8 @@ public:
     {
         LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
 
-        if( !symbol )
+        // A schematic instance shares the library symbol's ID, and reverting would discard the library tab's edits
+        if( !symbol || m_frame->IsSymbolFromSchematic() )
             return false;
 
         LIB_ID libId = symbol->GetLibId();
@@ -109,8 +112,11 @@ public:
 
         LIB_SYMBOL_LIBRARY_MANAGER& libMgr = m_frame->GetLibManager();
 
-        if( !libMgr.SymbolExists( libId.GetLibNickname(), libId.GetLibItemName() ) )
+        if( !libMgr.SymbolExists( libId.GetLibItemName(), libId.GetLibNickname() )
+            || !libMgr.CanRevertSymbol( libId, true ) )
+        {
             return false;
+        }
 
         m_frame->Revert( libId, /* aConfirm = */ false );
         return true;

@@ -74,38 +74,28 @@ wxString GL_UTILS::DetectGLBackend( wxGLCanvas* aCanvas )
     return backend;
 }
 
-#if !wxCHECK_VERSION( 3, 3, 3 )
 int GL_UTILS::SetSwapInterval( wxGLCanvas* aCanvas, int aVal )
 {
 #if defined( __WXGTK__ ) && wxCHECK_VERSION( 3, 3, 2 )
-    // On Wayland the canvas uses EGL, where wxGLCanvasEGL::SwapBuffers() forces the swap interval
-    // back to 0 on the first buffer swap so eglSwapBuffers() cannot block. A raw eglSwapInterval()
-    // poke here would be reverted before the first frame, so we go through wx, which stashes the
-    // request and applies it in place of its own reset.
-    //
-    // wx defaults to EGL on X11 too, but the reset exists there because eglSwapBuffers() blocks for
-    // up to a second on an occluded window with a non-zero interval. Only Wayland gates drawing on a
-    // frame callback and so is safe to leave throttled by vsync, so restrict this to Wayland and let
-    // X11 fall through to the self-throttling return 0.
-    if( wxGetEnv( wxT( "WAYLAND_DISPLAY" ), nullptr ) && aCanvas->GetEGLVersion( nullptr, nullptr ) )
+    // EGL has no adaptive vsync, and a blocking swap waits for a frame an occluded window never gets
+    if( wxGLCanvas::GetEGLVersion( nullptr, nullptr ) )
     {
-        switch( aCanvas->SetSwapInterval( aVal ) )
-        {
-        case wxGLCanvas::SwapInterval::Set:
-            // A negative request enables adaptive vsync, which effectively runs at interval 1.
-            return aVal < 0 ? 1 : aVal;
-
-        case wxGLCanvas::SwapInterval::NonAdaptive:
-            return 1;
-
-        case wxGLCanvas::SwapInterval::NotSet:
-            return 0;
-        }
-
+        aCanvas->SetSwapInterval( 0 );
         return 0;
     }
 #endif
 
+#if wxCHECK_VERSION( 3, 3, 3 )
+    wxGLCanvas::SwapInterval result = aCanvas->SetSwapInterval( aVal );
+
+    // Qualified because OPENGL_GAL::GetSwapInterval() overrides this with its own cached value
+    int interval = aCanvas->wxGLCanvas::GetSwapInterval();
+
+    if( interval != wxGLCanvas::DefaultSwapInterval )
+        return interval;
+
+    return ( aVal == 0 || result == wxGLCanvas::SwapInterval::NotSet ) ? 0 : 1;
+#else
 #if defined( GLAD_GLX )
     // Check that wx is really using GLX
     if( !wxGLCanvas::GetGLXVersion() )
@@ -218,5 +208,5 @@ int GL_UTILS::SetSwapInterval( wxGLCanvas* aCanvas, int aVal )
 
 #endif
     return 0;
+#endif /* wxCHECK_VERSION( 3, 3, 3 ) */
 }
-#endif /* !wxCHECK_VERSION( 3, 3, 3 ) */

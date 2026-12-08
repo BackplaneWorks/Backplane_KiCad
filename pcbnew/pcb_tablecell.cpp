@@ -34,16 +34,17 @@
 #include <properties/property_mgr.h>
 
 
-PCB_TABLECELL::PCB_TABLECELL( BOARD_ITEM* aParent ) :
-        PCB_TEXTBOX( aParent, PCB_TABLECELL_T ),
+PCB_TABLECELL::PCB_TABLECELL( BOARD_ITEM* aParentTable ) :
+        PCB_TEXTBOX( aParentTable, PCB_TABLECELL_T ),
         m_colSpan( 1 ),
         m_rowSpan( 1 )
 {
-    if( FOOTPRINT* parentFP = dynamic_cast<FOOTPRINT*>( aParent ) )
-    {
-        if( parentFP->IsFlipped() )
-            SetMirrored( true );
-    }
+    if( FOOTPRINT* parentFP = aParentTable->GetParentFootprint() )
+        SetMirrored( parentFP->IsFlipped() );
+    else if( BOARD* board = aParentTable->GetBoard() )
+        SetMirrored( board->IsBackLayer( aParentTable->GetLayer() ) );
+    else
+        SetMirrored( IsBackLayer( aParentTable->GetLayer() ) );
 
     SetRectangleHeight( std::numeric_limits<int>::max() / 2 );
     SetRectangleWidth( std::numeric_limits<int>::max() / 2 );
@@ -75,7 +76,9 @@ void PCB_TABLECELL::Serialize( google::protobuf::Any& aContainer ) const
 {
     kiapi::board::types::TableCell cell;
     Serialize( cell );
-    aContainer.PackFrom( cell );
+
+    if( !aContainer.PackFrom( cell ) )
+        wxFAIL_MSG( wxT( "Failed to pack PCB_TABLECELL" ) );
 }
 
 
@@ -157,9 +160,21 @@ int PCB_TABLECELL::GetColumn() const
 }
 
 
+// Column names run A to Z, then AA, AB and so on.
+static wxString columnName( int aColumn )
+{
+    wxString name;
+
+    for( int index = aColumn; index >= 0; index = index / 26 - 1 )
+        name.Prepend( wxUniChar( 'A' + index % 26 ) );
+
+    return name;
+}
+
+
 wxString PCB_TABLECELL::GetAddr() const
 {
-    return wxString::Format( wxT( "%c%d" ), 'A' + GetColumn() % 26, GetRow() + 1 );
+    return columnName( GetColumn() ) + wxString::Format( wxT( "%d" ), GetRow() + 1 );
 }
 
 
@@ -411,20 +426,22 @@ static struct PCB_TABLECELL_DESC
                     return !IsGeneratedTableCell( dynamic_cast<PCB_TABLECELL*>( aItem ) );
                 } );
 
-        auto isGeneratedCell =
+        const auto isGeneratedCell =
                 []( INSPECTABLE* aItem ) -> bool
                 {
                     return IsGeneratedTableCell( dynamic_cast<PCB_TABLECELL*>( aItem ) );
                 };
 
-        auto isPlainCell =
+        const auto isPlainCell =
                 [=]( INSPECTABLE* aItem ) -> bool
                 {
                     return !isGeneratedCell( aItem );
                 };
 
+        const std::vector<wxString> fontGroupProps = { _HKI( "Font" ), _HKI( "Width" ), _HKI( "Height" ) };
+
         // A generated cell takes its font and size through the Font group, the same as its table
-        for( const wxString& name : { _HKI( "Font" ), _HKI( "Width" ), _HKI( "Height" ) } )
+        for( const wxString& name : fontGroupProps )
             propMgr.OverrideAvailability( TYPE_HASH( PCB_TABLECELL ), TYPE_HASH( EDA_TEXT ), name, isPlainCell );
 
         const wxString fontProps = _HKI( "Font" );

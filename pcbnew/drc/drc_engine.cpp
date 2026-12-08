@@ -20,9 +20,7 @@
  */
 
 #include <api/api_server.h>
-#include <algorithm>
 #include <atomic>
-#include <iterator>
 #include <set>
 #include <wx/log.h>
 #include <reporter.h>
@@ -49,7 +47,9 @@
 #include <pad.h>
 #include <pcb_track.h>
 #include <pcb_shape.h>
+#include <algorithm>
 #include <core/profile.h>
+#include <scoped_set_reset.h>
 #include <thread_pool.h>
 #include <zone.h>
 #include <project/project_file.h>
@@ -74,6 +74,19 @@
 static const wxChar* traceDrcProfile = wxT( "KICAD_DRC_PROFILE" );
 
 
+struct DRC_ENGINE::PENDING_VIOLATION
+{
+    std::shared_ptr<DRC_ITEM> item;
+    VECTOR2I                  pos;
+    int                       layer;
+    std::vector<KIID>         ids;
+    wxString                  message;
+    std::vector<PCB_SHAPE>    path;
+    VECTOR2I                  pathStart;
+    VECTOR2I                  pathEnd;
+};
+
+
 void drcPrintDebugMessage( int level, const wxString& msg, const char *function, int line )
 {
     wxString valueStr;
@@ -88,88 +101,6 @@ void drcPrintDebugMessage( int level, const wxString& msg, const char *function,
 }
 
 
-// Defined before the constructor: libc++ needs the element type of m_pending complete where the
-// vector members are instantiated (macOS; libstdc++ and MSVC accept it later).
-namespace
-{
-/// Captures the path a provider's path generator sets on a marker, so it can be replayed onto
-/// the real marker after the violation has been buffered.
-class PATH_CAPTURE_MARKER : public PCB_MARKER
-{
-public:
-    using PCB_MARKER::PCB_MARKER;
-
-    const VECTOR2I& PathStart() const { return m_pathStart; }
-    const VECTOR2I& PathEnd() const { return m_pathEnd; }
-};
-
-
-int compareKiids( const std::vector<KIID>& a, const std::vector<KIID>& b )
-{
-    for( size_t ii = 0; ii < std::min( a.size(), b.size() ); ++ii )
-    {
-        if( a[ii] < b[ii] )
-            return -1;
-
-        if( b[ii] < a[ii] )
-            return 1;
-    }
-
-    return a.size() < b.size() ? -1 : ( a.size() > b.size() ? 1 : 0 );
-}
-} // namespace
-
-
-struct DRC_ENGINE::PENDING_VIOLATION
-{
-    std::shared_ptr<DRC_ITEM>            item;
-    VECTOR2I                             pos;
-    int                                  layer = UNDEFINED_LAYER;
-    std::shared_ptr<PATH_CAPTURE_MARKER> path;     // set when the provider gave a path generator
-
-    // Canonical order: everything the report shows about the violation, so that two violations
-    // which compare equal are indistinguishable in the report.
-    std::vector<KIID>                    ids;
-    wxString                             message;
-    wxString                             rule;
-
-    bool operator<( const PENDING_VIOLATION& aOther ) const
-    {
-        if( item->GetErrorCode() != aOther.item->GetErrorCode() )
-            return item->GetErrorCode() < aOther.item->GetErrorCode();
-
-        if( pos.x != aOther.pos.x )
-            return pos.x < aOther.pos.x;
-
-        if( pos.y != aOther.pos.y )
-            return pos.y < aOther.pos.y;
-
-        if( layer != aOther.layer )
-            return layer < aOther.layer;
-
-        if( int cmp = compareKiids( ids, aOther.ids ) )
-            return cmp < 0;
-
-        if( int cmp = message.Cmp( aOther.message ) )
-            return cmp < 0;
-
-        if( int cmp = rule.Cmp( aOther.rule ) )
-            return cmp < 0;
-
-        if( !path || !aOther.path )
-            return !path && aOther.path;
-
-        if( path->PathStart() != aOther.path->PathStart() )
-            return path->PathStart() < aOther.path->PathStart();
-
-        if( path->PathEnd() != aOther.path->PathEnd() )
-            return path->PathEnd() < aOther.path->PathEnd();
-
-        return path->GetPath().size() < aOther.path->GetPath().size();
-    }
-};
-
-
 DRC_ENGINE::DRC_ENGINE( BOARD* aBoard, BOARD_DESIGN_SETTINGS *aSettings ) :
         UNITS_PROVIDER( pcbIUScale, EDA_UNITS::MM ),
         m_designSettings ( aSettings ),
@@ -179,11 +110,13 @@ DRC_ENGINE::DRC_ENGINE( BOARD* aBoard, BOARD_DESIGN_SETTINGS *aSettings ) :
         m_rulesValid( false ),
         m_reportAllTrackErrors( false ),
         m_testFootprints( false ),
+        m_deferViolations( false ),
+        m_flushingViolations( false ),
+        m_pendingCount( 0 ),
         m_logReporter( nullptr ),
         m_progressReporter( nullptr )
 {
-    m_errorLimits = std::make_unique<std::atomic<int>[]>( DRCE_LAST + 1 );
-    m_pending.resize( DRCE_LAST + 1 );
+    m_errorLimits.resize( DRCE_LAST + 1 );
 
     for( int ii = DRCE_FIRST; ii <= DRCE_LAST; ++ii )
         m_errorLimits[ii] = ERROR_LIMIT;
@@ -300,12 +233,12 @@ void DRC_ENGINE::loadImplicitRules()
     silkTextHeightConstraint.Value().SetMin( bds.m_MinSilkTextHeight );
     rule->AddConstraint( silkTextHeightConstraint );
 
-    rule = createImplicitRule( _( "board setup constraints silk text thickness" ),
+    rule = createImplicitRule( _( "board setup constraints silk line width" ),
                                DRC_IMPLICIT_SOURCE::BOARD_SETUP_CONSTRAINT );
     rule->m_LayerCondition = LSET( { F_SilkS, B_SilkS } );
-    DRC_CONSTRAINT silkTextThicknessConstraint( TEXT_THICKNESS_CONSTRAINT );
-    silkTextThicknessConstraint.Value().SetMin( bds.m_MinSilkTextThickness );
-    rule->AddConstraint( silkTextThicknessConstraint );
+    DRC_CONSTRAINT lineWidthConstraint( LINE_WIDTH_CONSTRAINT );
+    lineWidthConstraint.Value().SetMin( bds.m_MinSilkLineWidth );
+    rule->AddConstraint( lineWidthConstraint );
 
     rule = createImplicitRule( _( "board setup constraints hole" ), DRC_IMPLICIT_SOURCE::BOARD_SETUP_CONSTRAINT );
     DRC_CONSTRAINT holeClearanceConstraint( HOLE_CLEARANCE_CONSTRAINT );
@@ -855,7 +788,7 @@ void DRC_ENGINE::compileRules()
     }
 
     m_hasExplicitClearanceRules = false;
-    m_hasGeometryDependentRules = false;
+    m_geometryDependentConstraints.clear();
     m_explicitConstraints.clear();
 
     for( auto& [constraintType, ruleList] : m_constraintMap )
@@ -869,12 +802,8 @@ void DRC_ENGINE::compileRules()
                 if( constraintType == CLEARANCE_CONSTRAINT )
                     m_hasExplicitClearanceRules = true;
 
-                if( !m_hasGeometryDependentRules
-                    && c->condition
-                    && c->condition->HasGeometryDependentFunctions() )
-                {
-                    m_hasGeometryDependentRules = true;
-                }
+                if( c->condition && c->condition->HasGeometryDependentFunctions() )
+                    m_geometryDependentConstraints.insert( constraintType );
             }
         }
     }
@@ -986,6 +915,7 @@ void DRC_ENGINE::InitEngine( const wxFileName& aRulePath )
 
     m_hasExplicitClearanceRules = false;
     m_hasDiffPairClearanceOverrides = false;
+    m_geometryDependentConstraints.clear();
     m_explicitConstraints.clear();
 
     m_board->IncrementTimeStamp();  // Clear board-level caches
@@ -1044,19 +974,6 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
 
     DRC_TEST_PROVIDER::Init();
 
-    // The serial steps before the first provider name themselves and let the reporter serve what
-    // waits (an API task's reporter answers API requests in it)
-    auto step = [this]( const wxString& aNext )
-    {
-        if( m_progressReporter )
-        {
-            m_progressReporter->Report( aNext );
-            m_progressReporter->KeepRefreshing( false );
-        }
-    };
-
-    step( _( "Building DRC caches..." ) );
-
     m_board->IncrementTimeStamp();      // Invalidate all caches...
 
     DRC_CACHE_GENERATOR cacheGenerator;
@@ -1070,10 +987,19 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
     }
 
     // Recompute component classes
-    step( _( "Updating component classes..." ) );
     m_board->GetComponentClassManager().ForceComponentClassRecalculation();
 
+    // fromTo() conditions are evaluated by every provider, not only the length ones
+    if( std::shared_ptr<CONNECTIVITY_DATA> connectivity = m_board->GetConnectivity() )
+        connectivity->GetFromToCache()->Rebuild( m_board );
+
     int timestamp = m_board->GetTimeStamp();
+
+    m_pendingViolations.clear();
+    m_pendingViolations.resize( DRCE_LAST + 1 );
+    m_pendingCount = 0;
+    m_runTestsThread = std::this_thread::get_id();
+    SCOPED_SET_RESET<bool> deferViolations( m_deferViolations, true );
 
     for( DRC_TEST_PROVIDER* provider : m_testProviders )
     {
@@ -1085,14 +1011,10 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
 
         {
             DRC_PROFILE_PROBE providerProbe( "drc.provider." + provider->GetName().ToStdString() );
-
-            m_bufferViolations = true;
             keepGoing = provider->RunTests( aUnits );
-            m_bufferViolations = false;
-
-            step( _( "Reporting violations..." ) );
-            flushPendingViolations();
         }
+
+        flushPendingViolations();
 
         if( !keepGoing )
             break;
@@ -1147,7 +1069,8 @@ DRC_CONSTRAINT DRC_ENGINE::EvalZoneConnection( const BOARD_ITEM* a, const BOARD_
 
 
 DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BOARD_ITEM* a, const BOARD_ITEM* b,
-                                      PCB_LAYER_ID aLayer, REPORTER* aReporter )
+                                      PCB_LAYER_ID aLayer, REPORTER* aReporter,
+                                      DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions )
 {
     /*
      * NOTE: all string manipulation MUST BE KEPT INSIDE the REPORT macro.  It absolutely
@@ -1366,10 +1289,10 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     }
     else if( aConstraintType == ZONE_CONNECTION_CONSTRAINT )
     {
-        if( pad && pad->GetLocalZoneConnection() != ZONE_CONNECTION::INHERITED )
+        if( pad && pad->GetLocalZoneConnection( aLayer ) != ZONE_CONNECTION::INHERITED )
         {
             wxString msg;
-            ZONE_CONNECTION override = pad->GetZoneConnectionOverrides( &msg );
+            ZONE_CONNECTION override = pad->GetZoneConnectionOverrides( aLayer, &msg );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Local override on %s; zone connection: %s." ),
@@ -1383,10 +1306,10 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     }
     else if( aConstraintType == THERMAL_RELIEF_GAP_CONSTRAINT )
     {
-        if( pad && pad->GetLocalThermalGapOverride( nullptr ) > 0 )
+        if( pad && pad->GetLocalThermalGapOverride( aLayer, nullptr ) > 0 )
         {
             wxString msg;
-            int gap_override = pad->GetLocalThermalGapOverride( &msg );
+            int gap_override = pad->GetLocalThermalGapOverride( aLayer, &msg );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Local override on %s; thermal relief gap: %s." ),
@@ -1400,10 +1323,10 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     }
     else if( aConstraintType == THERMAL_SPOKE_WIDTH_CONSTRAINT )
     {
-        if( pad && pad->GetLocalSpokeWidthOverride( nullptr ) > 0 )
+        if( pad && pad->GetLocalSpokeWidthOverride( aLayer, nullptr ) > 0 )
         {
             wxString msg;
-            int spoke_override = pad->GetLocalSpokeWidthOverride( &msg );
+            int spoke_override = pad->GetLocalSpokeWidthOverride( aLayer, &msg );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Local override on %s; thermal spoke width: %s." ),
@@ -1532,6 +1455,17 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     // each and avoids re-running the (allocation-heavy) expression VM. Only used on the bulk path
     // with no reporter, since the reporter path has reporting side effects.
     std::unordered_map<wxString, bool> conditionCache;
+    DRC_GEOMETRY_INVARIANT_CONDITIONS* invariantConditions = aInvariantConditions;
+
+    if( invariantConditions
+        && ( invariantConditions->m_itemA != a || invariantConditions->m_itemB != b
+             || invariantConditions->m_layer != aLayer ) )
+    {
+        invariantConditions->m_itemA = a;
+        invariantConditions->m_itemB = b;
+        invariantConditions->m_layer = aLayer;
+        invariantConditions->m_results.clear();
+    }
 
     auto reportConstraintHeader =
             [&]( const DRC_ENGINE_CONSTRAINT* c )
@@ -1629,12 +1563,12 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
                 case VIA_DIAMETER_CONSTRAINT:
                 case HOLE_SIZE_CONSTRAINT:
                 case TEXT_HEIGHT_CONSTRAINT:
-                case TEXT_THICKNESS_CONSTRAINT:
                 case DIFF_PAIR_GAP_CONSTRAINT:
                 case LENGTH_CONSTRAINT:
                 case NET_CHAIN_LENGTH_CONSTRAINT:
                 case NET_CHAIN_STUB_LENGTH_CONSTRAINT:
                 case NET_CHAIN_RETURN_PATH_CONSTRAINT:
+                case LINE_WIDTH_CONSTRAINT:
                 case CONNECTION_WIDTH_CONSTRAINT:
                 case HOLE_TO_HOLE_CONSTRAINT:
                 {
@@ -1696,7 +1630,7 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
                             break;
 
                         case TEXT_HEIGHT_CONSTRAINT:
-                        case TEXT_THICKNESS_CONSTRAINT:
+                        case LINE_WIDTH_CONSTRAINT:
                         case CONNECTION_WIDTH_CONSTRAINT:
                             REPORT( wxString::Format( _( "Checking %s: min %s." ),
                                                       EscapeHTML( c->constraint.GetName() ),
@@ -1763,17 +1697,33 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
                 }
                 else
                 {
-                    const wxString& expr = c->condition->GetExpression();
-                    auto            it = conditionCache.find( expr );
+                    auto evaluate =
+                            [&]()
+                            {
+                                const wxString& expr = c->condition->GetExpression();
+                                auto            it = conditionCache.find( expr );
 
-                    if( it != conditionCache.end() )
+                                if( it != conditionCache.end() )
+                                    return it->second;
+
+                                bool matched = c->condition->EvaluateFor( a, b, c->constraint.m_Type, aLayer, r );
+                                conditionCache[expr] = matched;
+                                return matched;
+                            };
+
+                    if( invariantConditions && !c->condition->DependsOnItemGeometry() )
                     {
+                        auto [it, inserted] = invariantConditions->m_results.try_emplace(
+                                std::make_pair( c->condition, c->constraint.m_Type ), false );
+
+                        if( inserted )
+                            it->second = evaluate();
+
                         condMatched = it->second;
                     }
                     else
                     {
-                        condMatched = c->condition->EvaluateFor( a, b, c->constraint.m_Type, aLayer, r );
-                        conditionCache[expr] = condMatched;
+                        condMatched = evaluate();
                     }
                 }
 
@@ -1862,18 +1812,18 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
                     {
                         switch( a->Type() )
                         {
-                        case PCB_TRACE_T:     mask = DRC_DISALLOW_TRACKS;     break;
-                        case PCB_ARC_T:       mask = DRC_DISALLOW_TRACKS;     break;
-                        case PCB_PAD_T:       mask = DRC_DISALLOW_PADS;       break;
-                        case PCB_FOOTPRINT_T: mask = DRC_DISALLOW_FOOTPRINTS; break;
-                        case PCB_SHAPE_T:     mask = DRC_DISALLOW_GRAPHICS;   break;
-                        case PCB_BARCODE_T:   mask = DRC_DISALLOW_GRAPHICS;   break;
-                        case PCB_FIELD_T:     mask = DRC_DISALLOW_TEXTS;      break;
-                        case PCB_TEXT_T:      mask = DRC_DISALLOW_TEXTS;      break;
-                        case PCB_TEXTBOX_T:   mask = DRC_DISALLOW_TEXTS;      break;
+                        case PCB_TRACE_T:         mask = DRC_DISALLOW_TRACKS;     break;
+                        case PCB_ARC_T:           mask = DRC_DISALLOW_TRACKS;     break;
+                        case PCB_PAD_T:           mask = DRC_DISALLOW_PADS;       break;
+                        case PCB_FOOTPRINT_T:     mask = DRC_DISALLOW_FOOTPRINTS; break;
+                        case PCB_SHAPE_T:         mask = DRC_DISALLOW_GRAPHICS;   break;
+                        case PCB_BARCODE_T:       mask = DRC_DISALLOW_GRAPHICS;   break;
+                        case PCB_FIELD_T:         mask = DRC_DISALLOW_TEXTS;      break;
+                        case PCB_TEXT_T:          mask = DRC_DISALLOW_TEXTS;      break;
+                        case PCB_TEXTBOX_T:       mask = DRC_DISALLOW_TEXTS;      break;
                         case PCB_TABLE_T:
                         case PCB_DRILL_CHART_T:
-                        case PCB_STACKUP_TABLE_T: mask = DRC_DISALLOW_TEXTS;  break;
+                        case PCB_STACKUP_TABLE_T: mask = DRC_DISALLOW_TEXTS;      break;
 
                         case PCB_ZONE_T:
                             // Treat teardrop areas as tracks for DRC purposes
@@ -1884,8 +1834,13 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
 
                             break;
 
-                        case PCB_LOCATE_HOLE_T: mask = DRC_DISALLOW_HOLES; break;
-                        default: mask = 0; break;
+                        case PCB_LOCATE_HOLE_T:
+                            mask = DRC_DISALLOW_HOLES;
+                            break;
+
+                        default:
+                            mask = 0;
+                            break;
                         }
                     }
 
@@ -2121,7 +2076,8 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
         // DIFF_PAIR_GAP_CONSTRAINT must also respect CLEARANCE_CONSTRAINTs when called with two items
         if( aConstraintType == DIFF_PAIR_GAP_CONSTRAINT && b != nullptr )
         {
-            DRC_CONSTRAINT clearanceConstraint = EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr );
+            DRC_CONSTRAINT clearanceConstraint =
+                    EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr, aInvariantConditions );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Resolved minimum clearance: %s." ),
@@ -2163,6 +2119,7 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
         // a/b just changed, so conditions evaluated against the pad must not be reused for the
         // parent footprint.
         conditionCache.clear();
+        invariantConditions = nullptr;
 
         auto it = m_constraintMap.find( aConstraintType );
 
@@ -2422,10 +2379,14 @@ void DRC_ENGINE::ProcessAssertions( const BOARD_ITEM* a, std::function<void( con
                 REPORT( "" )
                 REPORT( wxString::Format( _( "Checking %s." ), c->constraint.GetName() ) )
 
-                if( !( a->GetLayerSet() & c->layerTest ).any() )
+                LSET itemLayers = a->GetLayerSet();
+
+                // A hole pad may have no layers at all and then has no layer to mismatch
+                if( itemLayers.any() && !( itemLayers & c->layerTest ).any() )
                 {
                     REPORT( wxString::Format( _( "Rule layer '%s' not matched; rule ignored." ),
                                               EscapeHTML( c->parentRule->m_LayerSource ) ) )
+                    return;
                 }
 
                 if( !c->condition || c->condition->GetExpression().IsEmpty() )
@@ -2466,7 +2427,10 @@ void DRC_ENGINE::ProcessAssertions( const BOARD_ITEM* a, std::function<void( con
 bool DRC_ENGINE::IsErrorLimitExceeded( int error_code )
 {
     assert( error_code >= 0 && error_code <= DRCE_LAST );
-    return m_errorLimits[ error_code ].load( std::memory_order_relaxed ) <= 0;
+    flushOnRunTestsThread();
+
+    std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
+    return m_errorLimits[ error_code ] <= 0;
 }
 
 
@@ -2484,125 +2448,147 @@ void DRC_ENGINE::SetErrorLimitOverride( int aErrorCode, int aLimit )
 int DRC_ENGINE::GetErrorLimit( int error_code )
 {
     assert( error_code >= 0 && error_code <= DRCE_LAST );
-    return std::max( 0, m_errorLimits[ error_code ].load( std::memory_order_relaxed ) );
+    flushOnRunTestsThread();
+
+    std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
+    return std::max( 0, m_errorLimits[ error_code ] );
 }
 
 
+void DRC_ENGINE::flushOnRunTestsThread()
+{
+    // Workers have joined whenever the RunTests thread asks, so what it has pending is complete
+    if( std::this_thread::get_id() == m_runTestsThread && m_deferViolations && !m_flushingViolations )
+        flushPendingViolations();
+}
 
 
 void DRC_ENGINE::ReportViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
                                   int aMarkerLayer, const std::function<void( PCB_MARKER* )>& aPathGenerator )
 {
-    const int code = aItem->GetErrorCode();
+    std::lock_guard<std::mutex> guard( m_violationMutex );
+    int                         code = aItem->GetErrorCode();
+    int                         limit;
 
-    if( !m_bufferViolations )
     {
-        dispatchViolation( aItem, aPos, aMarkerLayer, aPathGenerator );
+        std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
+
+        // Providers pre-check IsErrorLimitExceeded(), but that check is racy when items
+        // are processed in parallel, letting many threads slip past the cap and overshoot
+        // it.  Enforce the per-code limit atomically here so the reported count is exact
+        // and reproducible regardless of worker scheduling.
+        if( m_errorLimits[ code ] <= 0 )
+            return;
+
+        // Deferred violations count against the limit when flushed, in sorted order, so the
+        // kept subset does not depend on which thread found its violations first
+        if( !m_deferViolations )
+            m_errorLimits[ code ] -= 1;
+
+        limit = m_errorLimits[ code ];
+    }
+
+    if( !m_deferViolations )
+    {
+        emitViolation( aItem, aPos, aMarkerLayer, aPathGenerator );
         return;
     }
 
-    // The limit is only consumed when the buffer is flushed, so it reads as it stood when the
-    // provider started: a code with nothing left to report is dropped here.
-    const int limit = m_errorLimits[ code ].load( std::memory_order_relaxed );
+    auto pending = std::make_unique<PENDING_VIOLATION>();
+    pending->item = aItem;
+    pending->pos = aPos;
+    pending->layer = aMarkerLayer;
+    pending->ids = aItem->GetIDs();
+    pending->message = aItem->GetErrorMessage( false );
 
-    if( limit <= 0 )
-        return;
+    // Keep only the lowest violations the limit can still take, as a max-heap per code
+    std::vector<std::unique_ptr<PENDING_VIOLATION>>& heap = m_pendingViolations[ code ];
 
-    PENDING_VIOLATION pending;
-    pending.item = aItem;
-    pending.pos = aPos;
-    pending.layer = aMarkerLayer;
-    pending.ids = aItem->GetIDs();
-    pending.message = aItem->GetErrorMessage( false );
+    if( static_cast<int>( heap.size() ) >= limit )
+    {
+        if( !pendingViolationLess( pending, heap.front() ) )
+            return;
 
-    if( DRC_RULE* rule = aItem->GetViolatingRule() )
-        pending.rule = rule->m_Name;
+        std::pop_heap( heap.begin(), heap.end(), pendingViolationLess );
+        heap.pop_back();
+        m_pendingCount--;
+    }
 
+    // Path generators capture provider locals by reference, so run them now against a scratch marker
     if( aPathGenerator )
     {
-        // Path generators capture the provider's locals by reference, so run them now.  The
-        // capture marker holds no item: a marker sets itself as its item's parent and clears it
-        // when destroyed, which would orphan the item from the real marker made at flush.
-        pending.path = std::make_shared<PATH_CAPTURE_MARKER>( std::shared_ptr<DRC_ITEM>(), aPos,
-                                                              aMarkerLayer );
-        aPathGenerator( pending.path.get() );
+        PCB_MARKER scratch( nullptr, aPos, aMarkerLayer );
+        aPathGenerator( &scratch );
+        pending->path = scratch.GetPath();
+        pending->pathStart = scratch.GetPathStart();
+        pending->pathEnd = scratch.GetPathEnd();
     }
 
-    std::lock_guard<std::mutex> lock( m_pendingMutex );
-    std::vector<PENDING_VIOLATION>& bucket = m_pending[ code ];
+    heap.push_back( std::move( pending ) );
+    std::push_heap( heap.begin(), heap.end(), pendingViolationLess );
+    m_pendingCount++;
+}
 
-    bucket.push_back( std::move( pending ) );
 
-    // Only the first `limit` violations in canonical order can be reported; keep memory bounded
-    // on boards with very many violations of one kind by dropping the rest from time to time.
-    if( bucket.size() >= 2 * (size_t) limit + 256 )
-    {
-        std::partial_sort( bucket.begin(), bucket.begin() + limit, bucket.end() );
-        bucket.resize( limit );
-    }
+bool DRC_ENGINE::pendingViolationLess( const std::unique_ptr<PENDING_VIOLATION>& a,
+                                       const std::unique_ptr<PENDING_VIOLATION>& b )
+{
+    return std::forward_as_tuple( a->pos.x, a->pos.y, a->layer, a->ids, a->message )
+           < std::forward_as_tuple( b->pos.x, b->pos.y, b->layer, b->ids, b->message );
 }
 
 
 void DRC_ENGINE::flushPendingViolations()
 {
-    std::vector<PENDING_VIOLATION> all;
+    std::lock_guard<std::mutex> guard( m_violationMutex );
 
+    if( m_pendingCount == 0 )
+        return;
+
+    SCOPED_SET_RESET<bool> flushing( m_flushingViolations, true );
+
+    for( int code = 0; code < static_cast<int>( m_pendingViolations.size() ); ++code )
     {
-        std::lock_guard<std::mutex> lock( m_pendingMutex );
+        std::vector<std::unique_ptr<PENDING_VIOLATION>>& heap = m_pendingViolations[ code ];
 
-        for( std::vector<PENDING_VIOLATION>& bucket : m_pending )
+        std::sort_heap( heap.begin(), heap.end(), pendingViolationLess );
+
+        for( const std::unique_ptr<PENDING_VIOLATION>& pending : heap )
         {
-            std::move( bucket.begin(), bucket.end(), std::back_inserter( all ) );
-            bucket.clear();
+            // A provider with many findings makes this a long serial step (a marker each, with its
+            // path): answer the API between them (ServeDuringTask acts at most every 20 ms and
+            // only while an API task runs)
+            KICAD_API_SERVER::ServeDuringTask();
+
+            {
+                std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
+                int&                        limit = m_errorLimits[ code ];
+
+                if( limit <= 0 )
+                    break;
+
+                limit -= 1;
+            }
+
+            emitViolation( pending->item, pending->pos, pending->layer,
+                           [&]( PCB_MARKER* aMarker )
+                           {
+                               aMarker->SetPath( pending->path, pending->pathStart, pending->pathEnd );
+                           } );
         }
+
+        heap.clear();
     }
 
-    std::sort( all.begin(), all.end() );
-
-    for( const PENDING_VIOLATION& pending : all )
-    {
-        // A provider with many findings makes this a long serial step (a marker each, with its
-        // path): answer the API between them (each marker is complete before the next is made;
-        // ServeDuringTask acts at most every 20 ms and only while an API task runs)
-        KICAD_API_SERVER::ServeDuringTask();
-
-        if( pending.path )
-        {
-            dispatchViolation( pending.item, pending.pos, pending.layer,
-                               [&]( PCB_MARKER* aMarker )
-                               {
-                                   aMarker->SetPath( pending.path->GetPath(), pending.path->PathStart(),
-                                                     pending.path->PathEnd() );
-                               } );
-        }
-        else
-        {
-            dispatchViolation( pending.item, pending.pos, pending.layer, {} );
-        }
-    }
+    m_pendingCount = 0;
 }
 
 
-void DRC_ENGINE::dispatchViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
-                                    int aMarkerLayer, const std::function<void( PCB_MARKER* )>& aPathGenerator )
+void DRC_ENGINE::emitViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aMarkerLayer,
+                                const std::function<void( PCB_MARKER* )>& aPathGenerator )
 {
-    // Enforce the per-code limit atomically so the reported count is exact even when violations
-    // are reported from several threads (outside RunTests()).
-    std::atomic<int>& remaining = m_errorLimits[ aItem->GetErrorCode() ];
-    int               left = remaining.load( std::memory_order_relaxed );
-
-    do
-    {
-        if( left <= 0 )
-            return;
-    } while( !remaining.compare_exchange_weak( left, left - 1, std::memory_order_relaxed ) );
-
     if( m_violationHandler )
-    {
-        static std::mutex handlerLock;
-        std::lock_guard<std::mutex> guard( handlerLock );
         m_violationHandler( aItem, aPos, aMarkerLayer, aPathGenerator );
-    }
 
     if( m_logReporter )
     {
@@ -2617,8 +2603,6 @@ void DRC_ENGINE::dispatchViolation( const std::shared_ptr<DRC_ITEM>& aItem, cons
             msg += wxString::Format( wxT( ", violating rule: '%s'" ), rule->m_Name );
 
         m_logReporter->Report( msg );
-
-        wxString violatingItemsStr = wxT( "Violating items: " );
 
         m_logReporter->Report( wxString::Format( wxT( "  |- violating position (%d, %d)" ),
                                               aPos.x,
@@ -2680,6 +2664,17 @@ bool DRC_ENGINE::HasRulesForConstraintType( DRC_CONSTRAINT_T constraintID )
 {
     auto it = m_constraintMap.find( constraintID );
     return it != m_constraintMap.end() && !it->second->empty();
+}
+
+
+bool DRC_ENGINE::HasGeometryDependentRules( DRC_CONSTRAINT_T aConstraintType ) const
+{
+    if( m_geometryDependentConstraints.contains( aConstraintType ) )
+        return true;
+
+    // EvalRules folds clearance rules into the diff pair gap
+    return aConstraintType == DIFF_PAIR_GAP_CONSTRAINT
+           && m_geometryDependentConstraints.contains( CLEARANCE_CONSTRAINT );
 }
 
 
@@ -2883,6 +2878,7 @@ enum class SHOWMATCH_DOMAIN
     EDGE_ITEMS,
     FOOTPRINTS,
     HOLE_ITEMS,
+    LINE_WIDTH_ITEMS,
     MASK_EXPANSION_ITEMS,
     MASK_ITEMS,
     PADS,
@@ -2950,6 +2946,12 @@ bool matchesShowMatchDomain( const BOARD_ITEM* aItem, SHOWMATCH_DOMAIN aDomain )
 
     case SHOWMATCH_DOMAIN::HOLE_ITEMS:
         return aItem->HasHole();
+
+    case SHOWMATCH_DOMAIN::LINE_WIDTH_ITEMS:
+        if( aItem->Type() == PCB_SHAPE_T )
+            return !static_cast<const PCB_SHAPE*>( aItem )->IsSolidFill();
+
+        return matchesShowMatchDomain( aItem, SHOWMATCH_DOMAIN::TEXT_ITEMS );
 
     case SHOWMATCH_DOMAIN::MASK_EXPANSION_ITEMS:
         switch( aItem->Type() )
@@ -3069,8 +3071,10 @@ SHOWMATCH_DOMAIN_SPEC getShowMatchDomainSpec( DRC_CONSTRAINT_T aConstraint )
         return { SHOWMATCH_DOMAIN::PADS };
 
     case TEXT_HEIGHT_CONSTRAINT:
-    case TEXT_THICKNESS_CONSTRAINT:
         return { SHOWMATCH_DOMAIN::TEXT_ITEMS };
+
+    case LINE_WIDTH_CONSTRAINT:
+        return { SHOWMATCH_DOMAIN::LINE_WIDTH_ITEMS };
 
     case SOLDER_MASK_EXPANSION_CONSTRAINT:
         return { SHOWMATCH_DOMAIN::MASK_EXPANSION_ITEMS };

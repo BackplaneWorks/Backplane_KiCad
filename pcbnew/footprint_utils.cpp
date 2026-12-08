@@ -134,6 +134,65 @@ bool ComputeFootprintShift( const FOOTPRINT& aExisting, const FOOTPRINT& aNew, V
 }
 
 
+PAD_CHANGE_SUMMARY ComparePads( const FOOTPRINT& aPlaced, const FOOTPRINT& aLibrary )
+{
+    // Absorbs the rounding of library positions in footprints placed at arbitrary angles
+    const int tolerance = pcbIUScale.mmToIU( 0.001 );
+
+    struct PAD_GROUP
+    {
+        std::vector<VECTOR2I> libraryPositions;
+        int                   unmatchedPlaced = 0;
+    };
+
+    std::map<wxString, PAD_GROUP> groups;
+
+    for( PAD* pad : aLibrary.Pads() )
+    {
+        VECTOR2I pos = pad->GetLibraryPosition();
+
+        // A back-side footprint's library frame is mirrored, see ComputeFootprintShift
+        if( aPlaced.IsFlipped() != aLibrary.IsFlipped() )
+            MIRROR( pos.y, 0 );
+
+        groups[pad->GetNumber()].libraryPositions.push_back( pos );
+    }
+
+    for( PAD* pad : aPlaced.Pads() )
+    {
+        PAD_GROUP&             group = groups[pad->GetNumber()];
+        std::vector<VECTOR2I>& candidates = group.libraryPositions;
+        const VECTOR2I         placedPos = pad->GetLibraryPosition();
+
+        auto it = std::find_if( candidates.begin(), candidates.end(),
+                                [&]( const VECTOR2I& aPos )
+                                {
+                                    return std::abs( aPos.x - placedPos.x ) <= tolerance
+                                           && std::abs( aPos.y - placedPos.y ) <= tolerance;
+                                } );
+
+        if( it != candidates.end() )
+            candidates.erase( it );
+        else
+            group.unmatchedPlaced++;
+    }
+
+    PAD_CHANGE_SUMMARY summary;
+
+    for( const auto& [number, group] : groups )
+    {
+        const int unmatchedLibrary = static_cast<int>( group.libraryPositions.size() );
+        const int moved = std::min( unmatchedLibrary, group.unmatchedPlaced );
+
+        summary.moved += moved;
+        summary.added += unmatchedLibrary - moved;
+        summary.removed += group.unmatchedPlaced - moved;
+    }
+
+    return summary;
+}
+
+
 void FOOTPRINT_UTILS::CheckFootprintAttributes(
         const FOOTPRINT& aFootprint, const std::function<void( const wxString& )>& aErrorHandler )
 {
@@ -384,22 +443,38 @@ void FOOTPRINT_UTILS::CheckNetTies(
 void FOOTPRINT_UTILS::CheckNetTiePadGroups(
         const FOOTPRINT& aFootprint, const std::function<void( const wxString& )>& aErrorHandler )
 {
-    std::set<wxString> padNumbers;
-    wxString           msg;
+    // Walk the groups as they were authored.  MapPadNumbersToNetTieGroups() is keyed by pad
+    // number, so it has already collapsed the duplicates this check exists to find.
+    const std::vector<wxString>& groups = aFootprint.GetNetTiePadGroups();
 
-    for( const auto& [ padNumber, _ ] : aFootprint.MapPadNumbersToNetTieGroups() )
+    std::map<wxString, int> firstGroupForPad;
+    std::set<wxString>      reported; // One message per offending pad number.
+    wxString                msg;
+
+    for( int groupIdx = 0; groupIdx < (int) groups.size(); ++groupIdx )
     {
-        const PAD* pad = aFootprint.FindPadByNumber( padNumber );
+        for( const wxString& padNumber : FOOTPRINT::ParseNetTiePadGroup( groups[groupIdx] ) )
+        {
+            if( !aFootprint.FindPadByNumber( padNumber ) )
+            {
+                if( reported.insert( padNumber ).second )
+                {
+                    msg.Printf( _( "(net-tie pad group contains unknown pad number %s)" ), padNumber );
+                    aErrorHandler( msg );
+                }
 
-        if( !pad )
-        {
-            msg.Printf( _( "(net-tie pad group contains unknown pad number %s)" ), padNumber );
-            aErrorHandler( msg );
-        }
-        else if( !padNumbers.insert( pad->GetNumber() ).second )
-        {
-            msg.Printf( _( "(pad %s appears in more than one net-tie pad group)" ), padNumber );
-            aErrorHandler( msg );
+                continue;
+            }
+
+            auto [it, inserted] = firstGroupForPad.emplace( padNumber, groupIdx );
+
+            // Repeating a pad inside its own group is redundant but harmless.  Two groups is the
+            // contradiction worth reporting, as only one of them can be honoured.
+            if( !inserted && it->second != groupIdx && reported.insert( padNumber ).second )
+            {
+                msg.Printf( _( "(pad %s appears in more than one net-tie pad group)" ), padNumber );
+                aErrorHandler( msg );
+            }
         }
     }
 }

@@ -22,6 +22,7 @@
  * Test suite for text_eval_parser date and time functionality
  */
 
+#include <qa_utils/timing.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <text_eval/text_eval_wrapper.h>
 #include <fmt/ranges.h>
@@ -231,6 +232,54 @@ BOOST_AUTO_TEST_CASE( CJKDateParsing )
             BOOST_CHECK_MESSAGE( !evaluator.HasErrors(),
                                 "Error in expression: " + testCase.expression +
                                 " Errors: " + evaluator.GetErrorSummary().ToStdString() );
+            BOOST_CHECK_EQUAL( result.ToStdString( wxConvUTF8 ), testCase.expected );
+        }
+    }
+}
+
+/**
+ * Test compact YYYYMMDD date parsing with datestring function
+ */
+BOOST_AUTO_TEST_CASE( CompactDateParsing )
+{
+    EXPRESSION_EVALUATOR evaluator;
+
+    struct TestCase
+    {
+        std::string expression;
+        std::string expected;
+        bool        shouldError;
+    };
+
+    const std::vector<TestCase> cases = {
+        { "@{dateformat(datestring(\"19700101\"))}", "1970-01-01", false }, // Unix epoch
+        { "@{dateformat(datestring(\"20240229\"))}", "2024-02-29", false }, // Leap year date
+        { "@{dateformat(datestring(\"20241231\"))}", "2024-12-31", false }, // Last day of the year
+
+        // Invalid compact dates (should error)
+        { "@{datestring(\"20240230\")}", "", true }, // Invalid day for February
+        { "@{datestring(\"20230229\")}", "", true }, // Feb 29 outside a leap year
+        { "@{datestring(\"20241301\")}", "", true }, // Invalid month
+        { "@{datestring(\"20249901\")}", "", true }, // Month past the end of the month table
+        { "@{datestring(\"20240001\")}", "", true }, // Zero month
+        { "@{datestring(\"20240100\")}", "", true }, // Zero day
+        { "@{datestring(\"2024abcd\")}", "", true }, // Eight characters, not eight digits
+    };
+
+    for( const auto& testCase : cases )
+    {
+        auto result = evaluator.Evaluate( wxString::FromUTF8( testCase.expression ) );
+
+        if( testCase.shouldError )
+        {
+            BOOST_CHECK_MESSAGE( evaluator.HasErrors(),
+                                 "Expected error but got result: " + result.ToStdString( wxConvUTF8 )
+                                         + " for expression: " + testCase.expression );
+        }
+        else
+        {
+            BOOST_CHECK_MESSAGE( !evaluator.HasErrors(), "Error in expression: " + testCase.expression + " Errors: "
+                                                                 + evaluator.GetErrorSummary().ToStdString() );
             BOOST_CHECK_EQUAL( result.ToStdString( wxConvUTF8 ), testCase.expected );
         }
     }
@@ -450,29 +499,31 @@ BOOST_AUTO_TEST_CASE( DatePerformance )
     EXPRESSION_EVALUATOR evaluator;
 
     // Test that date operations are reasonably fast
-    auto start = std::chrono::high_resolution_clock::now();
-
     std::set<int> errors;
 
-    // Perform many date operations
-    for( int i = 0; i < 1000; ++i )
-    {
-        auto result = evaluator.Evaluate( "@{dateformat(" + std::to_string(i) + ")}" );
+    long long duration = KI_TEST::ProcessCpuMsOf(
+            [&]()
+            {
+                // Perform many date operations
+                for( int i = 0; i < 1000; ++i )
+                {
+                    auto result = evaluator.Evaluate( "@{dateformat(" + std::to_string(i) + ")}" );
 
-        if( evaluator.HasErrors() )
-            errors.insert( i );
-    }
+                    if( evaluator.HasErrors() )
+                        errors.insert( i );
+                }
+            } );
 
     BOOST_REQUIRE_MESSAGE( errors.empty(), fmt::format( "Evaluation of operations had errors: {}", fmt::join( errors, ", " ) ) );
 
-    auto end = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>( end - start );
-
     // Sanitizer instrumentation changes execution cost, not the evaluation contract.
 #if defined( KICAD_SANITIZE_THREADS ) || defined( KICAD_SANITIZE_ADDRESS )
-    BOOST_TEST_MESSAGE( "Instrumented date evaluation: " << duration.count() << " ms" );
+    BOOST_TEST_MESSAGE( "Instrumented date evaluation: " << duration << " ms" );
 #else
-    BOOST_CHECK_LT( duration.count(), 100 );
+    BOOST_TEST_MESSAGE( "date evaluation: " << duration << " ms" );
+
+    if( KI_TEST::TimingBoundsApply() )
+        BOOST_CHECK_LT( duration, 100 );
 #endif
 }
 

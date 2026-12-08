@@ -18,15 +18,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstring>
 
 #include <app_monitor.h>
+#include <cli/exit_codes.h>
 #include <core/ignore.h>
 #include <macros.h>
 #include <kiway.h>
 #include <kiway_player.h>
 #include <kiway_mail.h>
 #include <paths.h>
+#include <reporter.h>
 #include <pgm_base.h>
 #include <config.h>
 #include <id.h>
@@ -238,17 +241,20 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
     if( m_kiface[aFaceId] )
         return m_kiface[aFaceId];
 
+    // A missing or broken DSO stays that way, so report it once per session
+    if( m_kifaceLoadFailed[aFaceId] )
+        return nullptr;
+
     // DSO with KIFACE has not been loaded yet, does caller want to load it?
     if( doLoad )
     {
         wxString dname = dso_search_path( aFaceId );
 
         // Insert DLL search path for kicad_3dsg from build dir
-        const wxString& buildRoot = PATHS::GetBuildRoot();
-
         if( PATHS::RunningFromBuildDir() )
         {
-            wxFileName myPath;
+            const wxString& buildRoot = PATHS::GetBuildRoot();
+            wxFileName      myPath;
 
             if( !buildRoot.IsEmpty() )
                 myPath.AssignDir( buildRoot );
@@ -269,7 +275,11 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
         bool codeSignOk = KIPLATFORM::ENV::VerifyFileSignature( dname );
 
         if( !codeSignOk )
-            THROW_IO_ERRORF( _( "Failed to verify kiface library '%s' signature." ), dname );
+        {
+            wxLogError( _( "Failed to verify kiface library '%s' signature." ), dname );
+            m_kifaceLoadFailed[aFaceId] = true;
+            return nullptr;
+        }
 #endif
 
         wxDynamicLibrary dso;
@@ -289,22 +299,18 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
 
         APP_MONITOR::AddNavigationBreadcrumb( wxString::Format( "Loading kiface %d", aFaceId ), "kiway.kiface" );
 
+        // Return null instead of throwing, since an exception escaping an event handler or startup ends the program
         if( !success )
         {
-            // Failure: error reporting UI was done via wxLogSysError().
-            // No further reporting required here.  Apparently this is not true on all
-            // platforms and/or wxWidgets builds and KiCad will crash.  Throwing the exception
-            // here and catching it in the KiCad launcher resolves the crash issue.  See bug
-            // report https://bugs.launchpad.net/kicad/+bug/1577786.
-
-            THROW_IO_ERRORF( _( "Failed to load kiface library '%s'." ), dname );
+            wxLogError( _( "Failed to load kiface library '%s'." ), dname );
+            m_kifaceLoadFailed[aFaceId] = true;
+            return nullptr;
         }
         else if( ( addr = dso.GetSymbol( wxT( KIFACE_INSTANCE_NAME_AND_VERSION ) ) ) == nullptr )
         {
-            // Failure: error reporting UI was done via wxLogSysError().
-            // No further reporting required here.  Assume the same thing applies here as
-            // above with the Load() call.  This has not been tested.
-            THROW_IO_ERRORF( _( "Could not read instance name and version from kiface library '%s'." ), dname );
+            wxLogError( _( "Could not read instance name and version from kiface library '%s'." ), dname );
+            m_kifaceLoadFailed[aFaceId] = true;
+            return nullptr;
         }
         else
         {
@@ -313,7 +319,7 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
             KIFACE* kiface = ki_getter( &m_kiface_version[aFaceId], KIFACE_VERSION, &Pgm() );
 
             // KIFACE_GETTER_FUNC function comment (API) says the non-NULL is unconditional.
-            wxASSERT_MSG( kiface, wxT( "attempted DSO has a bug, failed to return a KIFACE*" ) );
+            wxCHECK_MSG( kiface, nullptr, wxT( "attempted DSO has a bug, failed to return a KIFACE*" ) );
 
             wxDllType dsoHandle = dso.Detach();
 
@@ -411,6 +417,34 @@ KIWAY_PLAYER* KIWAY::GetPlayerFrame( FRAME_T aFrameType )
 }
 
 
+namespace
+{
+
+// The frames that read the libraries a preload loads
+const FRAME_T LIBRARY_FRAMES[] = { FRAME_SCH,        FRAME_SCH_SYMBOL_EDITOR, FRAME_SCH_VIEWER,
+                                   FRAME_PCB_EDITOR, FRAME_FOOTPRINT_EDITOR,  FRAME_FOOTPRINT_VIEWER };
+
+} // namespace
+
+
+bool KIWAY::hasLibraryPlayer( FACE_T aFace )
+{
+    for( FRAME_T frame : LIBRARY_FRAMES )
+    {
+        if( KifaceType( frame ) == aFace && GetPlayerFrame( frame ) )
+            return true;
+    }
+
+    return false;
+}
+
+
+bool KIWAY::IsLibraryPreloadWanted( FACE_T aFace )
+{
+    return !( m_ctl & KFCTL_CPP_PROJECT_SUITE ) || hasLibraryPlayer( aFace );
+}
+
+
 KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow* aParent )
 {
     // Since this will be called from python, cannot assume that code will
@@ -438,7 +472,19 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
             KIFACE* kiface = KiFACE( face_type );
 
             if( !kiface )
+            {
+                // KiFACE() reports a broken DSO only once, but every explicit open needs an answer
+                if( (unsigned) face_type < KIWAY_FACE_COUNT && m_kifaceLoadFailed[face_type] )
+                    wxLogError( _( "Application cannot start." ) );
+
                 return nullptr;
+            }
+
+            // The manager skips its preload while no editor is open, so the first editor of a face loads for all
+            // The schematic editor preloads for itself once its project is open
+            const bool preload = ( m_ctl & KFCTL_CPP_PROJECT_SUITE ) && aFrameType != FRAME_SCH
+                                 && std::ranges::find( LIBRARY_FRAMES, aFrameType ) != std::end( LIBRARY_FRAMES )
+                                 && !hasLibraryPlayer( face_type );
 
             frame = (KIWAY_PLAYER*) kiface->CreateKiWindow(
                                             aParent,    // Parent window of frame in modal mode,
@@ -449,7 +495,12 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
                                                         // were passed to KIFACE::OnKifaceStart()
                                             );
             if( frame )
+            {
                 m_playerFrameId[aFrameType].store( frame->GetId() );
+
+                if( preload )
+                    kiface->PreloadLibraries( this );
+            }
 
             return frame;
         }
@@ -482,13 +533,8 @@ bool KIWAY::PlayerClose( FRAME_T aFrameType, bool doForce )
     wxString msg = wxString::Format( "Closing window type %d", aFrameType );
     APP_MONITOR::AddNavigationBreadcrumb( msg, "kiway.playerclose" );
 
-    if( frame->NonUserClose( doForce ) )
-    {
-        m_playerFrameId[aFrameType] = wxID_NONE;
-        return true;
-    }
-
-    return false;
+    // A forced close that a blocking dialog refused still reports success, so ask whether the entry was cleared
+    return frame->NonUserClose( doForce ) && !GetPlayerFrame( aFrameType );
 }
 
 
@@ -772,6 +818,17 @@ int KIWAY::ProcessJob( KIWAY::FACE_T aFace, JOB* job, REPORTER* aReporter, PROGR
 {
     KIFACE* kiface = KiFACE( aFace );
 
+    if( !kiface )
+    {
+        if( aReporter )
+        {
+            aReporter->Report( wxString::Format( _( "Failed to load kiface library '%s'." ), dso_search_path( aFace ) ),
+                               RPT_SEVERITY_ERROR );
+        }
+
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
     return kiface->HandleJob( job, aReporter, aProgressReporter );
 }
 
@@ -780,7 +837,7 @@ bool KIWAY::ProcessJobConfigDialog( KIWAY::FACE_T aFace, JOB* aJob, wxWindow* aW
 {
     KIFACE* kiface = KiFACE( aFace );
 
-    return kiface->HandleJobConfig( aJob, aWindow );
+    return kiface && kiface->HandleJobConfig( aJob, aWindow );
 }
 
 
@@ -815,6 +872,14 @@ bool KIWAY::ProcessApiCloseDocument( KIWAY::FACE_T aFace, const KIFACE::DOCUMENT
     }
 
     return kiface->HandleApiCloseDocument( aSpec, aServer, aError );
+}
+
+
+bool KIWAY::ProcessApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest, std::string& aResponse )
+{
+    KIFACE* kiface = KiFACE( aFace );
+
+    return kiface && kiface->HandleApiRequest( aRequest, aResponse );
 }
 
 

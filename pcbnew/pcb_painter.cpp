@@ -140,6 +140,8 @@ PCB_RENDER_SETTINGS::PCB_RENDER_SETTINGS()
     SetGapLengthRatio( 3 );         // From ISO 128-2
 
     m_ForceShowFieldsWhenFPSelected = true;
+    m_PadClearance = true;
+    m_UseViaColorForNormalTHPadstacks = false;
 
     update();
 }
@@ -222,7 +224,7 @@ bool PCB_RENDER_SETTINGS::IsCanvasFadedLayer( int aLayer ) const
         return false;
 
     // These through-hole pads follow the via layer's colour and activity, not their own
-    if( IsPadCopperLayer( aLayer ) && pcbconfig() && pcbconfig()->m_Display.m_UseViaColorForNormalTHPadstacks )
+    if( IsPadCopperLayer( aLayer ) && m_UseViaColorForNormalTHPadstacks )
         return false;
 
     return true;
@@ -382,14 +384,13 @@ COLOR4D PCB_RENDER_SETTINGS::GetColor( const BOARD_ITEM* aItem, int aLayer ) con
     // Pad and via copper and clearance outlines take their color from the copper layer
     if( IsPadCopperLayer( aLayer ) )
     {
-        if( pcbconfig() && aItem && aItem->Type() == PCB_PAD_T )
+        if( aItem && aItem->Type() == PCB_PAD_T )
         {
             const PAD* pad = static_cast<const PAD*>( aItem );
 
             // Old-skool display for people who struggle with change
-            if( pcbconfig()->m_Display.m_UseViaColorForNormalTHPadstacks
-                    && pad->GetAttribute() == PAD_ATTRIB::PTH
-                    && pad->Padstack().Mode() == PADSTACK::MODE::NORMAL )
+            if( m_UseViaColorForNormalTHPadstacks && pad->GetAttribute() == PAD_ATTRIB::PTH
+                && pad->Padstack().Mode() == PADSTACK::MODE::NORMAL )
             {
                 aLayer = LAYER_VIA_HOLES;
             }
@@ -1365,6 +1366,50 @@ bool PCB_PAINTER::HasUniformColor( const VIEW_ITEM* aItem, int aLayer ) const
 }
 
 
+bool PCB_PAINTER::VisibleLayersChangeDrawing( const BOARD_ITEM* aItem, const LSET& aBefore, const LSET& aAfter )
+{
+    const BOARD* board = aItem->GetBoard();
+    const LSET   enabled = board ? board->GetEnabledLayers() : LSET::AllLayersMask();
+    const LSET   before = aBefore & enabled & aItem->GetLayerSet();
+    const LSET   after = aAfter & enabled & aItem->GetLayerSet();
+
+    if( before == after )
+        return false;
+
+    switch( aItem->Type() )
+    {
+    case PCB_VIA_T:
+    {
+        const PCB_VIA* via = static_cast<const PCB_VIA*>( aItem );
+        const LSET     copper = LSET::AllCuMask();
+
+        // Without visible copper GetColor() takes the via colour from its other visible layers
+        if( ( before & copper ).none() || ( after & copper ).none() )
+            return true;
+
+        // GetColor() shows the via in an active mask layer's colour
+        if( before.test( F_Mask ) != after.test( F_Mask ) || before.test( B_Mask ) != after.test( B_Mask ) )
+            return true;
+
+        // draw() skips the annular ring once the via flashes on no visible layer
+        return via->FlashLayer( aBefore & enabled ) != via->FlashLayer( aAfter & enabled );
+    }
+
+    case PCB_PAD_T:
+    {
+        // The locked shadow takes the largest expansion among the visible layers
+        const PAD*       pad = static_cast<const PAD*>( aItem );
+        const FOOTPRINT* parent = pad->GetParentFootprint();
+
+        return pad->IsLocked() || ( parent && parent->IsLocked() );
+    }
+
+    default:
+        return true;
+    }
+}
+
+
 bool PCB_PAINTER::zoneOutlineOnly( const ZONE* aZone ) const
 {
     return aZone->GetIsRuleArea()
@@ -1589,7 +1634,7 @@ void PCB_PAINTER::draw( const PCB_VIA* aVia, int aLayer )
     else if( ( aLayer == F_Mask && aVia->IsOnLayer( F_Mask ) )
              || ( aLayer == B_Mask && aVia->IsOnLayer( B_Mask ) ) )
     {
-        int margin = board ? board->GetDesignSettings().m_SolderMaskExpansion : 0;
+        int margin = aVia->GetSolderMaskExpansion();
 
         m_gal->SetIsFill( true );
         m_gal->SetIsStroke( false );
@@ -2179,14 +2224,14 @@ void PCB_PAINTER::draw( const PAD* aPad, int aLayer )
         if( !m_pcbSettings.IsPrinting() && aPad->GetDrillSize().x > 0 )
         {
             const VECTOR2I& holePos = slot->GetSeg().A;
-            const VECTOR2I& secDrill = aPad->GetSecondaryDrillSize();
-            const VECTOR2I& terDrill = aPad->GetTertiaryDrillSize();
+            const VECTOR2I& secondaryDrill = aPad->GetSecondaryDrillSize();
+            const VECTOR2I& tertiaryDrill = aPad->GetTertiaryDrillSize();
 
-            if( secDrill.x > 0 )
-                drawBackdrillIndicator( aPad, holePos, secDrill.x, aPad->GetSecondaryDrillEndLayer(), 0 );
+            if( secondaryDrill.x > 0 )
+                drawBackdrillIndicator( aPad, holePos, secondaryDrill.x, aPad->GetSecondaryDrillEndLayer(), 0 );
 
-            if( terDrill.x > 0 )
-                drawBackdrillIndicator( aPad, holePos, terDrill.x, aPad->GetTertiaryDrillEndLayer(), 1 );
+            if( tertiaryDrill.x > 0 )
+                drawBackdrillIndicator( aPad, holePos, tertiaryDrill.x, aPad->GetTertiaryDrillEndLayer(), 1 );
         }
 
         return;
@@ -2352,6 +2397,9 @@ void PCB_PAINTER::draw( const PAD* aPad, int aLayer )
 
             if( simpleShapes )
             {
+                if( IsSolderMaskLayer( aLayer ) )
+                    margin.x = margin.y = 0;
+
                 if( ( margin.x != margin.y && aPad->GetShape( pcbLayer ) != PAD_SHAPE::CUSTOM )
                     || ( aPad->GetShape( pcbLayer ) == PAD_SHAPE::ROUNDRECT
                          && ( margin.x < 0 || margin.y < 0 ) ) )
@@ -2554,9 +2602,7 @@ void PCB_PAINTER::draw( const PAD* aPad, int aLayer )
         drawPostMachiningIndicator( aPad, holePos, pcbLayer );
     }
 
-    if( IsClearanceLayer( aLayer )
-            && ( ( pcbconfig() && pcbconfig()->m_Display.m_PadClearance ) || !pcbconfig() )
-            && !m_pcbSettings.m_isPrinting )
+    if( IsClearanceLayer( aLayer ) && m_pcbSettings.m_PadClearance && !m_pcbSettings.m_isPrinting )
     {
         const PCB_LAYER_ID copperLayerForClearance = ToLAYER_ID( aLayer - LAYER_CLEARANCE_START );
 
@@ -3110,9 +3156,16 @@ void PCB_PAINTER::draw( const PCB_SHAPE* aShape, int aLayer )
                 chain.SetClosed( false );
 
                 if( outline_mode )
+                {
                     m_gal->DrawSegmentChain( chain, thickness );
+                }
                 else if( lineStyle == LINE_STYLE::SOLID )
+                {
+                    m_gal->SetIsFill( true );
+                    m_gal->SetIsStroke( false );
+
                     m_gal->DrawSegmentChain( chain, thickness );
+                }
             }
 
             break;

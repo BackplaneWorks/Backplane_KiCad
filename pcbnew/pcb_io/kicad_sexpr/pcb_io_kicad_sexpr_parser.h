@@ -381,7 +381,7 @@ private:
      * @throw IO_ERROR if the layer is not valid.
      * @throw PARSE_ERROR if the layer syntax is incorrect.
      */
-    PCB_LAYER_ID lookUpLayer( const LAYER_ID_MAP& aMap );
+    PCB_LAYER_ID lookUpLayer( const LAYER_ID_MAP& aMap, bool aAllowUndefined = false );
     LSET lookUpLayerSet( const LSET_MAP& aMap );
 
     /**
@@ -560,6 +560,7 @@ private:
     /// if resetting UUIDs, record new ones to update groups with.
     KIID_MAP            m_resetKIIDMap;
     std::set<KIID>      m_linkedZones;       ///< Zones read with a link set or anchor
+    std::set<KIID>      m_teardropUuids;     ///< UUIDs derived for teardrops, which the file omits
 
     bool                m_showLegacySegmentZoneWarning;
     bool                m_showLegacy5ZoneWarning;

@@ -55,8 +55,7 @@ void SYMBOL_EDIT_FRAME::doReCreateMenuBar()
     fileMenu->Add( SCH_ACTIONS::saveSymbolAs );
     fileMenu->Add( SCH_ACTIONS::saveSymbolCopyAs );
 
-    if( !IsSymbolFromSchematic() )
-        fileMenu->Add( ACTIONS::saveAll );
+    fileMenu->Add( ACTIONS::saveAll );
 
     fileMenu->Add( ACTIONS::revert );
 
@@ -78,6 +77,7 @@ void SYMBOL_EDIT_FRAME::doReCreateMenuBar()
     submenuExport->Add( SCH_ACTIONS::exportSymbol,      ACTION_MENU::NORMAL, _( "Symbol..." ) );
     submenuExport->Add( SCH_ACTIONS::exportSymbolView,  ACTION_MENU::NORMAL, _( "View as PNG..." ) );
     submenuExport->Add( SCH_ACTIONS::exportSymbolAsSVG, ACTION_MENU::NORMAL, _( "Symbol as SVG..." ) );
+    submenuExport->Add( ACTIONS::exportForOlderVersion, ACTION_MENU::NORMAL, _( "For Older KiCad Version..." ) );
     fileMenu->Add( submenuExport );
 
     fileMenu->AppendSeparator();

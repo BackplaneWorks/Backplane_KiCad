@@ -19,10 +19,6 @@ include_directories(
 set( KICAD_SRCS
     dialogs/dialog_destination.cpp
     dialogs/dialog_destination_base.cpp
-    dialogs/dialog_downgrade_report.cpp
-    dialogs/dialog_downgrade_report_base.cpp
-    dialogs/dialog_export_older_version.cpp
-    dialogs/dialog_export_older_version_base.cpp
     dialogs/dialog_archive_job_settings.cpp
     dialogs/dialog_archive_job_settings_base.cpp
     dialogs/dialog_copyfiles_job_settings.cpp
@@ -84,6 +80,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_export_gencad.cpp
     cli/command_pcb_export_specctra.cpp
     cli/command_pcb_export_hpgl.cpp
+    cli/command_pcb_export_hyperlynx.cpp
     cli/command_pcb_export_ipc2581.cpp
     cli/command_pcb_export_ipcd356.cpp
     cli/command_pcb_export_idf.cpp
@@ -103,6 +100,7 @@ set( KICAD_CLI_SRCS
     cli/command_import.cpp
     cli/command_fp_export_svg.cpp
     cli/command_fp_upgrade.cpp
+    cli/command_fp_downgrade.cpp
     cli/command_sch_upgrade.cpp
     cli/command_sch_downgrade.cpp
     cli/command_sch_export_pythonbom.cpp
@@ -111,6 +109,7 @@ set( KICAD_CLI_SRCS
     cli/command_sch_erc.cpp
     cli/command_sym_export_svg.cpp
     cli/command_sym_upgrade.cpp
+    cli/command_sym_downgrade.cpp
     cli/command_gerber_info.cpp
     cli/command_gerber_convert_png.cpp
     cli/command_gerber_diff.cpp

@@ -341,6 +341,9 @@ protected:
     /// @return the file contents as loaded, before migration and parameter storage
     const nlohmann::json& originalJson() const;
 
+    /// Drop a key no parameter owns any more, from memory and from what the next save writes back.
+    void eraseKey( const std::string& aPath );
+
     /**
      * Registers a migration from one schema version to another.  If the schema version in the file
      * loaded from disk is less than the schema version of the JSON_SETTINGS class, migration
@@ -466,6 +469,12 @@ protected:
 
     /// Whether or not to delete legacy file after migration
     bool m_deleteLegacyAfterMigration;
+
+    /**
+     * Whether migration and default fill may write the file by themselves.  When false, they
+     * reach the file only with the next real change.  Nested settings inherit it from the parent.
+     */
+    bool m_writeImplicitly;
 
     /// Whether or not to set parameters to their default value if missing from JSON on Load()
     bool m_resetParamsIfMissing;

@@ -121,7 +121,7 @@ public:
 
     void SetNetChainName( const wxString& aValue )
     {
-        m_column_changed[COLUMN_NET_CHAIN] |= ( m_netChainName != aValue );
+        m_column_changed[COLUMN_NET_CHAIN] |= static_cast<int>( m_netChainName != aValue );
         m_netChainName = aValue;
     }
 
@@ -848,6 +848,7 @@ public:
         // BeforeReset() drives the canceller, dropping any deferred EnsureVisible before the
         // clear frees items it may point at.
         BeforeReset();
+        m_custom_group_map.clear();
         m_items.clear();
         AfterReset();
     }

@@ -26,6 +26,9 @@
  *        (locale handling)
  */
 
+#include <wx/app.h>
+#include <wx/dialog.h>
+#include <wx/eventfilter.h>
 #include <wx/html/htmlwin.h>
 #include <wx/fs_zip.h>
 #include <wx/dir.h>
@@ -42,9 +45,15 @@
 #include <api/api_plugin_manager.h>
 #include <api/api_server.h>
 #include <api/python_manager.h>
+#include <mdw/client/mdw_client.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <mdw/client/mdw_op.h>
+#include <mdw/client/mdw_revision_copy.h>
+#include <mdw/mdw_framework.h>
 #include <app_monitor.h>
 #include <backplane_embed.h>
 #include <background_jobs_monitor.h>
+#include <bitmap_store.h>
 #include <bitmaps.h>
 #include <build_version.h>
 #include <common.h>
@@ -53,6 +62,7 @@
 #include <core/arraydim.h>
 #include <id.h>
 #include <kicad_curl/kicad_curl.h>
+#include <kiplatform/app.h>
 #include <kiplatform/policy.h>
 #include <libraries/library_manager.h>
 #include <macros.h>
@@ -61,6 +71,7 @@
 #include <pgm_base.h>
 #include <design_block_library_adapter.h>
 #include <policy_keys.h>
+#include <scoped_set_reset.h>
 #include <settings/common_settings.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
@@ -69,6 +80,7 @@
 #include <trace_helpers.h>
 
 #include <widgets/kistatusbar.h>
+#include <widgets/mdw_member_index.h>
 #include <widgets/wx_splash.h>
 
 #ifdef _MSC_VER
@@ -154,6 +166,7 @@ PGM_BASE::PGM_BASE()
     m_locale = nullptr;
     m_Printing = false;
     m_Quitting = false;
+    m_sessionEnding = false;
     m_argcUtf8 = 0;
     m_argvUtf8 = nullptr;
     m_splash = nullptr;
@@ -187,11 +200,15 @@ void PGM_BASE::Destroy()
     // The preload reads the design block libraries, so it has to stop before they go
     if( m_libraryPreloadReturn.valid() )
     {
-        if( m_libraryPreloadInProgress.load() )
+        if( m_libraryPreloadGate.IsRunning() )
             m_libraryPreloadAbort.store( true );
 
         m_libraryPreloadReturn.wait();
     }
+
+    // Freeing thousands of cached libraries one item at a time would hold up the exit for seconds
+    if( m_library_manager )
+        m_library_manager->LeakCachesAtExit();
 
     // Clean up library IO plugins before static destruction
     m_library_manager.reset();
@@ -221,6 +238,9 @@ void PGM_BASE::Destroy()
 void PGM_BASE::ExitIfTeardownUnsafe()
 {
     ExitFastIfAccessWorkerAbandoned( m_runResult );
+
+    if( m_mdw_abandoned || MdwRevisionSweepRunning() )
+        KIPLATFORM::APP::TerminateWithCode( m_runResult );
 }
 
 
@@ -228,6 +248,168 @@ wxApp& PGM_BASE::App()
 {
     wxASSERT( wxTheApp );
     return *wxTheApp;
+}
+
+
+MDW_FRAMEWORK* PGM_BASE::MdwFrameworkOrNull() const
+{
+    // Setup builds the framework while integration is off, so being built does not make it on
+    return m_mdw_enabled.load() ? m_mdw_live.load() : nullptr;
+}
+
+
+void PGM_BASE::SetMdwEnabled( bool aEnabled )
+{
+    m_mdw_enabled.store( aEnabled );
+
+    // Another process's client workers serve its team libraries, and nothing there would restart them
+    if( !m_mdw_host )
+        return;
+
+    if( aEnabled )
+        StartMdwFramework();
+    else
+        stopMdwFramework();
+}
+
+
+void PGM_BASE::HostMdwFramework()
+{
+    m_mdw_host = true;
+
+    if( MdwEnabled() )
+    {
+        StartMdwFramework();
+        MDW_SETUP::SweepDeadCopies();
+    }
+}
+
+
+MDW_FRAMEWORK* PGM_BASE::StartMdwFramework()
+{
+    // Setup may start it from a pool thread while the client worker reads it
+    std::lock_guard<std::mutex> lock( m_mdw_mutex );
+
+    // A stop in progress would close the new framework's client workers under it
+    if( !m_mdw_framework && m_mdw_host && !m_mdw_stopping )
+    {
+        // A program that stopped its workers takes client work again only once it has a framework anew
+        MdwStartWorkers();
+        m_mdw_framework = std::make_unique<MDW_FRAMEWORK>();
+        MDW_CLIENT::Get().Listen( *m_mdw_framework );
+
+        // A 5 s reap check, not a round trip. A respawned backend gets 8 s to handshake once the
+        // restart policy's backoff has been waited out
+        m_mdw_framework->WatchBackends( 5000, 8000 );
+        m_mdw_live.store( m_mdw_framework.get() );
+    }
+
+    return m_mdw_framework.get();
+}
+
+
+MDW_FRAMEWORK_LEASE PGM_BASE::LeaseMdwFramework( bool aGated )
+{
+    MDW_FRAMEWORK_LEASE lease;
+
+    if( aGated && !MdwFrameworkOrNull() )
+        return lease;
+
+    std::lock_guard<std::mutex> lock( m_mdw_mutex );
+
+    if( MDW_FRAMEWORK* framework = m_mdw_live.load() )
+    {
+        ++m_mdw_leases;
+        lease.m_pgm = this;
+        lease.m_framework = framework;
+    }
+
+    return lease;
+}
+
+
+MDW_FRAMEWORK_LEASE::MDW_FRAMEWORK_LEASE( MDW_FRAMEWORK_LEASE&& aOther ) noexcept :
+        m_pgm( std::exchange( aOther.m_pgm, nullptr ) ),
+        m_framework( std::exchange( aOther.m_framework, nullptr ) )
+{
+}
+
+
+MDW_FRAMEWORK_LEASE::~MDW_FRAMEWORK_LEASE()
+{
+    if( !m_pgm )
+        return;
+
+    std::lock_guard<std::mutex> lock( m_pgm->m_mdw_mutex );
+
+    if( --m_pgm->m_mdw_leases == 0 )
+        m_pgm->m_mdw_drained.notify_all();
+}
+
+
+void PGM_BASE::DestroyMdwFramework()
+{
+    MDW_MEMBER_INDEX::Shutdown();
+
+    {
+        std::lock_guard<std::mutex> lock( m_mdw_mutex );
+        m_mdw_host = false;
+    }
+
+    stopMdwFramework();
+}
+
+
+void PGM_BASE::stopMdwFramework()
+{
+    std::unique_ptr<MDW_FRAMEWORK> framework;
+
+    {
+        std::lock_guard<std::mutex> lock( m_mdw_mutex );
+        m_mdw_live.store( nullptr );
+        m_mdw_stopping = true;
+        framework = std::move( m_mdw_framework );
+    }
+
+    // Stopping the backends first fails the calls leaseholders wait on, and a framework leaked below has none
+    if( framework )
+        framework->Shutdown();
+
+    // Client workers resolve sources through the framework, so none may run past it
+    bool stopped = MdwStopWorkers( std::chrono::seconds( 5 ) );
+
+    bool abandoned = false;
+
+    {
+        std::lock_guard<std::mutex> lock( m_mdw_mutex );
+        abandoned = m_mdw_abandoned;
+    }
+
+    // A worker left running may still commit a copy. A sweep that outlives its wait abandons no worker, since
+    // ExitIfTeardownUnsafe() checks it at exit
+    if( stopped && !abandoned )
+        MdwSweepRevisionCopies( std::chrono::seconds( 5 ) );
+
+    // Destroyed unlocked, since its worker may still ask for it while it joins
+    {
+        std::unique_lock<std::mutex> lock( m_mdw_mutex );
+
+        // A lease held by a thread stuck behind the UI never returns, so its framework is left to a fast exit
+        if( !m_mdw_drained.wait_for( lock, std::chrono::seconds( 5 ),
+                                     [this]()
+                                     {
+                                         return m_mdw_leases == 0;
+                                     } ) )
+        {
+            MDW_FRAMEWORK* leaked = framework.release();
+            wxLogTrace( traceMdw, wxS( "Workspace framework %p still leased at shutdown" ), leaked );
+            stopped = false;
+        }
+
+        // A stop that left a thread running keeps the exit fast, whatever later stops manage
+        m_mdw_abandoned = m_mdw_abandoned || !stopped;
+        m_mdw_stopping = false;
+    }
 }
 
 
@@ -536,6 +718,27 @@ bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
     if( ADVANCED_CFG::GetCfg().m_UpdateUIEventInterval != 0 )
         wxUpdateUIEvent::SetUpdateInterval( ADVANCED_CFG::GetCfg().m_UpdateUIEventInterval );
 
+#if defined( __WXMSW__ ) || defined( __WXOSX__ )
+    // wx ends a session by closing the top window with an ordinary close event. Calling wx's handler
+    // here instead of Skip() keeps that close inside the flag's scope
+    if( !aHeadless )
+    {
+        App().Bind( wxEVT_QUERY_END_SESSION,
+                    [this]( wxCloseEvent& aEvent )
+                    {
+                        SCOPED_SET_RESET<bool> sessionEnding( m_sessionEnding, true );
+                        App().OnQueryEndSession( aEvent );
+                    } );
+
+        App().Bind( wxEVT_END_SESSION,
+                    [this]( wxCloseEvent& aEvent )
+                    {
+                        SCOPED_SET_RESET<bool> sessionEnding( m_sessionEnding, true );
+                        App().OnEndSession( aEvent );
+                    } );
+    }
+#endif
+
     // Now the application can safely start, show the splash screen
     if( !aHeadless && !startingEmbedded )
         ShowSplash();
@@ -547,6 +750,7 @@ bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
 void PGM_BASE::loadCommonSettings()
 {
     m_text_editor = GetCommonSettings()->m_System.text_editor;
+    m_mdw_enabled.store( GetCommonSettings()->m_Workspace.enable_integration );
 
     for( const std::pair<wxString, ENV_VAR_ITEM> it : GetCommonSettings()->m_Env.vars )
     {
@@ -771,8 +975,9 @@ void PGM_BASE::SetLanguagePath()
 
     if( PATHS::RunningFromBuildDir() )
     {
-        wxFileName fn( Pgm().GetExecutablePath() );
-        fn.RemoveLastDir();
+        // On macOS the executable path is the .app bundle, not the build root.
+        wxFileName fn;
+        fn.AssignDir( PATHS::GetStockDataPath( true ) );
         fn.AppendDir( wxT( "translation" ) );
         wxLocale::AddCatalogLookupPathPrefix( fn.GetPath() );
     }
@@ -928,7 +1133,8 @@ void PGM_BASE::WritePdfBrowserInfos()
 
 void PGM_BASE::PreloadDesignBlockLibraries( KIWAY* aKiway )
 {
-    if( m_libraryPreloadInProgress.load() )
+    // A request while a preload runs makes it load again, so rows added since it started still load
+    if( !m_libraryPreloadGate.Enter() )
         return;
 
     m_libraryPreloadBackgroundJob =
@@ -940,10 +1146,14 @@ void PGM_BASE::PreloadDesignBlockLibraries( KIWAY* aKiway )
             // A task that starts after its cancel must not reach the project that is going away
             if( m_libraryPreloadAbort.load() )
             {
-                m_libraryPreloadAbort.store( false );
-                Pgm().GetBackgroundJobMonitor().Remove( m_libraryPreloadBackgroundJob );
-                m_libraryPreloadBackgroundJob.reset();
-                m_libraryPreloadInProgress.store( false );
+                m_libraryPreloadGate.Again( true,
+                        [this]()
+                        {
+                            m_libraryPreloadAbort.store( false );
+                            Pgm().GetBackgroundJobMonitor().Remove( m_libraryPreloadBackgroundJob );
+                            m_libraryPreloadBackgroundJob.reset();
+                        } );
+
                 return;
             }
 
@@ -951,21 +1161,27 @@ void PGM_BASE::PreloadDesignBlockLibraries( KIWAY* aKiway )
                     m_libraryPreloadBackgroundJob->m_reporter;
 
             DESIGN_BLOCK_LIBRARY_ADAPTER* adapter = aKiway->Prj().DesignBlockLibs();
+            bool                          aborted = false;
 
-            reporter->Report( _( "Loading Design Block Libraries" ) );
-            adapter->RunPreload( *reporter, m_libraryPreloadAbort );
+            auto finish =
+                    [&]()
+                    {
+                        Pgm().GetBackgroundJobMonitor().Remove( m_libraryPreloadBackgroundJob );
+                        m_libraryPreloadBackgroundJob.reset();
 
-            Pgm().GetBackgroundJobMonitor().Remove( m_libraryPreloadBackgroundJob );
-            m_libraryPreloadBackgroundJob.reset();
-            m_libraryPreloadInProgress.store( false );
+                        std::string payload = "";
+                        aKiway->ExpressMail( FRAME_SCH, MAIL_RELOAD_LIB, payload, nullptr, true );
+                        aKiway->ExpressMail( FRAME_PCB_EDITOR, MAIL_RELOAD_LIB, payload, nullptr, true );
+                    };
 
-            std::string payload = "";
-            aKiway->ExpressMail( FRAME_SCH, MAIL_RELOAD_LIB, payload, nullptr, true );
-            aKiway->ExpressMail( FRAME_PCB_EDITOR, MAIL_RELOAD_LIB, payload, nullptr, true );
+            do
+            {
+                reporter->Report( _( "Loading Design Block Libraries" ) );
+                aborted = !adapter->RunPreload( *reporter, m_libraryPreloadAbort );
+            } while( m_libraryPreloadGate.Again( aborted, finish ) );
         };
 
     // The preload waits on loads it queues on the pool, so it must not hold a pool thread itself
-    m_libraryPreloadInProgress.store( true );
     m_libraryPreloadReturn = std::async( std::launch::async, preload );
 }
 
@@ -1057,6 +1273,40 @@ void PGM_BASE::ClearLibraryLoadMessages()
         if( statusBar )
             statusBar->ClearWarningMessages( "load" );
     }
+}
+
+
+int PGM_BASE::FilterAppEvent( wxEvent& aEvent )
+{
+    // Windows hear a theme switch in no set order, and each reloads its icons from the store
+    if( aEvent.GetEventType() == wxEVT_SYS_COLOUR_CHANGED )
+        GetBitmapStore()->ThemeChanged();
+
+    if( aEvent.GetEventType() == wxEVT_SHOW )
+    {
+        wxShowEvent& event = static_cast<wxShowEvent&>( aEvent );
+        wxDialog*    dialog = dynamic_cast<wxDialog*>( event.GetEventObject() );
+
+        if( dialog )
+        {
+            if( event.IsShown() && dialog->IsModal() )
+            {
+                m_ModalDialogs.push_back( dialog );
+            }
+            // Under GTK, sometimes the modal flag is cleared before hiding
+            else if( !event.IsShown() && !m_ModalDialogs.empty() )
+            {
+                // If we close the expected dialog, remove it from our stack
+                if( m_ModalDialogs.back() == dialog )
+                    m_ModalDialogs.pop_back();
+                // If an out-of-order, remove all dialogs added after the closed one
+                else if( auto it = std::ranges::find( m_ModalDialogs, dialog ); it != m_ModalDialogs.end() )
+                    m_ModalDialogs.erase( it, m_ModalDialogs.end() );
+            }
+        }
+    }
+
+    return wxEventFilter::Event_Skip;
 }
 
 

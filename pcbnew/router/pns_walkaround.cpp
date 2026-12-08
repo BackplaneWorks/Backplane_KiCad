@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 
@@ -34,6 +35,12 @@
 
 
 namespace PNS {
+
+// Margin clusters stay under about 1500 items on dense boards, while a joined BGA field passes 6000
+static constexpr size_t MaxMarginClusterItems = 2048;
+
+// A negative override hands collision checks back to the rule clearance
+static constexpr int RuleClearanceOverride = -1;
 
 void WALKAROUND::SetCollisionFilter( COLLISION_FILTER_FUNC aFilter )
 {
@@ -74,6 +81,8 @@ NODE::OPT_OBSTACLE WALKAROUND::nearestObstacle( const LINE& aPath )
     }
 
     opts.m_useClearanceEpsilon = false;
+    // Allow for integer rounding in walkaround hulls
+    opts.m_hullRoundingTolerance = HULL_ROUNDING_TOLERANCE_IU;
     
     return m_world->NearestObstacle( &aPath, opts );
 }
@@ -152,7 +161,41 @@ bool WALKAROUND::singleStep()
 
         if( m_useClustering )
         {
-            pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(), clusterMargin );
+            // In dense pad fields the margin joins whole BGAs into one cluster, and walking its
+            // thousands of hulls on every step freezes routing. Rule clearance keeps them local
+            ROUTER::CLUSTER_OVERFLOW_SET& sessionOverflows = Router()->ClusterOverflowCache();
+            const auto overflowKey = std::make_tuple( static_cast<const ITEM*>( obstacle->m_item ), line.Layer(),
+                                                      line.Net(), clusterMargin );
+            bool       overflows = sessionOverflows.count( overflowKey ) || m_overflowObstacles.count( overflowKey );
+
+            if( !overflows )
+            {
+                pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(),
+                                                             clusterMargin, MaxMarginClusterItems );
+
+                if( pendingClusters[ i ].m_truncated )
+                {
+                    NODE* root = Router()->GetWorld();
+                    auto  inRoot = [root]( const ITEM* aItem )
+                    {
+                        return aItem->BelongsTo( root );
+                    };
+
+                    // An overflow reached through branch items, such as a dragged track, ends with this run
+                    bool rootOnly = inRoot( obstacle->m_item )
+                                    && std::all_of( pendingClusters[i].m_items.begin(),
+                                                    pendingClusters[i].m_items.end(), inRoot );
+
+                    overflows = true;
+                    ( rootOnly ? sessionOverflows : m_overflowObstacles ).insert( overflowKey );
+                }
+            }
+
+            if( overflows )
+            {
+                pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(),
+                                                             RuleClearanceOverride );
+            }
         }
         else
         {
@@ -366,6 +409,7 @@ const WALKAROUND::RESULT WALKAROUND::Route( const LINE& aInitialPath )
     start( aInitialPath );
 
     m_processedItems.clear();
+    m_overflowObstacles.clear();
 
     PNS_DBG( Dbg(), AddItem, &aInitialPath, WHITE, 10000, wxT( "initial-path" ) );
 

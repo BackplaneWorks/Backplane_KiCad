@@ -36,11 +36,13 @@
 #include <lib_symbol_library_manager.h>
 #include <symbol_tree_pane.h>
 #include <project/project_file.h>
+#include <widgets/mdw_member_index.h>
 #include <richio.h>
 #include <widgets/lib_tree.h>
 #include <sch_io/kicad_legacy/sch_io_kicad_legacy.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <dialogs/dialog_lib_new_symbol.h>
+#include <dialogs/dialog_library_source_setup.h>
 #include <eda_list_dialog.h>
 #include <set>
 #include <wx/clipbrd.h>
@@ -55,6 +57,7 @@
 #include <widgets/symbol_library_save_as_filedlg_hook.h>
 #include <io/kicad/kicad_io_utils.h>
 #include <libraries/symbol_library_adapter.h>
+#include <mdw/client/mdw_library_sources.h>
 
 
 void SYMBOL_EDIT_FRAME::UpdateTitle()
@@ -80,6 +83,12 @@ bool SYMBOL_EDIT_FRAME::saveCurrentSymbol()
             {
                 schframe->SaveSymbolToSchematic( *m_symbol, m_schematicSymbolUUID );
                 GetScreen()->SetContentModified( false );
+
+                if( int idx = m_activeTab ? m_tabsPanel->FindTab( m_activeTab->GetTabKey() ) : -1; idx >= 0 )
+                {
+                    m_tabsPanel->MarkModified( idx, false );
+                }
+
                 return true;
             }
         }
@@ -143,9 +152,9 @@ bool SYMBOL_EDIT_FRAME::LoadSymbol( const LIB_ID& aLibId, int aUnit, int aBodySt
                 wxString msg;
 
                 msg.Printf( _( "Error loading symbol %s from library '%s'." ),
-                            aLibId.GetUniStringLibId(),
-                            aLibId.GetUniStringLibItemName() );
-                DisplayErrorMessage( this, msg, ioe.What() );
+                            aLibId.GetUniStringLibItemName(),
+                            aLibId.GetUniStringLibNickname() );
+                DisplayErrorMessage( this, msg, ioe.Problem() );
                 return false;
             }
         }
@@ -198,11 +207,23 @@ void SYMBOL_EDIT_FRAME::centerItemIdleHandler( wxIdleEvent& aEvent )
 bool SYMBOL_EDIT_FRAME::LoadSymbolFromLib( const wxString& aLibName, const wxString& aSymbolName, int aUnit,
                                            int aBodyStyle )
 {
-    LIB_SYMBOL* symbol = nullptr;
+    LIB_SYMBOL*                        symbol = nullptr;
+    std::optional<SYMBOL_AVAILABILITY> buffered = m_libMgr->BufferAvailability( aSymbolName, aLibName );
+
+    // Reading a renamed or deleted name back from the file makes a second buffer, which the save then keeps
+    if( buffered == SYMBOL_AVAILABILITY::RENAMED_OR_DELETED )
+    {
+        reportSymbolRenamedOrDeleted( LIB_ID( aLibName, aSymbolName ) );
+        return false;
+    }
 
     try
     {
-        symbol = PROJECT_SCH::SymbolLibAdapter( &Prj() )->LoadSymbol( aLibName, aSymbolName );
+        // An unsaved rename is only in its buffer
+        if( buffered == SYMBOL_AVAILABILITY::BUFFERED )
+            symbol = m_libMgr->GetBufferedSymbol( aSymbolName, aLibName );
+        else
+            symbol = PROJECT_SCH::SymbolLibAdapter( &Prj() )->LoadSymbol( aLibName, aSymbolName );
     }
     catch( const IO_ERROR& ioe )
     {
@@ -211,7 +232,7 @@ bool SYMBOL_EDIT_FRAME::LoadSymbolFromLib( const wxString& aLibName, const wxStr
         msg.Printf( _( "Error loading symbol %s from library '%s'." ),
                     UnescapeString( aSymbolName ),
                     UnescapeString( aLibName ) );
-        DisplayErrorMessage( this, msg, ioe.What() );
+        DisplayErrorMessage( this, msg, ioe.Problem() );
         return false;
     }
 
@@ -247,15 +268,19 @@ bool SYMBOL_EDIT_FRAME::LoadOneLibrarySymbol( LIB_SYMBOL* aEntry, const wxString
         rebuildMenuAndToolbar = true;
 
     LIB_SYMBOL* lib_symbol = m_libMgr->GetBufferedSymbol( aEntry->GetName(), aLibrary );
-    wxCHECK( lib_symbol, false );
 
-    m_unit = aUnit > 0 ? aUnit : 1;
-    m_bodyStyle = aBodyStyle > 0 ? aBodyStyle : 1;
+    // GetBufferedSymbol has already reported why
+    if( !lib_symbol )
+        return false;
+
+    // Activating the tab installs these, the outgoing tab must first save the frame's own
+    const int unit = aUnit > 0 ? aUnit : 1;
+    const int bodyStyle = aBodyStyle > 0 ? aBodyStyle : 1;
 
     // Open as a preview tab that the next library-open reuses until the symbol is edited.
     bool                       wasCreated = false;
     SYMBOL_EDITOR_TAB_CONTEXT* ctx = findOrCreateSymbolTab( aLibrary, lib_symbol->GetName(),
-                                                            m_unit, m_bodyStyle, true,
+                                                            unit, bodyStyle, true,
                                                             &wasCreated );
     wxCHECK( ctx, false );
 
@@ -293,6 +318,10 @@ bool SYMBOL_EDIT_FRAME::LoadOneLibrarySymbol( LIB_SYMBOL* aEntry, const wxString
 void SYMBOL_EDIT_FRAME::SaveAll()
 {
     saveAllLibraries( false );
+
+    // A symbol from the schematic has no library buffer, so saveAllLibraries cannot reach it.
+    saveSchematicInstanceTabs();
+
     m_treePane->GetLibTree()->RefreshLibTree();
 }
 
@@ -325,6 +354,9 @@ void SYMBOL_EDIT_FRAME::CreateNewSymbol( const wxString& aInheritFrom )
 
                 if( !lib.empty() && m_libMgr->SymbolNameInUse( newName, lib ) )
                 {
+                    if( RefuseReleasedChange( lib, newName ) )
+                        return false;
+
                     wxString msg;
 
                     msg.Printf( _( "Symbol '%s' already exists in library '%s'." ),
@@ -699,7 +731,7 @@ public:
                 LIB_SYMBOL* newParent = m_libMgr.GetSymbol( newNames.back(), aNewLibName );
 
                 // We should have stored this already, why didn't we get it back?
-                wxASSERT( newParent );
+                wxCHECK( newParent, false );
                 new_symbol.SetParent( newParent );
 
                 // Keep the recorded parent name in sync with the (possibly renamed) buffered
@@ -954,6 +986,12 @@ void SYMBOL_EDIT_FRAME::saveSymbolCopyAs( bool aOpenCopy )
 
                 const std::vector<wxString> conflicts =
                         CheckForParentalChainConflicts( *m_libMgr, *symbol, flattenSymbol, newName, newLib );
+
+                for( const wxString& conflict : conflicts )
+                {
+                    if( RefuseReleasedChange( newLib, conflict ) )
+                        return wxID_CANCEL;
+                }
 
                 if( conflicts.size() == 1 && conflicts.front() == newName )
                 {
@@ -1287,6 +1325,20 @@ void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
         if( removedWithBase.count( libId ) )
             continue;
 
+        wxArrayString derived;
+        m_libMgr->GetDerivedSymbolNames( libId.GetLibItemName(), libId.GetLibNickname(), derived );
+
+        // Deleting a base deletes what derives from it, so none of them may be released
+        if( RefuseReleasedChange( libId.GetLibNickname(), libId.GetLibItemName() )
+            || std::any_of( derived.begin(), derived.end(),
+                            [&]( const wxString& aName )
+                            {
+                                return RefuseReleasedChange( libId.GetLibNickname(), aName );
+                            } ) )
+        {
+            continue;
+        }
+
         if( m_libMgr->IsSymbolModified( libId.GetLibItemName(), libId.GetLibNickname() )
             && !IsOK( this, wxString::Format( _( "The symbol '%s' has been modified.\n"
                                                  "Do you want to remove it from the library?" ),
@@ -1295,9 +1347,7 @@ void SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary()
             continue;
         }
 
-        wxArrayString derived;
-
-        if( m_libMgr->GetDerivedSymbolNames( libId.GetLibItemName(), libId.GetLibNickname(), derived ) > 0 )
+        if( !derived.empty() )
         {
             wxString msg = _( "Deleting a base symbol will delete all symbols derived from it.\n\n" );
 
@@ -1447,37 +1497,22 @@ void SYMBOL_EDIT_FRAME::Revert( LIB_ID& aTarget, bool aConfirm )
     // Empty if this is the library itself that is selected.
     const wxString& symbolName = aTarget.GetLibItemName();
 
+    if( libName.IsEmpty() )
+        return;
+
     wxString msg = wxString::Format( _( "Revert '%s' to last version saved?" ),
                                      symbolName.IsEmpty() ? libName : symbolName );
 
     if( aConfirm && !ConfirmRevertDialog( this, msg ) )
         return;
 
-    bool reload_currentSymbol = false;
-    wxString curr_symbolName = symbolName;
+    // A refused revert must not close the tabs and their undo history first
+    if( !symbolName.IsEmpty() && !m_libMgr->CanRevertSymbol( aTarget, true ) )
+        return;
 
-    if( GetCurSymbol() )
-    {
-        // the library itself is reverted: the current symbol will be reloaded only if it is
-        // owned by this library
-        if( symbolName.IsEmpty() )
-        {
-            LIB_ID curr_libId = GetCurSymbol()->GetLibId();
-            reload_currentSymbol = libName == curr_libId.GetLibNickname().wx_str();
-
-            if( reload_currentSymbol )
-                curr_symbolName = curr_libId.GetUniStringLibItemName();
-        }
-        else
-        {
-            reload_currentSymbol = IsCurrentSymbol( aTarget );
-        }
-    }
-
-    int unit = m_unit;
-
-    if( reload_currentSymbol )
-        emptyScreen();
+    // Other tabs may hold unsaved edits, so close only the reverted ones
+    int          unit = m_unit;
+    const LIB_ID active = closeLibraryTabs( libName, symbolName );
 
     if( symbolName.IsEmpty() )
     {
@@ -1485,14 +1520,25 @@ void SYMBOL_EDIT_FRAME::Revert( LIB_ID& aTarget, bool aConfirm )
     }
     else
     {
-        aTarget = m_libMgr->RevertSymbol( aTarget );
+        aTarget = m_libMgr->RevertSymbol( aTarget, true );
 
         m_treePane->GetLibTree()->SelectLibId( aTarget );
-        m_libMgr->ClearSymbolModified( aTarget.GetLibItemName(), aTarget.GetLibNickname() );
     }
 
-    if( reload_currentSymbol && m_libMgr->SymbolExists( curr_symbolName, libName ) )
-        LoadSymbol( curr_symbolName, libName, unit );
+    // A derived symbol still shown draws its parent's items, which the revert just replaced
+    if( m_symbol && m_symbol->IsDerived() )
+    {
+        m_symbol->ClearCaches();
+        RebuildSymbolUnitAndBodyStyleLists();
+        RebuildView();
+    }
+
+    // A reverted rename brings the symbol back under its old name
+    const wxString reload = symbolName.IsEmpty() ? active.GetUniStringLibItemName()
+                                                 : aTarget.GetUniStringLibItemName();
+
+    if( !active.GetLibItemName().empty() && m_libMgr->SymbolExists( reload, libName ) )
+        LoadSymbol( reload, libName, unit );
 
     m_treePane->Refresh();
 }
@@ -1502,9 +1548,57 @@ void SYMBOL_EDIT_FRAME::RevertAll()
 {
     wxCHECK_RET( m_libMgr, "Library manager object not created." );
 
+    // Every library buffer is restored in place, so no library tab may keep its working copy
+    int          unit = m_unit;
+    const LIB_ID active = closeLibraryTabs( wxEmptyString, wxEmptyString );
+
     LIB_ID target = GetTargetLibId();
     Revert( target, false );
     m_libMgr->RevertAll();
+
+    if( m_libMgr->SymbolExists( active.GetUniStringLibItemName(), active.GetUniStringLibNickname() ) )
+        LoadSymbol( active.GetUniStringLibItemName(), active.GetUniStringLibNickname(), unit );
+}
+
+
+LIB_ID SYMBOL_EDIT_FRAME::closeLibraryTabs( const wxString& aLibrary, const wxString& aSymbol )
+{
+    const wxString      activeKey = m_activeTab ? m_activeTab->GetTabKey() : wxString();
+    std::vector<LIB_ID> tabs;
+
+    // Reactivating a tab restores its stored unit and body style, which lag the frame's
+    if( m_activeTab )
+    {
+        m_activeTab->SetUnit( m_unit );
+        m_activeTab->SetBodyStyle( m_bodyStyle );
+    }
+    LIB_ID              active;
+
+    for( const std::unique_ptr<SYMBOL_EDITOR_TAB_CONTEXT>& ctx : m_tabContexts )
+    {
+        if( ctx->IsTransient() )
+            continue;
+
+        if( !aLibrary.IsEmpty() && ctx->GetLibrary() != aLibrary )
+            continue;
+
+        if( !aSymbol.IsEmpty() && ctx->GetName() != aSymbol )
+            continue;
+
+        tabs.emplace_back( ctx->GetLibrary(), ctx->GetName() );
+
+        if( ctx.get() == m_activeTab )
+            active = tabs.back();
+    }
+
+    for( const LIB_ID& tab : tabs )
+        closeSymbolTab( tab );
+
+    // Closing an inactive tab selects its neighbour, so return to the tab that was active
+    if( int activeIdx = m_tabsPanel->FindTab( activeKey ); activeIdx >= 0 )
+        m_tabsPanel->SelectTab( activeIdx );
+
+    return active;
 }
 
 
@@ -1562,11 +1656,19 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
         return false;
     }
 
-    bool newPackedLibrary = ( ( aSaveType == SAVE_LIBRARY_AS::ORIGINAL ) && wxFileName::FileExists( aLibrary ) ) ||
-                            ( aSaveType == SAVE_LIBRARY_AS::PACKED );
+    bool sourceIsUnpacked = false;
 
-    bool newUnpackedLibrary = ( ( aSaveType == SAVE_LIBRARY_AS::ORIGINAL ) && wxFileName::DirExists( aLibrary ) ) ||
-                              ( aSaveType == SAVE_LIBRARY_AS::UNPACKED );
+    if( aSaveType == SAVE_LIBRARY_AS::NEW )
+    {
+        if( std::optional<LIBRARY_TABLE_ROW*> optRow = adapter->GetRow( aLibrary ) )
+            sourceIsUnpacked = wxFileName::DirExists( LIBRARY_MANAGER::GetFullURI( *optRow, true ) );
+    }
+
+    bool newPackedLibrary = ( aSaveType == SAVE_LIBRARY_AS::NEW && !sourceIsUnpacked )
+                            || aSaveType == SAVE_LIBRARY_AS::PACKED;
+
+    bool newUnpackedLibrary = ( aSaveType == SAVE_LIBRARY_AS::NEW && sourceIsUnpacked )
+                              || aSaveType == SAVE_LIBRARY_AS::UNPACKED;
 
     if( newPackedLibrary )
     {
@@ -1584,7 +1686,7 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
         wxString wildcards = FILEEXT::KiCadSymbolLibFileWildcard();
         wxString dlgPrompt;
 
-        if( aSaveType == SAVE_LIBRARY_AS::ORIGINAL )
+        if( aSaveType == SAVE_LIBRARY_AS::NEW )
             dlgPrompt.Printf( _( "Save Library '%s' As..." ), aLibrary );
         else
             dlgPrompt.Printf( _( "Save Library '%s' As Packed Library..." ), aLibrary );
@@ -1607,6 +1709,9 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
         if( fn.GetExt().IsEmpty() )
             fn.SetExt( FILEEXT::KiCadSymbolLibFileExtension );
 
+        if( !ConfirmAddedExtensionOverwrite( this, dlg.GetPath(), fn.GetFullPath() ) )
+            return false;
+
         type = saveAsHook.GetOption();
     }
     else if( newUnpackedLibrary )
@@ -1621,7 +1726,7 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
 
         wxString dlgPrompt;
 
-        if( aSaveType == SAVE_LIBRARY_AS::ORIGINAL )
+        if( aSaveType == SAVE_LIBRARY_AS::NEW )
             dlgPrompt.Printf( _( "Save Library '%s' As..." ), aLibrary );
         else
             dlgPrompt.Printf( _( "Save Library '%s' As Unpacked Library..." ), aLibrary );
@@ -1657,14 +1762,45 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
             fileType = SCH_IO_MGR::SCH_KICAD;
     }
 
+    if( ( newPackedLibrary || newUnpackedLibrary ) && MDW_LIBRARY_SOURCES::TeamLibrariesEnabled() )
+    {
+        wxString destination = newUnpackedLibrary ? wxFileName::DirName( fn.GetPath() ).GetPathWithSep()
+                                                  : fn.GetFullPath();
+
+        // Replacing a whole team library would overwrite its released symbols without a Revise
+        for( LIBRARY_TABLE_ROW* row : adapter->Rows() )
+        {
+            // A packed save onto the library's own file is just a save
+            bool self = !newUnpackedLibrary && row->Nickname() == aLibrary;
+
+            if( self || !MdwTeamLibrary( MDW_LIBRARY_TYPE::SYMBOL, *row ) )
+                continue;
+
+            wxString uri = LIBRARY_MANAGER::GetFullURI( row, true );
+            bool     inside = newUnpackedLibrary && wxFileName( uri ).GetFullPath().StartsWith( destination );
+
+            if( inside || LIBRARY_MANAGER::UrisAreEquivalent( uri, destination ) )
+            {
+                ShowInfoBarError( wxString::Format( _( "%s is a team library and cannot be replaced. Check in "
+                                                       "changes to its symbols instead." ),
+                                                    uri ) );
+                return false;
+            }
+        }
+    }
+
     // Verify the user has write privileges before attempting to save the library file.
     if( ( aSaveType == SAVE_LIBRARY_AS::ORIGINAL ) && m_libMgr->IsLibraryReadOnly( aLibrary ) )
         return false;
 
     ClearMsgPanel();
 
-    // Only make a backup when saving to the original library.
-    if( aSaveType == SAVE_LIBRARY_AS::ORIGINAL )
+    std::optional<LIBRARY_TABLE_ROW*> savedRow = adapter->GetRow( aLibrary );
+    bool teamCopy = savedRow && !MDW_LIBRARY_SOURCES::MarkerOf( ( *savedRow )->Options() ).IsEmpty();
+
+    // Only make a backup when saving to the original library. A team copy's history is its source, and a
+    // backup inside the copy would read as a local change
+    if( aSaveType == SAVE_LIBRARY_AS::ORIGINAL && !teamCopy )
     {
         wxString errMsg;
 
@@ -1675,7 +1811,22 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
         }
     }
 
-    if( !m_libMgr->SaveLibrary( aLibrary, fn.GetFullPath(), fileType ) )
+    std::vector<wxString> overwritten;
+
+    if( aSaveType == SAVE_LIBRARY_AS::ORIGINAL )
+    {
+        overwritten = m_libMgr->SymbolsChangedOnDisk( aLibrary, fn.GetFullPath(), fileType );
+
+        if( !overwritten.empty() && !ConfirmSaveOverChangedParts( this, overwritten ) )
+            return false;
+    }
+
+    // A team symbol saved over a newer version must be settled against it before it is released
+    if( teamCopy && !MarkOverwrittenParts( this, Prj(), MDW_LIBRARY_TYPE::SYMBOL, **savedRow, overwritten ) )
+        return false;
+
+    if( !m_libMgr->SaveLibrary( aLibrary, fn.GetFullPath(), fileType,
+                                type == SYMBOL_SAVEAS_TYPE::REPLACE_TABLE_ENTRY ) )
     {
         msg.Printf( _( "Failed to save changes to symbol library file '%s'." ),
                     fn.GetFullPath() );
@@ -1689,10 +1840,13 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
 
         clearSymbolTabsModifiedForLibrary( aLibrary );
 
+        if( savedRow )
+            MdwWarnLocalSave( this, MDW_LIBRARY_TYPE::SYMBOL, **savedRow );
+
         // Update the library modification time so that we don't reload based on the watcher
         if( aLibrary == getTargetLib() )
         {
-            if( fn.DirExists() )
+            if( wxFileName::DirExists( fn.GetFullPath() ) )
             {
                 SetSymModificationTime( KIPLATFORM::IO::TimestampDir(
                         fn.GetFullPath(),
@@ -1708,7 +1862,7 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
     else
     {
         bool resyncLibTree = false;
-        wxString originalLibNickname = getTargetLib();
+        wxString originalLibNickname = aLibrary;
         wxString forceRefresh;
 
         switch( type )
@@ -1732,15 +1886,25 @@ bool SYMBOL_EDIT_FRAME::saveLibrary( const wxString& aLibrary, SAVE_LIBRARY_AS a
 
         if( resyncLibTree )
         {
-            FreezeLibraryTree();
+            m_treePane->Freeze();
             SyncLibraries( true, false, forceRefresh );
-            ThawLibraryTree();
+            m_treePane->Thaw();
         }
     }
 
     ClearMsgPanel();
     msg.Printf( _( "Symbol library file '%s' saved." ), fn.GetFullPath() );
     RebuildSymbolUnitAndBodyStyleLists();
+
+    // A save ends the unsaved work the infobar's outcome may describe, once its caller is done
+    if( !m_isClosing )
+    {
+        CallAfter(
+                [this]()
+                {
+                    RefreshPart();
+                } );
+    }
 
     return true;
 }

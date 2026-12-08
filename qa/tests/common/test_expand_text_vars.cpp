@@ -24,6 +24,7 @@
 #include <qa_utils/env_var_utils.h>
 
 #include <atomic>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -225,6 +226,29 @@ BOOST_AUTO_TEST_CASE( ForwardSlashBeforeVariableExpands )
     wxString result = ExpandTextVars( wxT( "subdir/${VAR}_file.txt" ), &resolver, INTERNAL );
 
     BOOST_CHECK( result == wxT( "subdir/value_file.txt" ) );
+}
+
+
+// Issue 25808: a brace in a quoted string is string content, so it must not end the expression.
+// The quote that carries the inch unit is not a string at all and must stay with its number.
+BOOST_AUTO_TEST_CASE( QuotedBraceDoesNotEndMathExpression )
+{
+    const wxString unchanged[] = { wxT( "@{\"{\"}" ),
+                                   wxT( "@{\"}\"}" ),
+                                   wxT( "@{'{'}" ),
+                                   wxT( "Prefix @{\"{\"} suffix" ),
+                                   wxT( "@{\"\\\\\"} @{\"{\"}" ),
+                                   wxT( "@{upper(\"x{y\")}" ),
+                                   wxT( "@{1\"}" ),
+                                   wxT( "@{2\" + 1mm}" ),
+                                   wxT( "@{2\"} and @{3mm}" ),
+                                   wxT( "@{\"abc}" ) };
+
+    for( const wxString& text : unchanged )
+        BOOST_CHECK_EQUAL( ExpandTextVars( text, &resolver, INTERNAL ), text );
+
+    BOOST_CHECK_EQUAL( ExpandTextVars( wxT( "@{concat(\"{\", ${X})}" ), &resolver, INTERNAL ),
+                       wxString( wxT( "@{concat(\"{\", 5)}" ) ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -493,6 +517,64 @@ BOOST_AUTO_TEST_CASE( UndefinedReferenceLeavesLiteralMarker )
 
     wxString expanded = ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_OUTER}" ), nullptr );
     BOOST_CHECK_EQUAL( expanded, "${KICAD_QA_INNER}/templates" );
+}
+
+
+BOOST_AUTO_TEST_CASE( CyclicReferenceLeftLiteral )
+{
+    // A long acyclic chain must expand fully, including when used twice
+    const int                                                     chainLength = 100;
+    std::vector<std::unique_ptr<KI_TEST::SCOPED_PROCESS_ENV_VAR>> chain;
+    wxString                                                      chainExpected = wxS( "/chain" );
+
+    for( int i = 0; i < chainLength; ++i )
+    {
+        wxString value = i == chainLength - 1 ? wxString( wxS( "/chain" ) )
+                                              : wxString::Format( wxS( "${KICAD_QA_CHAIN_%d}/%d" ), i + 1, i );
+
+        chain.push_back( std::make_unique<KI_TEST::SCOPED_PROCESS_ENV_VAR>(
+                wxString::Format( wxS( "KICAD_QA_CHAIN_%d" ), i ), value ) );
+    }
+
+    for( int i = chainLength - 2; i >= 0; --i )
+        chainExpected << wxString::Format( wxS( "/%d" ), i );
+
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_CHAIN_0};${KICAD_QA_CHAIN_0}" ), nullptr ),
+                       chainExpected + wxS( ";" ) + chainExpected );
+
+    // A value is rescanned with the rest of the result, so references may span a substitution boundary
+    KI_TEST::SCOPED_PROCESS_ENV_VAR root( wxS( "KICAD_QA_ROOT" ), wxS( "/srv" ) );
+    KI_TEST::SCOPED_PROCESS_ENV_VAR cern3d( wxS( "CERN3D" ), wxS( "$KICAD_QA_ROOT/models" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${CERN3D}/TEXAS_RGY (S-PVQFN-N14).stp" ), nullptr ),
+                       "/srv/models/TEXAS_RGY (S-PVQFN-N14).stp" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR bareRef( wxS( "KICAD_QA_BARE_REF" ), wxS( "$KICAD_QA_ROOT" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_BARE_REF}${KICAD_QA_ROOT}/part (A)" ), nullptr ),
+                       "/srv/srv/part (A)" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR share( wxS( "KICAD_QA_SHARE" ), wxS( "\\\\nas\\Eng (Archive)$" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_SHARE}/Device.kicad_sym" ), nullptr ),
+                       "\\\\nas\\Eng (Archive)$/Device.kicad_sym" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR dollar( wxS( "KICAD_QA_DOLLAR" ), wxS( "$" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_DOLLAR}{KICAD_QA_ROOT}/x" ), nullptr ), "/srv/x" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR sep( wxS( "KICAD_QA_SEP" ), wxS( "\\" ) );
+    KI_TEST::SCOPED_PROCESS_ENV_VAR ref( wxS( "KICAD_QA_REF" ), wxS( "${KICAD_QA_ROOT}" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_SEP}${KICAD_QA_REF}" ), nullptr ),
+                       "\\${KICAD_QA_ROOT}" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR self( wxS( "KICAD_QA_SELF" ), wxS( "${KICAD_QA_SELF}/models" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_SELF}/x" ), nullptr ), "${KICAD_QA_SELF}/models/x" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR mutualA( wxS( "KICAD_QA_MUTUAL_A" ), wxS( "${KICAD_QA_MUTUAL_B}/a" ) );
+    KI_TEST::SCOPED_PROCESS_ENV_VAR mutualB( wxS( "KICAD_QA_MUTUAL_B" ), wxS( "${KICAD_QA_MUTUAL_A}/b" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_MUTUAL_A}" ), nullptr ),
+                       "${KICAD_QA_MUTUAL_A}/b/a" );
+
+    KI_TEST::SCOPED_PROCESS_ENV_VAR doubling( wxS( "KICAD_QA_DOUBLE" ), wxS( "${KICAD_QA_DOUBLE}${KICAD_QA_DOUBLE}" ) );
+    BOOST_CHECK_EQUAL( ExpandEnvVarSubstitutions( wxS( "${KICAD_QA_DOUBLE}" ), nullptr ),
+                       "${KICAD_QA_DOUBLE}${KICAD_QA_DOUBLE}" );
 }
 
 

@@ -50,6 +50,7 @@
 #include <jobs/job_import_utils.h>
 #include <jobs/job_sym_export_svg.h>
 #include <jobs/job_sym_upgrade.h>
+#include <jobs/job_sym_downgrade.h>
 #include <schematic.h>
 #include <import_net_map.h>
 #include <schematic_settings.h>
@@ -62,6 +63,7 @@
 #include <tool/tool_manager.h>
 #include <project.h>
 #include <project/project_file.h>
+#include <wx/app.h>
 #include <wx/dir.h>
 #include <wx/file.h>
 #include <memory>
@@ -79,6 +81,7 @@
 #include <drawing_sheet/ds_data_model.h>
 #include <paths.h>
 #include <reporter.h>
+#include <widgets/wx_progress_reporters.h>
 #include <scoped_set_reset.h>
 #include <string_utils.h>
 
@@ -107,6 +110,7 @@
 #include <dialogs/dialog_symbol_fields_table.h>
 #include <confirm.h>
 #include <project_sch.h>
+#include <wx/app.h>
 
 #include <libraries/symbol_library_adapter.h>
 
@@ -168,6 +172,11 @@ EESCHEMA_JOBS_HANDLER::EESCHEMA_JOBS_HANDLER( KIWAY* aKiway ) :
                   return dlg.ShowModal() == wxID_OK;
               } );
     Register( "symupgrade", std::bind( &EESCHEMA_JOBS_HANDLER::JobSymUpgrade, this, std::placeholders::_1 ),
+              []( JOB* job, wxWindow* aParent ) -> bool
+              {
+                  return true;
+              } );
+    Register( "symdowngrade", std::bind( &EESCHEMA_JOBS_HANDLER::JobSymDowngrade, this, std::placeholders::_1 ),
               []( JOB* job, wxWindow* aParent ) -> bool
               {
                   return true;
@@ -1261,6 +1270,122 @@ int EESCHEMA_JOBS_HANDLER::JobSymExportSvg( JOB* aJob )
 }
 
 
+int EESCHEMA_JOBS_HANDLER::JobSymDowngrade( JOB* aJob )
+{
+    JOB_SYM_DOWNGRADE* job = dynamic_cast<JOB_SYM_DOWNGRADE*>( aJob );
+
+    wxCHECK( job, CLI::EXIT_CODES::ERR_UNKNOWN );
+
+    const DOWNGRADE_TARGET* target =
+            job->m_target.IsEmpty() ? &GetDowngradeTargets().front() : FindDowngradeTarget( job->m_target );
+
+    if( !target )
+    {
+        m_reporter->Report( wxString::Format( _( "Unknown target version '%s'. Valid targets: %s\n" ), job->m_target,
+                                              DowngradeTargetNames() ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_ARGS;
+    }
+
+    // The cache owns the symbols, so it outlives every use of them
+    SCH_IO_KICAD_SEXPR       pi;
+    std::vector<LIB_SYMBOL*> symbols;
+
+    try
+    {
+        pi.EnumerateSymbolLib( symbols, job->m_libraryPath );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        m_reporter->Report( wxString::Format( _( "Error loading symbol library '%s'.\n%s" ), job->m_libraryPath,
+                                              ioe.What().GetData() ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    COMPATIBILITY_REPORT report;
+
+    for( const LIB_SYMBOL* symbol : symbols )
+        report.Merge( ClassifyLibSymbolForDowngrade( symbol, *target, job->m_dropInsteadOfApproximate ) );
+
+    job->m_report = report;
+    report.Print( m_reporter );
+
+    if( job->m_dryRun )
+        return CLI::EXIT_CODES::SUCCESS;
+
+    if( report.IsBlocked() )
+    {
+        m_reporter->Report( _( "Cannot export: the library uses features the target cannot represent.\n" ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    if( report.IsLossy() && !job->m_force )
+    {
+        m_reporter->Report( _( "Export would lose data. Re-run with --force to export anyway.\n" ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    wxString error;
+
+    if( !ValidateFreshDowngradeOutput( job->m_outputLibraryPath, error ) )
+    {
+        m_reporter->Report( error + wxS( "\n" ), RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_ARGS;
+    }
+
+    DOWNGRADE_OUTPUT_DIRECTORIES outputDirectories;
+    wxFileName                   output( job->m_outputLibraryPath );
+
+    if( !outputDirectories.Create( output.GetPath() ) )
+    {
+        m_reporter->Report( _( "Could not create the output folder.\n" ), RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+    }
+
+    // Staged so a failed write leaves no half-written library at the destination
+    DOWNGRADE_FILE_TRANSACTION transaction;
+    wxString                   staged = transaction.Stage( job->m_outputLibraryPath );
+
+    if( staged.IsEmpty() )
+    {
+        m_reporter->Report( _( "Could not export the downgraded library.\n" ), RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    try
+    {
+        for( LIB_SYMBOL* symbol : symbols )
+            DowngradeLibSymbolInPlace( symbol, *target, job->m_dropInsteadOfApproximate );
+
+        SaveSymbolLibraryForTarget( symbols, staged, *target );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        m_reporter->Report(
+                wxString::Format( _( "Error exporting '%s'.\n%s" ), job->m_libraryPath, ioe.What().GetData() ),
+                RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    wxString failedDestination = transaction.Commit();
+
+    if( !failedDestination.IsEmpty() )
+    {
+        m_reporter->Report( wxString::Format( _( "Could not replace '%s'.\n" ), failedDestination ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    outputDirectories.Commit();
+    m_reporter->Report( _( "Downgraded symbol library\n" ), RPT_SEVERITY_INFO );
+
+    return CLI::EXIT_CODES::SUCCESS;
+}
+
+
 int EESCHEMA_JOBS_HANDLER::JobSymUpgrade( JOB* aJob )
 {
     JOB_SYM_UPGRADE* upgradeJob = dynamic_cast<JOB_SYM_UPGRADE*>( aJob );
@@ -2116,7 +2241,7 @@ int EESCHEMA_JOBS_HANDLER::JobDowngrade( JOB* aJob )
         std::vector<wxString> variants( sch->GetVariantNames().begin(), sch->GetVariantNames().end() );
 
         for( const wxString& name : variants )
-            sch->DeleteVariant( name );
+            sch->DeleteVariant( name, nullptr /* no undo */ );
     }
 
     // Keep designs, companion metadata, and libraries staged until every file is verified.
@@ -2514,10 +2639,13 @@ int EESCHEMA_JOBS_HANDLER::JobImport( JOB* aJob )
 
         schematic->SetSheetNumberAndCount();
 
-        // Imported schematics preserve their source page frame as schematic graphics.
-        // Match the editor import path and suppress KiCad's default frame/title block.
-        schematic->Settings().m_SchDrawingSheetFileName = wxS( "empty.kicad_wks" );
-        DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
+        // An import carries its page frame as graphics or an embedded worksheet, so drop the default
+        // frame as the editor import path does
+        if( !schematic->GetEmbeddedDrawingSheet() )
+        {
+            schematic->Settings().m_SchDrawingSheetFileName = wxS( "empty.kicad_wks" );
+            DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
+        }
 
         if( SCH_SHEET* topSheet = schematic->GetTopLevelSheet() )
             topSheet->SetFileName( outputFn.GetFullName() );
@@ -2599,28 +2727,10 @@ int EESCHEMA_JOBS_HANDLER::JobImport( JOB* aJob )
         }
 
         // Reload uses the top-level sheet list, not the UUID-to-name map.
-        const std::vector<SCH_SHEET*>& topLevelSheets = schematic->GetTopLevelSheets();
+        std::vector<TOP_LEVEL_SHEET_INFO> topLevelSheets = schematic->TopLevelSheetInfos();
 
         if( !topLevelSheets.empty() )
-        {
-            std::vector<TOP_LEVEL_SHEET_INFO>& infos = project.GetProjectFile().GetTopLevelSheets();
-            infos.clear();
-
-            wxString projectPath = project.GetProjectPath();
-
-            for( SCH_SHEET* sheet : topLevelSheets )
-            {
-                if( !sheet || !sheet->GetScreen() )
-                    continue;
-
-                wxFileName sheetFn( sheet->GetScreen()->GetFileName() );
-
-                if( sheetFn.IsAbsolute() )
-                    sheetFn.MakeRelativeTo( projectPath );
-
-                infos.emplace_back( sheet->m_Uuid, sheet->GetName(), sheetFn.GetFullPath() );
-            }
-        }
+            project.GetProjectFile().GetTopLevelSheets() = std::move( topLevelSheets );
     }
 
     // Extra top-level sheets need a project file to remain reachable.
@@ -2704,17 +2814,19 @@ DS_PROXY_VIEW_ITEM* EESCHEMA_JOBS_HANDLER::getDrawingSheetProxyView( SCHEMATIC* 
 // a second LoadProject(path, true) destroys the first project and the first
 // schematic's m_project dangles. The destructor severs the link via
 // SetProject( nullptr ). Shared by every SCH diff/merge job.
-static SCRATCH_DOC<SCHEMATIC> loadScratchSchematic( SETTINGS_MANAGER& aMgr, const wxString& aPath )
+static SCRATCH_DOC<SCHEMATIC> loadScratchSchematic( SETTINGS_MANAGER& aMgr, const wxString& aPath,
+                                                    PROGRESS_REPORTER* aProgress = nullptr )
 {
     return LoadScratchDoc<SCHEMATIC>(
             aMgr, aPath,
-            [aPath]( PROJECT* aProject )
+            [aPath, aProgress]( PROJECT* aProject )
             {
                 return std::unique_ptr<SCHEMATIC>(
                         EESCHEMA_HELPERS::LoadSchematic( aPath,
                                                          /*aSetActive=*/false,
                                                          /*aForceDefaultProject=*/false, aProject,
-                                                         /*aCalculateConnectivity=*/false ) );
+                                                         /*aCalculateConnectivity=*/false,
+                                                         /*aRootReporter=*/nullptr, aProgress ) );
             },
             []( SCHEMATIC* aSch )
             {
@@ -2805,6 +2917,7 @@ int EESCHEMA_JOBS_HANDLER::JobSchDiff( JOB* aJob )
 // ============================================================================
 // JobSymDiff: sym_diff implementation
 // ============================================================================
+#include <diff_merge/sym_item_diff.h>
 #include <diff_merge/sym_lib_differ.h>
 #include <jobs/job_sym_diff.h>
 
@@ -2815,17 +2928,21 @@ int EESCHEMA_JOBS_HANDLER::JobSchDiff( JOB* aJob )
 static int loadSymbolLibrarySide( const wxString& aPath,
                                   std::vector<std::unique_ptr<LIB_SYMBOL>>& aOwners,
                                   KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP& aMap, bool aAllowEmpty,
-                                  REPORTER& aReporter )
+                                  REPORTER& aReporter, PROGRESS_REPORTER* aProgress = nullptr )
 {
     if( aAllowEmpty && aPath.IsEmpty() )
         return CLI::EXIT_CODES::SUCCESS;
 
     try
     {
-        auto loaded = KICAD_DIFF::SYM_LIB_DIFFER::LoadLibrary( aPath );
+        auto loaded = KICAD_DIFF::SYM_LIB_DIFFER::LoadLibrary( aPath, aProgress );
         aOwners = std::move( loaded.first );
         aMap = std::move( loaded.second );
         return CLI::EXIT_CODES::SUCCESS;
+    }
+    catch( const IO_CANCELLED& )
+    {
+        return CLI::EXIT_CODES::ERR_CANCELLED;
     }
     catch( const IO_ERROR& ioe )
     {
@@ -2910,6 +3027,7 @@ int EESCHEMA_JOBS_HANDLER::JobSymDiff( JOB* aJob )
 // ============================================================================
 #include <dialogs/dialog_kicad_diff.h>
 #include <diff_merge/sch_diff_canvas_context.h>
+#include <diff_merge/sym_diff_canvas_context.h>
 #include <widgets/widget_diff_canvas.h>
 #include <diff_merge/sch_geometry_extractor.h>
 #include <jobs/scratch_doc.h>
@@ -2928,11 +3046,35 @@ struct SCH_DIFF_SIDES
 };
 
 
+// A progress reporter gets one phase per side and one for the diff, and a cancel returns ERR_CANCELLED
 static int loadSchDiffSides( SETTINGS_MANAGER& aMgr, REPORTER& aReporter, const wxString& aFileA,
-                             const wxString& aFileB, SCH_DIFF_SIDES& aSides )
+                             const wxString& aFileB, SCH_DIFF_SIDES& aSides, WX_PROGRESS_REPORTER* aProgress = nullptr,
+                             const wxString& aLabelA = wxEmptyString, const wxString& aLabelB = wxEmptyString )
 {
-    aSides.a = loadScratchSchematic( aMgr, aFileA );
-    aSides.b = loadScratchSchematic( aMgr, aFileB );
+    // The loader reports the path it opens, which for a downloaded version is a temporary folder
+    if( aProgress && !aFileA.IsEmpty() )
+        aProgress->PinMessage( KICAD_DIFF::LoadingMessage( aFileA, aLabelA ) );
+
+    aSides.a = loadScratchSchematic( aMgr, aFileA, aProgress );
+
+    if( aProgress )
+    {
+        if( aProgress->IsCancelled() )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        aProgress->AdvancePhase();
+    }
+
+    if( aProgress && !aFileB.IsEmpty() )
+        aProgress->PinMessage( KICAD_DIFF::LoadingMessage( aFileB, aLabelB ) );
+
+    aSides.b = loadScratchSchematic( aMgr, aFileB, aProgress );
+
+    if( aProgress )
+        aProgress->UnpinMessage();
+
+    if( aProgress && aProgress->IsCancelled() )
+        return CLI::EXIT_CODES::ERR_CANCELLED;
 
     if( !aSides.a.doc && !aFileA.IsEmpty() )
     {
@@ -2959,7 +3101,16 @@ static int loadSchDiffSides( SETTINGS_MANAGER& aMgr, REPORTER& aReporter, const 
     aSides.schB = aSides.b.doc ? aSides.b.doc.get() : aSides.emptyB.doc.get();
 
     KICAD_DIFF::SCH_DIFFER differ( aSides.schA, aSides.schB, aFileB );
-    aSides.diff = differ.Diff();
+    KICAD_DIFF::ReportDiffProgress( differ, aProgress );
+
+    try
+    {
+        aSides.diff = differ.Diff();
+    }
+    catch( const IO_CANCELLED& )
+    {
+        return CLI::EXIT_CODES::ERR_CANCELLED;
+    }
 
     return CLI::EXIT_CODES::SUCCESS;
 }
@@ -3038,11 +3189,11 @@ int EESCHEMA_JOBS_HANDLER::OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxS
     SCOPED_SET_RESET<REPORTER*> reporterGuard( m_reporter,
                                                aReporter ? aReporter : m_reporter );
 
-    wxWindow* parent = aParent ? aParent : ( wxTheApp ? wxTheApp->GetTopWindow() : nullptr );
-
-    KICAD_DIFF::DOCUMENT_DIFF     result;
-    KICAD_DIFF::DOCUMENT_GEOMETRY refGeometry;
-    KICAD_DIFF::DOCUMENT_GEOMETRY compGeometry;
+    // The progress dialog disables only its parent, and the caller may be a panel inside a larger window
+    wxWindow*      parent = aParent ? wxGetTopLevelParent( aParent )
+                                    : ( wxTheApp ? wxTheApp->GetTopWindow() : nullptr );
+    const wxString labelA = aLabelA.IsEmpty() ? aFileA : aLabelA;
+    const wxString labelB = aLabelB.IsEmpty() ? aFileB : aLabelB;
 
     switch( aKind )
     {
@@ -3050,22 +3201,26 @@ int EESCHEMA_JOBS_HANDLER::OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxS
     {
         SCH_DIFF_SIDES sides;
 
-        if( int rc = loadSchDiffSides( Pgm().GetSettingsManager(), *m_reporter, aFileA, aFileB, sides );
+        // The schematics load on the UI thread before the window opens, which takes seconds for a large one
+        auto progress = std::make_unique<WX_PROGRESS_REPORTER>( parent, _( "Compare Files" ), 4, PR_CAN_ABORT );
+        progress->SetRefreshOnPhaseChange( true );
+
+        if( int rc = loadSchDiffSides( Pgm().GetSettingsManager(), *m_reporter, aFileA, aFileB, sides,
+                                       progress.get(), aLabelA, aLabelB );
             rc != CLI::EXIT_CODES::SUCCESS )
         {
             return rc;
         }
 
-        SCHEMATIC* schA = sides.schA;
-        SCHEMATIC* schB = sides.schB;
-        result = std::move( sides.diff );
+        progress->AdvancePhase( _( "Drawing..." ) );
 
+        if( !progress->KeepRefreshing() )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        SCHEMATIC*                         schA = sides.schA;
+        SCHEMATIC*                         schB = sides.schB;
+        const KICAD_DIFF::DOCUMENT_DIFF&   result = sides.diff;
         const KICAD_DIFF::DIFF_COLOR_THEME theme;
-        refGeometry = KICAD_DIFF::ExtractSchematicGeometry( *schA, theme.reference );
-        compGeometry = KICAD_DIFF::ExtractSchematicGeometry( *schB, theme.comparison );
-
-        const wxString labelA = aLabelA.IsEmpty() ? aFileA : aLabelA;
-        const wxString labelB = aLabelB.IsEmpty() ? aFileB : aLabelB;
 
         // A deleted item exists only in the reference schematic, so the comparison-side context cannot
         // draw it. Keyed by sheet path, or removing one instance of a shared sheet ghosts the others.
@@ -3081,7 +3236,9 @@ int EESCHEMA_JOBS_HANDLER::OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxS
             }
         }
 
-        DIALOG_KICAD_DIFF dlg( parent, labelA, labelB, result, std::move( refGeometry ), std::move( compGeometry ),
+        DIALOG_KICAD_DIFF dlg( parent, labelA, labelB, result,
+                               KICAD_DIFF::ExtractSchematicGeometry( *schA, theme.reference ),
+                               KICAD_DIFF::ExtractSchematicGeometry( *schB, theme.comparison ),
                                [schA, schB, removedBySheet, color = theme.reference]( WIDGET_DIFF_CANVAS& aCanvas,
                                                                                       const KIID_PATH&    aSheetPath )
                                {
@@ -3127,6 +3284,8 @@ int EESCHEMA_JOBS_HANDLER::OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxS
                                    KICAD_DIFF::ConfigureSchDiffCanvasContext( aCanvas, nullptr, schB, color, {},
                                                                               deletedItems, {}, nullptr, compScreen );
                                } );
+
+        progress.reset();
         dlg.ShowModal();
 
         return CLI::EXIT_CODES::SUCCESS;
@@ -3138,38 +3297,75 @@ int EESCHEMA_JOBS_HANDLER::OpenDiffDialog( KICAD_DIFF::DOC_KIND aKind, const wxS
         KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP   mapA;
         KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP   mapB;
 
-        if( int rc = loadSymbolLibrarySide( aFileA, ownersA, mapA, true, *m_reporter );
+        // A large library loads and compares on the UI thread before the window opens
+        auto progress = std::make_unique<WX_PROGRESS_REPORTER>( parent, _( "Compare Files" ), 4, PR_CAN_ABORT );
+        progress->SetRefreshOnPhaseChange( true );
+
+        if( !aFileA.IsEmpty() )
+            progress->PinMessage( KICAD_DIFF::LoadingMessage( aFileA, aLabelA ) );
+
+        // Refreshed at once, or the next phase replaces the pinned name before it is ever shown
+        if( !progress->KeepRefreshing() )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        if( int rc = loadSymbolLibrarySide( aFileA, ownersA, mapA, true, *m_reporter, progress.get() );
             rc != CLI::EXIT_CODES::SUCCESS )
         {
             return rc;
         }
 
-        if( int rc = loadSymbolLibrarySide( aFileB, ownersB, mapB, true, *m_reporter );
+        progress->AdvancePhase();
+
+        if( !aFileB.IsEmpty() )
+            progress->PinMessage( KICAD_DIFF::LoadingMessage( aFileB, aLabelB ) );
+
+        if( !progress->KeepRefreshing() )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        if( int rc = loadSymbolLibrarySide( aFileB, ownersB, mapB, true, *m_reporter, progress.get() );
             rc != CLI::EXIT_CODES::SUCCESS )
         {
             return rc;
         }
+
+        progress->UnpinMessage();
 
         KICAD_DIFF::SYM_LIB_DIFFER differ( mapA, mapB, aFileB );
-        result = differ.Diff();
+        KICAD_DIFF::DOCUMENT_DIFF  result;
 
-        const KICAD_DIFF::DIFF_COLOR_THEME theme;
-        refGeometry = symbolLibraryGeometry( mapA, theme.reference );
-        compGeometry = symbolLibraryGeometry( mapB, theme.comparison );
-        break;
+        KICAD_DIFF::ReportDiffProgress( differ, progress.get() );
+
+        try
+        {
+            result = differ.Diff();
+        }
+        catch( const IO_CANCELLED& )
+        {
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+        }
+
+        progress->AdvancePhase( _( "Drawing..." ) );
+
+        if( !progress->KeepRefreshing() )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        // The selected symbol is drawn whole, since outlines of every symbol pile up in one place
+        DIALOG_KICAD_DIFF dlg( parent, labelA, labelB, result );
+        dlg.DrawChosenLibraryItem(
+                [&]( WIDGET_DIFF_CANVAS& aCanvas, const wxString& aName )
+                {
+                    KICAD_DIFF::ShowSymbolPair( aCanvas, mapA, mapB, aName );
+                } );
+
+        progress.reset();
+        dlg.ShowModal();
+
+        return CLI::EXIT_CODES::SUCCESS;
     }
     default:
         m_reporter->Report( _( "Unsupported document kind for this dispatcher.\n" ), RPT_SEVERITY_ERROR );
         return CLI::EXIT_CODES::ERR_ARGS;
     }
-
-    const wxString labelA = aLabelA.IsEmpty() ? aFileA : aLabelA;
-    const wxString labelB = aLabelB.IsEmpty() ? aFileB : aLabelB;
-
-    DIALOG_KICAD_DIFF dlg( parent, labelA, labelB, result, std::move( refGeometry ), std::move( compGeometry ) );
-    dlg.ShowModal();
-
-    return CLI::EXIT_CODES::SUCCESS;
 }
 
 
@@ -3193,7 +3389,7 @@ int EESCHEMA_JOBS_HANDLER::RunMerge( KICAD_DIFF::DOC_KIND aKind, const wxString&
                                                aReporter ? aReporter : m_reporter );
 
     if( aKind == KICAD_DIFF::DOC_KIND::SYM_LIB )
-        return runSymLibMerge( aAncestor, aOurs, aTheirs, aOutput );
+        return runSymLibMerge( aAncestor, aOurs, aTheirs, aOutput, aInteractive );
 
     return runSchMerge( aAncestor, aOurs, aTheirs, aOutput, aInteractive );
 }
@@ -3254,17 +3450,13 @@ int EESCHEMA_JOBS_HANDLER::runSchMerge( const wxString& aAncestor, const wxStrin
 
     if( aInteractive && !KICAD_DIFF::BuildConflictList( plan ).empty() )
     {
-        if( !Pgm().IsGUI() )
-        {
-            m_reporter->Report( _( "--interactive requires a GUI KiCad process; the console "
-                                   "kicad-cli cannot open dialogs.\n" ),
-                                RPT_SEVERITY_ERROR );
+        if( !DIALOG_KICAD_MERGE_3WAY::CanOpen( *m_reporter ) )
             return CLI::EXIT_CODES::ERR_ARGS;
-        }
 
         const KICAD_DIFF::DIFF_COLOR_THEME        theme;
         DIALOG_KICAD_MERGE_3WAY::CONFLICT_CONTEXT ctx;
         ctx.formatNotice = formatNotice;
+        ctx.units = std::make_shared<UNITS_PROVIDER>( schIUScale, EDA_UNITS::MM );
 
         if( ancestor.doc )
             ctx.ancestorGeometry = KICAD_DIFF::ExtractSchematicGeometry( *ancestor.doc, theme.reference );
@@ -3277,13 +3469,13 @@ int EESCHEMA_JOBS_HANDLER::runSchMerge( const wxString& aAncestor, const wxStrin
 
         KICAD_DIFF::CollectChangeBBoxes( ourDocDiff, ctx.oursBBoxes );
         KICAD_DIFF::CollectChangeBBoxes( theirDocDiff, ctx.theirsBBoxes );
+        ctx.oursChanges = KICAD_DIFF::IndexChangesByKiid( ourDocDiff );
+        ctx.theirsChanges = KICAD_DIFF::IndexChangesByKiid( theirDocDiff );
 
-        ctx.describeItem = [&ours, &theirs, &ancestor]( const KIID_PATH& aId ) -> wxString
+        ctx.describeItem = [&ours, &theirs, &ancestor, units = ctx.units]( const KIID_PATH& aId ) -> wxString
         {
             if( aId.empty() )
                 return wxEmptyString;
-
-            UNITS_PROVIDER units( schIUScale, EDA_UNITS::MM );
 
             for( SCHEMATIC* doc : { ours.doc.get(), theirs.doc.get(), ancestor.doc.get() } )
             {
@@ -3291,7 +3483,7 @@ int EESCHEMA_JOBS_HANDLER::runSchMerge( const wxString& aAncestor, const wxStrin
                     continue;
 
                 if( SCH_ITEM* item = doc->ResolveItem( aId.back(), nullptr, true ) )
-                    return item->GetItemDescription( &units, false );
+                    return item->GetItemDescription( units.get(), false );
             }
 
             return wxEmptyString;
@@ -3553,7 +3745,7 @@ int EESCHEMA_JOBS_HANDLER::runSchMerge( const wxString& aAncestor, const wxStrin
 
 
 int EESCHEMA_JOBS_HANDLER::runSymLibMerge( const wxString& aAncestor, const wxString& aOurs,
-                                           const wxString& aTheirs, const wxString& aOutput )
+                                           const wxString& aTheirs, const wxString& aOutput, bool aInteractive )
 {
     if( aOutput.IsEmpty() )
     {
@@ -3612,14 +3804,152 @@ int EESCHEMA_JOBS_HANDLER::runSymLibMerge( const wxString& aAncestor, const wxSt
     KICAD_DIFF::KICAD_MERGE_ENGINE engine;
     KICAD_DIFF::MERGE_PLAN         plan = engine.Plan( ourDocDiff, theirDocDiff );
 
+    auto savedText = []( const KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP& aSide,
+                         const wxString&                               aName ) -> std::optional<std::string>
+    {
+        auto it = aSide.find( aName );
+
+        return it == aSide.end() ? std::nullopt
+                                 : std::optional<std::string>( KICAD_DIFF::SavedSymbolText( *it->second ) );
+    };
+
+    std::set<wxString> allNames;
+
+    for( const KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP* side : { &ancestor.map, &ours.map, &theirs.map } )
+    {
+        for( const auto& [name, symbol] : *side )
+            allNames.insert( name );
+    }
+
+    // The saved text holds all a file keeps, so a side that saves as the ancestor did leaves the other side's
+    // symbol whole, even an edit the change records miss
+    for( const wxString& name : allNames )
+    {
+        const std::optional<std::string> base = savedText( ancestor.map, name );
+        const std::optional<std::string> mine = savedText( ours.map, name );
+        const std::optional<std::string> other = savedText( theirs.map, name );
+
+        if( mine == other || ( mine != base && other != base ) )
+            continue;
+
+        const KIID_PATH            id = KICAD_DIFF::LibraryItemKiidPath( name );
+        const KICAD_DIFF::ITEM_RES kind =
+                mine == base ? KICAD_DIFF::ITEM_RES::TAKE_THEIRS : KICAD_DIFF::ITEM_RES::TAKE_OURS;
+
+        auto action = std::ranges::find_if( plan.actions,
+                                            [&]( const KICAD_DIFF::ITEM_RESOLUTION& aAction )
+                                            {
+                                                return aAction.id == id;
+                                            } );
+
+        if( action == plan.actions.end() )
+        {
+            plan.actions.push_back( { id, kind, {} } );
+        }
+        else
+        {
+            action->kind = kind;
+            action->props.clear();
+        }
+
+        std::erase( plan.unresolved, id );
+    }
+
+    std::map<KIID_PATH, const KICAD_DIFF::ITEM_CHANGE*> ourChanges = KICAD_DIFF::IndexChangesByKiid( ourDocDiff );
+    std::map<KIID_PATH, const KICAD_DIFF::ITEM_CHANGE*> theirChanges = KICAD_DIFF::IndexChangesByKiid( theirDocDiff );
+
+    auto changeFor = []( const std::map<KIID_PATH, const KICAD_DIFF::ITEM_CHANGE*>& aChanges,
+                         const KIID_PATH& aId ) -> const KICAD_DIFF::ITEM_CHANGE*
+    {
+        auto it = aChanges.find( aId );
+        return it != aChanges.end() ? it->second : nullptr;
+    };
+
+    auto combine = [&]( const KIID_PATH& aId ) -> std::unique_ptr<LIB_SYMBOL>
+    {
+        const KICAD_DIFF::ITEM_CHANGE* ourChange = changeFor( ourChanges, aId );
+        const KICAD_DIFF::ITEM_CHANGE* theirChange = changeFor( theirChanges, aId );
+
+        if( !ourChange || !theirChange || !ourChange->refdes )
+            return nullptr;
+
+        const wxString& name = *ourChange->refdes;
+        auto            ancestorSymbol = ancestor.map.find( name );
+        auto            ourSymbol = ours.map.find( name );
+        auto            theirSymbol = theirs.map.find( name );
+
+        if( ancestorSymbol == ancestor.map.end() || ourSymbol == ours.map.end() || theirSymbol == theirs.map.end() )
+            return nullptr;
+
+        return KICAD_DIFF::CombineSymbolEdits( *ancestorSymbol->second, *ourSymbol->second, *theirSymbol->second,
+                                               *ourChange, *theirChange );
+    };
+
+    std::function<std::set<wxString>( const KIID_PATH& )> editedNames;
+
+    // Only the dialog can settle two edits of one symbol that do not combine
+    if( aInteractive )
+        editedNames = KICAD_DIFF::EditedNamesIn( ourDocDiff, theirDocDiff );
+
+    KICAD_DIFF::SettleLibraryMerges(
+            plan,
+            [&]( const KIID_PATH& aId )
+            {
+                return combine( aId ) != nullptr;
+            },
+            editedNames );
+
+    bool userDecided = false;
+
+    if( aInteractive && !KICAD_DIFF::BuildConflictList( plan ).empty() )
+    {
+        if( !DIALOG_KICAD_MERGE_3WAY::CanOpen( *m_reporter ) )
+            return CLI::EXIT_CODES::ERR_ARGS;
+
+        std::set<wxString> names;
+
+        for( const KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP* side : { &ancestor.map, &ours.map, &theirs.map } )
+        {
+            for( const auto& [name, symbol] : *side )
+                names.insert( name );
+        }
+
+        // Each side is drawn over the common version so its own edits stand out
+        auto ctx = DIALOG_KICAD_MERGE_3WAY::LibraryContext(
+                names,
+                [&]( WIDGET_DIFF_CANVAS& aCanvas, DIALOG_KICAD_MERGE_3WAY::SIDE aSide, const wxString& aName )
+                {
+                    const KICAD_DIFF::SYM_LIB_DIFFER::SYMBOL_MAP* side = &ours.map;
+
+                    if( aSide == DIALOG_KICAD_MERGE_3WAY::SIDE::THEIRS )
+                        side = &theirs.map;
+                    else if( aSide == DIALOG_KICAD_MERGE_3WAY::SIDE::ANCESTOR )
+                        side = &ancestor.map;
+
+                    KICAD_DIFF::ShowSymbolPair( aCanvas, ancestor.map, *side, aName );
+                } );
+
+        ctx.oursChanges = ourChanges;
+        ctx.theirsChanges = theirChanges;
+        ctx.units = std::make_shared<UNITS_PROVIDER>( schIUScale, EDA_UNITS::MM );
+
+        DIALOG_KICAD_MERGE_3WAY dlg( wxTheApp->GetTopWindow(), plan, std::move( ctx ) );
+
+        // Cancelling leaves the conflicts unresolved and the files untouched
+        if( dlg.ShowModal() != wxID_APPLY )
+            return CLI::EXIT_CODES::ERR_CANCELLED;
+
+        plan = dlg.GetResolvedPlan();
+        userDecided = true;
+    }
+
     const KICAD_DIFF::MERGE_PLAN planSnapshot = plan;
 
-    KICAD_DIFF::SYM_LIB_MERGE_APPLIER        applier( ancestor.map, ours.map, theirs.map, std::move( plan ) );
+    KICAD_DIFF::SYM_LIB_MERGE_APPLIER        applier( ancestor.map, ours.map, theirs.map, std::move( plan ), combine );
     std::vector<std::unique_ptr<LIB_SYMBOL>> merged = applier.Apply();
 
-    // Per-property symbol merge isn't implemented; MERGE_PROPS resolutions are
-    // downgraded to TAKE_OURS. Surface that as unresolved so the user sees a
-    // marker instead of silent partial-merge.
+    // A symbol whose edits do not combine falls back to our side. Surface that
+    // as unresolved so the user sees a marker instead of silent partial-merge.
     const bool hadSilentFallback = applier.GetReport().mergePropsFallback > 0;
 
     // Serialize via the sexpr lib cache: create at output path, add each
@@ -3650,6 +3980,25 @@ int EESCHEMA_JOBS_HANDLER::runSymLibMerge( const wxString& aAncestor, const wxSt
     }
 
     // The merged library was saved above, so the output is always valid.
+    try
+    {
+        // A pick can still orphan a derived symbol, which the reload rejects
+        auto [mergedOwners, mergedMap] = KICAD_DIFF::SYM_LIB_DIFFER::LoadLibrary( outFn.GetFullPath() );
+
+        // A side the user picks drops the other side's edit on purpose
+        if( userDecided && planSnapshot.Resolved() && !hadSilentFallback )
+            return CLI::EXIT_CODES::SUCCESS;
+
+        // Unresolved symbols fall back to one side, so a merge is clean only when it provably keeps both
+        if( KICAD_DIFF::SYM_LIB_DIFFER::MergeKeepsBothSides( ancestor.map, ours.map, theirs.map, mergedMap ) )
+            return CLI::EXIT_CODES::SUCCESS;
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        m_reporter->Report( wxString::Format( _( "Failed to load %s: %s\n" ), aOutput, ioe.What() ),
+                            RPT_SEVERITY_ERROR );
+    }
+
     if( !planSnapshot.Resolved() || hadSilentFallback )
     {
         // Conflict count = engine-unresolved ∪ applier-downgraded (deduped, so
@@ -3666,5 +4015,7 @@ int EESCHEMA_JOBS_HANDLER::runSymLibMerge( const wxString& aAncestor, const wxSt
         return CLI::EXIT_CODES::ERR_RC_VIOLATIONS;
     }
 
-    return CLI::EXIT_CODES::SUCCESS;
+    m_reporter->Report( wxString::Format( _( "Symbol library merge in %s dropped an edit from one side\n" ), aOutput ),
+                        RPT_SEVERITY_WARNING );
+    return CLI::EXIT_CODES::ERR_RC_VIOLATIONS;
 }

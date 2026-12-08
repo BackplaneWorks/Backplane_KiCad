@@ -324,7 +324,9 @@ void PCB_SHAPE::Serialize( google::protobuf::Any &aContainer ) const
     }
 
     kiapi::common::PackCustomProperties( msg.mutable_custom_properties(), *this );
-    aContainer.PackFrom( msg );
+
+    if( !aContainer.PackFrom( msg ) )
+        wxFAIL_MSG( wxT( "Failed to pack PCB_SHAPE" ) );
 }
 
 
@@ -452,33 +454,29 @@ void PCB_SHAPE::SetLayer( PCB_LAYER_ID aLayer )
 
 int PCB_SHAPE::GetSolderMaskExpansion() const
 {
-    int margin = 0;
+    const BOARD*       board = GetBoard();
+    std::optional<int> margin;
 
-    if( GetBoard() && GetBoard()->GetDesignSettings().m_DRCEngine
-        && GetBoard()->GetDesignSettings().m_DRCEngine->HasRulesForConstraintType( SOLDER_MASK_EXPANSION_CONSTRAINT ) )
+    if( board && board->GetDesignSettings().m_DRCEngine
+        && board->GetDesignSettings().m_DRCEngine->HasRulesForConstraintType( SOLDER_MASK_EXPANSION_CONSTRAINT ) )
     {
-        DRC_CONSTRAINT              constraint;
-        std::shared_ptr<DRC_ENGINE> drcEngine = GetBoard()->GetDesignSettings().m_DRCEngine;
-
-        constraint = drcEngine->EvalRules( SOLDER_MASK_EXPANSION_CONSTRAINT, this, nullptr, m_layer );
+        DRC_CONSTRAINT constraint = board->GetDesignSettings().m_DRCEngine->EvalRules( SOLDER_MASK_EXPANSION_CONSTRAINT,
+                                                                                       this, nullptr, m_layer );
 
         if( constraint.m_Value.HasOpt() )
             margin = constraint.m_Value.Opt();
     }
-    else if( m_solderMaskMargin.has_value() )
-    {
-        margin = m_solderMaskMargin.value();
-    }
-    else if( const BOARD* board = GetBoard() )
-    {
+
+    if( !margin.has_value() )
+        margin = m_solderMaskMargin;
+
+    if( !margin.has_value() && board )
         margin = board->GetDesignSettings().m_SolderMaskExpansion;
-    }
 
-    // Ensure the resulting mask opening has a non-negative size
-    if( margin < 0 && !IsSolidFill() )
-        margin = std::max( margin, -GetWidth() / 2 );
+    if( IsSolidFill() )
+        return margin.value_or( 0 );
 
-    return margin;
+    return std::max( margin.value_or( 0 ), -GetWidth() / 2 );
 }
 
 
@@ -1614,8 +1612,8 @@ void PCB_SHAPE::SetIsProxyItem( bool aIsProxy )
     {
         if( GetShape() == SHAPE_T::SEGMENT )
         {
-            if( parentPad && parentPad->GetLocalThermalSpokeWidthOverride().has_value() )
-                SetWidth( parentPad->GetLocalThermalSpokeWidthOverride().value() );
+            if( parentPad && parentPad->GetLocalThermalSpokeWidthOverride( m_layer ).has_value() )
+                SetWidth( parentPad->GetLocalThermalSpokeWidthOverride( m_layer ).value() );
             else
                 SetWidth( pcbIUScale.mmToIU( ZONE_THERMAL_RELIEF_COPPER_WIDTH_MM ) );
         }
@@ -1967,6 +1965,9 @@ bool PCB_SHAPE::operator==( const PCB_SHAPE& aOther ) const
     if( m_isKnockout != other.m_isKnockout )
         return false;
 
+    if( m_proxyItem != other.m_proxyItem )
+        return false;
+
     if( m_isLocked != other.m_isLocked )
         return false;
 
@@ -2055,7 +2056,8 @@ static struct PCB_SHAPE_DESC
 
         propMgr.ReplaceProperty( TYPE_HASH( BOARD_CONNECTED_ITEM ), _HKI( "Layer" ),
                     new PROPERTY_ENUM<PCB_SHAPE, PCB_LAYER_ID>( _HKI( "Layer" ),
-                                shapeLayerSetter, shapeLayerGetter ) ).SetIsCopyable();
+                                shapeLayerSetter, shapeLayerGetter ) )
+                .SetIsCopyable();
 
         auto isPolygonOrEllipse =
                 []( INSPECTABLE* aItem ) -> bool
@@ -2210,12 +2212,14 @@ static struct PCB_SHAPE_DESC
         propMgr.AddProperty( new PROPERTY<PCB_SHAPE, bool>( _HKI( "Soldermask" ),
                     &PCB_SHAPE::SetHasSolderMask, &PCB_SHAPE::HasSolderMask ),
                     groupTechLayers )
-                .SetAvailableFunc( isExternalCuLayer ).SetIsCopyable();
+                .SetAvailableFunc( isExternalCuLayer )
+                .SetIsCopyable();
 
         propMgr.AddProperty( new PROPERTY<PCB_SHAPE, std::optional<int>>( _HKI( "Soldermask Margin Override" ),
                     &PCB_SHAPE::SetLocalSolderMaskMargin, &PCB_SHAPE::GetLocalSolderMaskMargin,
                     PROPERTY_DISPLAY::PT_SIZE ),
                     groupTechLayers )
-                .SetAvailableFunc( isExternalCuLayer ).SetIsCopyable();
+                .SetAvailableFunc( isExternalCuLayer )
+                .SetIsCopyable();
     }
 } _PCB_SHAPE_DESC;

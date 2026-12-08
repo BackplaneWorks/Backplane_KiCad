@@ -328,7 +328,7 @@ XNODE* NETLIST_EXPORTER_XML::makeSymbols( unsigned aCtl )
                 [&sheet]( SCH_SYMBOL* a, SCH_SYMBOL* b )
                 {
                     return ( StrNumCmp( a->GetRef( &sheet, false ),
-                                        b->GetRef( &sheet, false ), true ) < 0 );
+                                        b->GetRef( &sheet, false ), CMP_T::IGNORE_CASE ) < 0 );
                 };
 
         std::set<SCH_SYMBOL*, decltype( cmp )> ordered_symbols( cmp );
@@ -1497,19 +1497,19 @@ XNODE* NETLIST_EXPORTER_XML::makeNetChains()
             xmember->AddAttribute( wxT( "net" ), net );
         }
 
-        if( !chain->GetTerminalRef( 0 ).IsEmpty() || !chain->GetTerminalRef( 1 ).IsEmpty() )
+        if( !chain->GetTerminalRefDes( 0 ).IsEmpty() || !chain->GetTerminalRefDes( 1 ).IsEmpty() )
         {
             XNODE* xterms;
             xchain->AddChild( xterms = node( wxT( "terminal_pins" ) ) );
 
             for( int i = 0; i < 2; ++i )
             {
-                if( chain->GetTerminalRef( i ).IsEmpty() )
+                if( chain->GetTerminalRefDes( i ).IsEmpty() )
                     continue;
 
                 XNODE* xterm;
                 xterms->AddChild( xterm = node( wxT( "terminal_pin" ) ) );
-                xterm->AddAttribute( wxT( "ref" ), chain->GetTerminalRef( i ) );
+                xterm->AddAttribute( wxT( "ref" ), chain->GetTerminalRefDes( i ) );
                 xterm->AddAttribute( wxT( "pin" ), chain->GetTerminalPinNum( i ) );
             }
         }
@@ -1533,7 +1533,7 @@ XNODE* NETLIST_EXPORTER_XML::node( const wxString& aName, const wxString& aTextu
 static bool sortPinsByNumber( SCH_PIN* aPin1, SCH_PIN* aPin2 )
 {
     // return "lhs < rhs"
-    return StrNumCmp( aPin1->GetShownNumber(), aPin2->GetShownNumber(), true ) < 0;
+    return StrNumCmp( aPin1->GetShownNumber(), aPin2->GetShownNumber(), CMP_T::IGNORE_CASE ) < 0;
 }
 
 

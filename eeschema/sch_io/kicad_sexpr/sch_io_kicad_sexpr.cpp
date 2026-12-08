@@ -32,6 +32,7 @@
 #include <base_units.h>
 #include <bitmap_base.h>
 #include <common.h> // ExpandTextVars
+#include <core/leak_at_exit.h>
 #include <wildcards_and_files_ext.h>
 #include <build_version.h>
 #include <sch_selection.h>
@@ -185,7 +186,10 @@ SCH_IO_KICAD_SEXPR::SCH_IO_KICAD_SEXPR() : SCH_IO( wxS( "Eeschema s-expression" 
 
 SCH_IO_KICAD_SEXPR::~SCH_IO_KICAD_SEXPR()
 {
-    delete m_cache;
+    if( m_leakCacheAtExit )
+        LSAN_IGNORE( m_cache );
+    else
+        delete m_cache;
 }
 
 
@@ -209,7 +213,7 @@ SCH_SHEET* SCH_IO_KICAD_SEXPR::LoadSchematicFile( const wxString& aFileName, SCH
                                                   SCH_SHEET* aAppendToMe,
                                                   const std::map<std::string, UTF8>* aProperties )
 {
-    wxASSERT( !aFileName || aSchematic != nullptr );
+    wxCHECK( !aFileName || aSchematic != nullptr, nullptr );
 
     SCH_SHEET*  sheet;
 
@@ -374,6 +378,10 @@ void SCH_IO_KICAD_SEXPR::loadHierarchy( const SCH_SHEET_PATH& aParentSheetPath, 
             {
                 loadFile( fileName.GetFullPath(), aSheet );
             }
+            catch( const IO_CANCELLED& )
+            {
+                throw;
+            }
             catch( const IO_ERROR& ioe )
             {
                 // If there is a problem loading the root sheet, there is no recovery.
@@ -459,7 +467,7 @@ void SCH_IO_KICAD_SEXPR::loadFile( const wxString& aFileName, SCH_SHEET* aSheet 
 
         for( const auto& [name, terms] : parser.GetNetChainTerminalRefs() )
         {
-            termRefs[name] = { { terms.first.ref, terms.first.pin }, { terms.second.ref, terms.second.pin } };
+            termRefs[name] = { { terms.first.refDes, terms.first.pinNum }, { terms.second.refDes, terms.second.pinNum } };
         }
 
         m_schematic->ConnectionGraph()->SetNetChainTerminalRefOverrides( termRefs );
@@ -485,7 +493,7 @@ void SCH_IO_KICAD_SEXPR::LoadContent( LINE_READER& aReader, SCH_SHEET* aSheet, i
 
         for( const auto& [name, terms] : parser.GetNetChainTerminalRefs() )
         {
-            termRefs[name] = { { terms.first.ref, terms.first.pin }, { terms.second.ref, terms.second.pin } };
+            termRefs[name] = { { terms.first.refDes, terms.first.pinNum }, { terms.second.refDes, terms.second.pinNum } };
         }
 
         m_schematic->ConnectionGraph()->SetNetChainTerminalRefOverrides( termRefs );
@@ -494,27 +502,24 @@ void SCH_IO_KICAD_SEXPR::LoadContent( LINE_READER& aReader, SCH_SHEET* aSheet, i
 }
 
 
-void SCH_IO_KICAD_SEXPR::SaveSchematicFile( const wxString& aFileName, SCH_SHEET* aSheet,
-                                            SCHEMATIC*             aSchematic,
+void SCH_IO_KICAD_SEXPR::SaveSchematicFile( const wxString& aFileName, SCH_SHEET* aSheet, SCHEMATIC* aSchematic,
                                             const std::map<std::string, UTF8>* aProperties )
 {
     wxCHECK_RET( aSheet != nullptr, "NULL SCH_SHEET object." );
     wxCHECK_RET( !aFileName.IsEmpty(), "No schematic file name defined." );
+    wxCHECK_RET( aSheet->GetScreen(), "Sheet has no screen." );
 
-    if( aSheet->GetScreen() )
+    wxString sanityResult = aSheet->GetScreen()->GroupsSanityCheck();
+
+    if( sanityResult != wxEmptyString && m_queryUserCallback )
     {
-        wxString sanityResult = aSheet->GetScreen()->GroupsSanityCheck();
-
-        if( sanityResult != wxEmptyString && m_queryUserCallback )
+        if( !m_queryUserCallback( _( "Internal Group Data Error" ), wxICON_ERROR,
+                                  wxString::Format( _( "Error validating group structure: %s\n\n"
+                                                       "Please report this bug." ),
+                                                    sanityResult ),
+                                  _( "Save Anyway" ) ) )
         {
-            if( !m_queryUserCallback( _( "Internal Group Data Error" ), wxICON_ERROR,
-                                      wxString::Format( _( "Please report this bug.  Error validating group "
-                                                           "structure: %s\n\nSave anyway?" ),
-                                                        sanityResult ),
-                                      _( "Save Anyway" ) ) )
-            {
-                return;
-            }
+            return;
         }
     }
 
@@ -529,10 +534,10 @@ void SCH_IO_KICAD_SEXPR::SaveSchematicFile( const wxString& aFileName, SCH_SHEET
     formatter.Finish();
 
     if( aSheet->GetScreen() )
+    {
         aSheet->GetScreen()->BackplaneMetadata().Save( fn.GetFullPath() );
-
-    if( aSheet->GetScreen() )
         aSheet->GetScreen()->SetFileExists( true );
+    }
 }
 
 
@@ -647,7 +652,7 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
             break;
 
         case SCH_RULE_AREA_T:
-            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ) );
+            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ), *m_schematic, sheets, false );
             break;
 
         case SCH_TEXT_T:
@@ -689,14 +694,14 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
 
             const SCH_NETCHAIN& sig = *sigPtr;
 
-            if( sig.GetTerminalRef( 0 ).IsEmpty() || sig.GetTerminalRef( 1 ).IsEmpty() )
+            if( sig.GetTerminalRefDes( 0 ).IsEmpty() || sig.GetTerminalRefDes( 1 ).IsEmpty() )
                 continue;
 
             m_out->Print( "(net_chain %s", m_out->Quotew( sig.GetName() ).c_str() );
 
-            m_out->Print( " (from %s %s)", m_out->Quotew( sig.GetTerminalRef( 0 ) ).c_str(),
+            m_out->Print( " (from %s %s)", m_out->Quotew( sig.GetTerminalRefDes( 0 ) ).c_str(),
                           m_out->Quotew( sig.GetTerminalPinNum( 0 ) ).c_str() );
-            m_out->Print( " (to %s %s)", m_out->Quotew( sig.GetTerminalRef( 1 ) ).c_str(),
+            m_out->Print( " (to %s %s)", m_out->Quotew( sig.GetTerminalRefDes( 1 ) ).c_str(),
                           m_out->Quotew( sig.GetTerminalPinNum( 1 ) ).c_str() );
 
             if( !sig.GetNetClass().IsEmpty() )
@@ -772,7 +777,7 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SELECTION* aSelection, SCH_SHEET_PATH* aSel
     m_out = aFormatter;
 
     std::map<wxString, LIB_SYMBOL*> libSymbols;
-    SCH_SCREEN*                     screen = aSelection->GetScreen();
+    SCH_SCREEN*                     screen = aSelectionPath->LastScreen();
     std::set<SCH_TABLE*>            promotedTables;
 
     for( EDA_ITEM* item : *aSelection )
@@ -856,7 +861,8 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SELECTION* aSelection, SCH_SHEET_PATH* aSel
             break;
 
         case SCH_RULE_AREA_T:
-            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ) );
+            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ), aSchematic, sheets, aForClipboard,
+                          aSelectionPath );
             break;
 
         case SCH_TEXT_T:
@@ -1096,19 +1102,19 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
 
     for( const std::unique_ptr<SCH_PIN>& pin : aSymbol->GetRawPins() )
     {
+        m_out->Print( "(pin %s", m_out->Quotew( pin->GetNumber() ).c_str() );
+        KICAD_FORMAT::FormatUuid( m_out, pin->m_Uuid );
+        KICAD_FORMAT::FormatCustomProperties( m_out, *pin );
+
         // There was a bug introduced somewhere in the original alternated pin code that would
         // set the alternate pin to the default pin name which caused a number of library symbol
         // comparison issues.  Clearing the alternate pin resolves this issue.
         if( pin->GetAlt().IsEmpty() || ( pin->GetAlt() == pin->GetBaseName() ) )
         {
-            m_out->Print( "(pin %s", m_out->Quotew( pin->GetNumber() ).c_str() );
-            KICAD_FORMAT::FormatUuid( m_out, pin->m_Uuid );
             m_out->Print( ")" );
         }
         else
         {
-            m_out->Print( "(pin %s", m_out->Quotew( pin->GetNumber() ).c_str() );
-            KICAD_FORMAT::FormatUuid( m_out, pin->m_Uuid );
             m_out->Print( "(alternate %s))", m_out->Quotew( pin->GetAlt() ).c_str() );
         }
     }
@@ -1403,6 +1409,7 @@ void SCH_IO_KICAD_SEXPR::saveSheet( SCH_SHEET* aSheet, const SCH_SHEET_LIST& aSh
         KICAD_FORMAT::FormatUuid( m_out, pin->m_Uuid );
 
         pin->Format( m_out, 0 );
+        KICAD_FORMAT::FormatCustomProperties( m_out, *pin );
 
         m_out->Print( ")" );  // Closes pin token.
     }
@@ -1648,7 +1655,9 @@ void SCH_IO_KICAD_SEXPR::saveShape( SCH_SHAPE* aShape )
 }
 
 
-void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea )
+void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea, const SCHEMATIC& aSchematic,
+                                       const SCH_SHEET_LIST& aSheetList, bool aForClipboard,
+                                       const SCH_SHEET_PATH* aRelativePath )
 {
     wxCHECK_RET( aRuleArea != nullptr && m_out != nullptr, "" );
 
@@ -1661,6 +1670,85 @@ void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea )
     KICAD_FORMAT::FormatBool( m_out, "in_bom", !aRuleArea->GetExcludedFromBOM() );
     KICAD_FORMAT::FormatBool( m_out, "on_board", !aRuleArea->GetExcludedFromBoard() );
     KICAD_FORMAT::FormatBool( m_out, "dnp", aRuleArea->GetDNP() );
+
+    // Instances grouped by project, holding only the variants that differ from the base values
+    std::map<KIID, std::vector<SCH_RULE_AREA_INSTANCE>> projectInstances;
+
+    for( const SCH_RULE_AREA_INSTANCE& inst : aRuleArea->GetInstances() )
+    {
+        KIID_PATH pathToCheck = aSchematic.NormalizeInstancePath( inst.m_Path );
+
+        if( pathToCheck.empty() )
+            continue;
+
+        bool belongsToThisProject = aSchematic.IsInstancePathInProject( pathToCheck );
+
+        // Keep all instance data on the clipboard since paste may need it
+        if( !aForClipboard && belongsToThisProject && !aSheetList.GetSheetPathByKIIDPath( pathToCheck ) )
+            continue;
+
+        SCH_RULE_AREA_INSTANCE written = inst;
+
+        std::erase_if( written.m_Variants,
+                       [&]( const auto& aEntry )
+                       {
+                           return !aEntry.second.HasDifferentials( *aRuleArea );
+                       } );
+
+        if( written.m_Variants.empty() )
+            continue;
+
+        if( belongsToThisProject )
+            written.m_ProjectName = aSchematic.Project().GetProjectName();
+
+        if( aForClipboard && aRelativePath )
+            written.m_Path.MakeRelativeTo( aRelativePath->Path() );
+
+        projectInstances[pathToCheck[0]].push_back( std::move( written ) );
+    }
+
+    if( !projectInstances.empty() )
+    {
+        m_out->Print( "(instances" );
+
+        for( auto& [uuid, instances] : projectInstances )
+        {
+            std::sort( instances.begin(), instances.end(),
+                       []( const SCH_RULE_AREA_INSTANCE& aLhs, const SCH_RULE_AREA_INSTANCE& aRhs )
+                       {
+                           return aLhs.m_Path < aRhs.m_Path;
+                       } );
+
+            m_out->Print( "(project %s", m_out->Quotew( instances[0].m_ProjectName ).c_str() );
+
+            for( const SCH_RULE_AREA_INSTANCE& instance : instances )
+            {
+                m_out->Print( "(path %s", m_out->Quotew( instance.m_Path.AsString() ).c_str() );
+
+                for( const auto& [name, variant] : instance.m_Variants )
+                {
+                    m_out->Print( "(variant (name %s)", m_out->Quotew( name ).c_str() );
+
+                    if( variant.m_DNP != aRuleArea->GetDNP() )
+                        KICAD_FORMAT::FormatBool( m_out, "dnp", variant.m_DNP );
+
+                    if( variant.m_ExcludedFromSim != aRuleArea->GetExcludedFromSim() )
+                        KICAD_FORMAT::FormatBool( m_out, "exclude_from_sim", variant.m_ExcludedFromSim );
+
+                    if( variant.m_ExcludedFromBOM != aRuleArea->GetExcludedFromBOM() )
+                        KICAD_FORMAT::FormatBool( m_out, "in_bom", !variant.m_ExcludedFromBOM );
+
+                    m_out->Print( ")" );
+                }
+
+                m_out->Print( ")" );
+            }
+
+            m_out->Print( ")" );
+        }
+
+        m_out->Print( ")" ); // Closes `instances`.
+    }
 
     saveShape( aRuleArea );
 
@@ -2021,10 +2109,40 @@ void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
         // a spectacular episode in memory management:
         delete m_cache;
         m_cache = new SCH_IO_KICAD_SEXPR_LIB_CACHE( aLibraryFileName );
+        m_cache->m_loadCancelled = &m_loadCancelled;
 
         if( !isBuffering( aProperties ) || ( isNewCache && m_cache->isLibraryPathValid() ) )
         {
-            m_cache->Load();
+            // Only for this load, since the reporter may not live as long as the cache
+            m_cache->m_progressReporter = m_progressReporter;
+
+            try
+            {
+                m_cache->Load();
+            }
+            catch( const IO_CANCELLED& )
+            {
+                delete m_cache;
+                m_cache = nullptr;
+                throw;
+            }
+            catch( const IO_ERROR& )
+            {
+                // A cancelled load holds part of the library, so the next load must read it again
+                if( m_loadCancelled.load() )
+                {
+                    delete m_cache;
+                    m_cache = nullptr;
+                }
+                else
+                {
+                    m_cache->m_progressReporter = nullptr;
+                }
+
+                throw;
+            }
+
+            m_cache->m_progressReporter = nullptr;
             m_cache->m_modHash = oldModifyHash + 1;
         }
     }

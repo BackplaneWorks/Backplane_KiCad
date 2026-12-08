@@ -31,11 +31,11 @@
 #include <filter_reader.h>
 #include <footprint_library_adapter.h>
 #include <validators.h>
+#include <dialogs/dialog_library_source_setup.h>
 #include <dialogs/dialog_text_entry.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
 #include <tools/board_editor_control.h>
-#include <tools/pad_tool.h>
 #include <footprint.h>
 #include <zone.h>
 #include <pcb_group.h>
@@ -50,6 +50,8 @@
 #include <settings/settings_manager.h>
 #include <kiplatform/ui.h>
 #include <project_pcb.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <widgets/mdw_member_index.h>
 #include <project/project_file.h>
 #include <footprint_editor_settings.h>
 #include <footprint_viewer_frame.h>
@@ -277,6 +279,10 @@ void FOOTPRINT_EDIT_FRAME::ExportFootprint( FOOTPRINT* aFootprint )
         return;
 
     fn = EnsureFileExtension( dlg.GetPath(), FILEEXT::KiCadFootprintFileExtension );
+
+    if( !ConfirmAddedExtensionOverwrite( this, dlg.GetPath(), fn.GetFullPath() ) )
+        return;
+
     cfg->m_LastExportPath = fn.GetPath();
 
     try
@@ -410,6 +416,17 @@ wxString PCB_BASE_EDIT_FRAME::createNewLibrary( const wxString& aDialogTitle, co
             {
                 wxString msg = wxString::Format( _( "Library %s is read only." ), libPath );
                 ShowInfoBarError( msg );
+                return wxEmptyString;
+            }
+            else if( std::optional<LIBRARY_TABLE_ROW*> row =
+                             PROJECT_PCB::FootprintLibAdapter( &Prj() )->FindRowByURI( libPath );
+                     row && MDW_LIBRARY_SOURCES::TeamLibrariesEnabled()
+                     && !MDW_LIBRARY_SOURCES::MarkerOf( ( *row )->Options() ).IsEmpty() )
+            {
+                // Replacing a whole team library would drop its released footprints without a Revise
+                ShowInfoBarError( wxString::Format( _( "%s is a team library and cannot be replaced. Check in "
+                                                       "changes to its footprints instead." ),
+                                                    libPath ) );
                 return wxEmptyString;
             }
             else
@@ -613,7 +630,7 @@ bool PCB_BASE_EDIT_FRAME::AddLibrary( const wxString& aDialogTitle, const wxStri
 
 bool FOOTPRINT_EDIT_FRAME::DeleteFootprintFromLibrary( const LIB_ID& aFPID, bool aConfirm )
 {
-    if( !aFPID.IsValid() )
+    if( !aFPID.IsValid() || RefuseReleasedChange( aFPID ) )
         return false;
 
     LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
@@ -671,8 +688,7 @@ bool FOOTPRINT_EDIT_FRAME::DeleteFootprintFromLibrary( const LIB_ID& aFPID, bool
 }
 
 
-void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib, const wxString& aLibName,
-                                                wxString* aLibPath )
+void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib )
 {
     if( GetBoard()->GetFirstFootprint() == nullptr )
     {
@@ -704,23 +720,10 @@ void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib, const wxStr
             return;
     }
 
-    if( !aLibName.IsEmpty() )
-        nickname = aLibName; // non-interactive callers
-
     prj.SetRString( PROJECT::PCB_LIB_NICKNAME, nickname );
 
-    if( aLibPath )
-    {
-        if( std::optional<wxString> optUri =
-                    Pgm().GetLibraryManager().GetFullURI( LIBRARY_TABLE_TYPE::FOOTPRINT, nickname ) )
-        {
-            *aLibPath = *optUri;
-        }
-        else
-        {
-            *aLibPath = nickname;
-        }
-    }
+    wxArrayString refused;
+    bool          anySaved = false;
 
     for( FOOTPRINT* footprint : GetBoard()->Footprints() )
     {
@@ -730,7 +733,17 @@ void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib, const wxStr
         {
             FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &Prj() );
 
-            if( !footprint->GetFPID().GetLibItemName().empty() )    // Handle old boards.
+            LIB_ID destination( nickname, footprint->GetFPID().GetLibItemName() );
+
+            // Exporting over a released library footprint would replace it without a Revise
+            if( !destination.GetLibItemName().empty()
+                && FOOTPRINT_EDIT_FRAME::IsReleasedTeamPart( Prj(), destination ) )
+            {
+                // Several board footprints can share one library footprint
+                if( refused.Index( destination.GetUniStringLibItemName() ) == wxNOT_FOUND )
+                    refused.Add( destination.GetUniStringLibItemName() );
+            }
+            else if( !footprint->GetFPID().GetLibItemName().empty() )    // Handle old boards.
             {
                 std::unique_ptr<FOOTPRINT> fpCopy(
                         static_cast<FOOTPRINT*>( footprint->Duplicate( IGNORE_PARENT_GROUP ) ) );
@@ -751,6 +764,8 @@ void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib, const wxStr
             DisplayError( this, ioe.What() );
         }
 
+        anySaved |= saved;
+
         // Relink only if the footprint was actually written; otherwise the board would point
         // at an entry the library does not contain.
         if( map && saved )
@@ -760,6 +775,19 @@ void PCB_EDIT_FRAME::ExportFootprintsToLibrary( bool aStoreInNewLib, const wxStr
             footprint->SetFPID( id );
         }
     }
+
+    if( anySaved )
+    {
+        if( std::optional<LIBRARY_TABLE_ROW*> row = PROJECT_PCB::FootprintLibAdapter( &Prj() )->GetRow( nickname ) )
+            MdwWarnLocalSave( this, MDW_LIBRARY_TYPE::FOOTPRINT, **row );
+    }
+
+    if( !refused.empty() )
+    {
+        DisplayInfoMessage( this, wxString::Format( _( "These footprints are released in '%s' and were not "
+                                                       "replaced. Revise them to change them:\n\n%s" ),
+                                                    nickname, wxJoin( refused, '\n', '\0' ) ) );
+    }
 }
 
 
@@ -768,10 +796,7 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprint( FOOTPRINT* aFootprint )
     if( !aFootprint )      // Happen if no footprint loaded
         return false;
 
-    PAD_TOOL* padTool = m_toolManager->GetTool<PAD_TOOL>();
-
-    if( padTool->InPadEditMode() )
-        m_toolManager->RunAction( PCB_ACTIONS::recombinePad );
+    recombineEditedPad();
 
     wxString libraryName = aFootprint->GetFPID().GetLibNickname();
     wxString footprintName = aFootprint->GetFPID().GetLibItemName();
@@ -818,6 +843,20 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprint( FOOTPRINT* aFootprint )
         return false;
     }
 
+    bool replaces = false;
+
+    if( !confirmSaveOverChangedFootprint( aFootprint, libraryName, replaces ) )
+        return false;
+
+    // A team footprint saved over a newer version must be settled against it before it is released
+    if( replaces )
+    {
+        std::optional<LIBRARY_TABLE_ROW*> row = PROJECT_PCB::FootprintLibAdapter( &Prj() )->GetRow( libraryName );
+
+        if( row && !MarkOverwrittenParts( this, Prj(), MDW_LIBRARY_TYPE::FOOTPRINT, **row, { footprintName } ) )
+            return false;
+    }
+
     // Save the renamed footprint before deleting the original, so a failed save does not
     // destroy the old entry and lose the user's work (issue #23850).
     if( !SaveFootprintInLibrary( aFootprint, libraryName ) )
@@ -832,7 +871,48 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprint( FOOTPRINT* aFootprint )
         SyncLibraryTree( true );
     }
 
+    if( aFootprint == GetBoard()->GetFirstFootprint() )
+        setLoadBaseline( *aFootprint );
+
     return true;
+}
+
+
+bool FOOTPRINT_EDIT_FRAME::confirmSaveOverChangedFootprint( const FOOTPRINT* aFootprint, const wxString& aLibrary,
+                                                            bool& aReplaces )
+{
+    // The baseline belongs to the open footprint, and a footprint never saved has no file to have changed
+    if( !m_originalFootprintCopy || aFootprint != GetBoard()->GetFirstFootprint() || !m_activeTab
+        || m_activeTab->IsUnsaved() || m_originalFootprintCopy->GetFPID().GetLibNickname().wx_str() != aLibrary )
+    {
+        return true;
+    }
+
+    bool changed = false;
+
+    try
+    {
+        FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &Prj() );
+        std::unique_ptr<FOOTPRINT> onDisk = adapter->FootprintOnDisk( aLibrary, m_footprintNameWhenLoaded );
+
+        changed = footprintChangedOnDisk( *m_originalFootprintCopy, onDisk.get() );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        // A file that no longer parses, such as one left with conflict markers, must not be saved over unseen
+        DisplayErrorMessage( this,
+                             wxString::Format( _( "Footprint '%s' was not saved because its library file could "
+                                                  "not be read." ),
+                                               UnescapeString( m_footprintNameWhenLoaded ) ),
+                             ioe.What() );
+        return false;
+    }
+
+    if( !changed )
+        return true;
+
+    aReplaces = ConfirmSaveOverChangedParts( this, { m_footprintNameWhenLoaded } );
+    return aReplaces;
 }
 
 
@@ -879,6 +959,10 @@ bool FOOTPRINT_EDIT_FRAME::DuplicateFootprint( FOOTPRINT* aFootprint )
 bool FOOTPRINT_EDIT_FRAME::SaveFootprintInLibrary( FOOTPRINT* aFootprint,
                                                    const wxString& aLibraryName )
 {
+    // Every way of writing a footprint into a library comes through here, so a released one is refused here
+    if( RefuseReleasedChange( LIB_ID( aLibraryName, aFootprint->GetFPID().GetLibItemName() ) ) )
+        return false;
+
     try
     {
         aFootprint->SetFPID( LIB_ID( wxEmptyString, aFootprint->GetFPID().GetLibItemName() ) );
@@ -907,6 +991,9 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintInLibrary( FOOTPRINT* aFootprint,
 
         if( aFootprint == GetBoard()->GetFirstFootprint() )
             setFPWatcher( aFootprint );
+
+        if( std::optional<LIBRARY_TABLE_ROW*> row = adapter->GetRow( aLibraryName ) )
+            MdwWarnLocalSave( this, MDW_LIBRARY_TYPE::FOOTPRINT, **row );
 
         return true;
     }
@@ -1206,6 +1293,9 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintAs( FOOTPRINT* aFootprint )
 
                     if( footprintExists )
                     {
+                        if( RefuseReleasedChange( LIB_ID( newLib, newName ) ) )
+                            return false;
+
                         wxString msg = wxString::Format( _( "Footprint %s already exists in %s." ),
                                                          newName,
                                                          newLib );
@@ -1265,6 +1355,10 @@ bool FOOTPRINT_EDIT_FRAME::SaveFootprintAs( FOOTPRINT* aFootprint )
     SetStatusText( msg );
     RenameFootprintTab( old_FPID, aFootprint->GetFPID() );
     ReCreateHToolbar();
+
+    // Later saves check the new library's file against what this one wrote
+    if( aFootprint == GetBoard()->GetFirstFootprint() )
+        setLoadBaseline( *aFootprint );
 
     return true;
 }
@@ -1462,13 +1556,13 @@ void PCB_BASE_FRAME::GetLibraryItemsForListDialog( wxArrayString& aHeaders,
     std::sort( aItemsToDisplay.begin(), aItemsToDisplay.end(),
                []( const wxArrayString& a, const wxArrayString& b )
                {
-                   return StrNumCmp( a[0], b[0], true ) < 0;
+                   return StrNumCmp( a[0], b[0], CMP_T::IGNORE_CASE ) < 0;
                } );
 
     std::sort( unpinned.begin(), unpinned.end(),
                []( const wxArrayString& a, const wxArrayString& b )
                {
-                   return StrNumCmp( a[0], b[0], true ) < 0;
+                   return StrNumCmp( a[0], b[0], CMP_T::IGNORE_CASE ) < 0;
                } );
 
     std::ranges::copy( unpinned, std::back_inserter( aItemsToDisplay ) );

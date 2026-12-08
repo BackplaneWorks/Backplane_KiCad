@@ -600,6 +600,9 @@ std::vector<PCB_MARKER*> BOARD::ResolveDRCExclusions( bool aCreateMarkers )
 
     for( PCB_MARKER* marker : GetBoard()->Markers() )
     {
+        if( !marker->GetRCItem() )
+            continue;
+
         DRC_EXCLUSION lookup = DRC_EXCLUSION::FromMarker( *marker );
 
         if( auto it = exclusions.find( lookup ); it != exclusions.end() )
@@ -642,6 +645,31 @@ std::vector<PCB_MARKER*> BOARD::ResolveDRCExclusions( bool aCreateMarkers )
                 m_designSettings->m_DrcExclusions.insert( exclusion );
             }
         }
+    }
+
+    return newMarkers;
+}
+
+
+std::vector<PCB_MARKER*> BOARD::ReloadDRCExclusions( std::vector<PCB_MARKER*>& aStale )
+{
+    std::vector<PCB_MARKER*> wereExcluded;
+
+    for( PCB_MARKER* marker : m_markers )
+    {
+        if( marker->IsExcluded() )
+        {
+            wereExcluded.push_back( marker );
+            marker->SetExcluded( false );
+        }
+    }
+
+    std::vector<PCB_MARKER*> newMarkers = ResolveDRCExclusions( true );
+
+    for( PCB_MARKER* marker : wereExcluded )
+    {
+        if( !marker->IsExcluded() )
+            aStale.push_back( marker );
     }
 
     return newMarkers;
@@ -1696,7 +1724,7 @@ void BOARD::BulkRemoveStaleTeardrops( BOARD_COMMIT& aCommit )
 void BOARD::Remove( BOARD_ITEM* aBoardItem, REMOVE_MODE aRemoveMode )
 {
     // find these calls and fix them!  Don't send me no stinking' nullptr.
-    wxASSERT( aBoardItem );
+    wxCHECK2( aBoardItem, return );
 
     // This is redundant with BOARD_COMMIT::Push but necessary to support SWIG interaction
     // until the SWIG API is completely removed (since it doesn't use the commit system)
@@ -2601,9 +2629,10 @@ BOX2I BOARD::ComputeBoundingBox( bool aBoardEdgesOnly, bool aPhysicalLayersOnly 
                 bbox.Merge( aZone->GetBoundingBox() );
         }
 
-        for( PCB_POINT* point : m_points )
+        if( !aPhysicalLayersOnly )
         {
-            bbox.Merge( point->GetBoundingBox() );
+            for( PCB_POINT* point : m_points )
+                bbox.Merge( point->GetBoundingBox() );
         }
     }
 
@@ -3277,6 +3306,40 @@ void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
             bds.SetCustomDiffPairViaGap( bds.GetCustomDiffPairGap() );
     }
 
+    NET_LISTENER_VIEW view;
+    view.nets.reserve( m_NetInfo.GetNetCount() );
+
+    for( NETINFO_ITEM* net : m_NetInfo )
+    {
+        wxString netclasses;
+
+        if( const NETCLASS* netclass = net->GetNetClass() )
+        {
+            for( const NETCLASS* constituent : netclass->GetConstituentNetclasses() )
+                netclasses << constituent->GetName() << '\n';
+        }
+
+        view.nets.emplace_back( net->GetNetCode(), net->GetNetname(), net->GetNetChain(), netclasses );
+    }
+
+    auto addNetclass = [&]( const NETCLASS& aNetclass )
+    {
+        view.netclasses.emplace_back( aNetclass.GetName(), aNetclass.GetPriority(), aNetclass.GetPcbColor(),
+                                      aNetclass.GetTuningProfile() );
+    };
+
+    addNetclass( *defaultNetClass );
+
+    for( const auto& [name, netclass] : bds.m_NetSettings->GetNetclasses() )
+        addNetclass( *netclass );
+
+    view.netColors = bds.m_NetSettings->GetNetColorAssignments();
+
+    // Listeners rebuild every net, so spare them syncs that change nothing they show
+    if( view == m_notifiedNetView )
+        return;
+
+    m_notifiedNetView = std::move( view );
     InvokeListeners( &BOARD_LISTENER::OnBoardNetSettingsChanged, *this );
 }
 
@@ -4038,6 +4101,37 @@ bool BOARD::cmp_items::operator()( const BOARD_ITEM* a, const BOARD_ITEM* b ) co
 }
 
 
+bool BOARD::cmp_zones::operator()( const ZONE* aFirst, const ZONE* aSecond ) const
+{
+    if( aFirst->GetLayerSet() != aSecond->GetLayerSet() )
+        return aFirst->GetLayerSet().Seq() < aSecond->GetLayerSet().Seq();
+
+    if( aFirst->IsTeardropArea() != aSecond->IsTeardropArea() )
+        return aSecond->IsTeardropArea();
+
+    // The file keeps no teardrop UUID, and a load and a refill give the same teardrop different ones
+    if( aFirst->IsTeardropArea() )
+    {
+        const SHAPE_POLY_SET* first = aFirst->Outline();
+        const SHAPE_POLY_SET* second = aSecond->Outline();
+
+        if( first->TotalVertices() != second->TotalVertices() )
+            return first->TotalVertices() < second->TotalVertices();
+
+        for( int ii = 0; ii < first->TotalVertices(); ++ii )
+        {
+            if( int cmp = LexicographicalCompare( first->CVertex( ii ), second->CVertex( ii ) ) )
+                return cmp < 0;
+        }
+    }
+
+    if( aFirst->m_Uuid != aSecond->m_Uuid )
+        return aFirst->m_Uuid < aSecond->m_Uuid;
+
+    return aFirst < aSecond;
+}
+
+
 bool BOARD::cmp_drawings::operator()( const BOARD_ITEM* aFirst, const BOARD_ITEM* aSecond ) const
 {
     if( aFirst->Type() != aSecond->Type() )
@@ -4111,7 +4205,9 @@ void BOARD::ConvertBrdLayerToPolygonalContours( PCB_LAYER_ID aLayer, SHAPE_POLY_
         if( !track->IsOnLayer( aLayer ) )
             continue;
 
-        track->TransformShapeToPolygon( aOutlines, aLayer, 0, maxError, ERROR_INSIDE );
+        int margin = IsSolderMaskLayer( aLayer ) ? track->GetSolderMaskExpansion() : 0;
+
+        track->TransformShapeToPolygon( aOutlines, aLayer, margin, maxError, ERROR_INSIDE );
     }
 
     // convert pads and other copper items in footprints
@@ -4387,13 +4483,14 @@ void BOARD::SaveToHistory( const wxString& aProjectPath, std::vector<HISTORY_FIL
         return;
     }
 
-    wxString boardPath = GetFileName();
-
-    if( boardPath.IsEmpty() )
+    if( GetFileName().IsEmpty() )
         return; // unsaved board
 
+    // A loaded board's name uses forward slashes, which never prefix a Windows project path
+    wxString boardPath = wxFileName( GetFileName() ).GetFullPath();
+
     // Derive relative path from project root.
-    if( !boardPath.StartsWith( projPath ) )
+    if( !boardPath.Left( projPath.length() ).IsSameAs( projPath, wxFileName::IsCaseSensitive() ) )
     {
         wxLogTrace( traceAutoSave, wxS( "[history] pcb saver skipping - board not under project: %s" ), boardPath );
         return; // not under project
@@ -4437,6 +4534,7 @@ void BOARD::SaveToHistory( const wxString& aProjectPath, std::vector<HISTORY_FIL
     }
     catch( const IO_ERROR& ioe )
     {
-        wxLogTrace( traceAutoSave, wxS( "[history] pcb saver serialize failed: %s" ), wxString::FromUTF8( ioe.What() ) );
+        wxLogTrace( traceAutoSave, wxS( "[history] pcb saver serialize failed: %s" ),
+                    wxString::FromUTF8( ioe.What() ) );
     }
 }

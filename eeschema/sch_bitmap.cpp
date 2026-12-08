@@ -136,7 +136,8 @@ void SCH_BITMAP::Serialize( google::protobuf::Any& aContainer ) const
     image.mutable_orientation()->set_value_degrees( m_referenceImage.GetOrientation().AsDegrees() );
     image.set_opacity( m_referenceImage.GetOpacity() );
 
-    aContainer.PackFrom( image );
+    if( !aContainer.PackFrom( image ) )
+        wxFAIL_MSG( wxT( "Failed to pack SCH_BITMAP" ) );
 }
 
 
@@ -167,7 +168,7 @@ bool SCH_BITMAP::Deserialize( const google::protobuf::Any& aContainer )
     kiapi::common::UnpackCustomProperties( image.custom_properties(), *this );
 
     m_referenceImage.SetOrientation( EDA_ANGLE( image.orientation().value_degrees(), DEGREES_T ) );
-    m_referenceImage.SetOpacity( image.opacity() );
+    m_referenceImage.SetOpacity( image.has_opacity() ? image.opacity() : 1.0 );
 
     return true;
 }

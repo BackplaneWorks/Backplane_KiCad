@@ -22,14 +22,13 @@
 #include <exporters/board_structure_fabrication.h>
 #include <wx/bmpbuttn.h>
 #include <wx/clntdata.h>
-#include <wx/dirdlg.h>
-#include <wx/msgdlg.h>
 #include <wx/rearrangectrl.h>
 
 #include <plotters/plotter.h>
 #include <confirm.h>
 #include <pcb_edit_frame.h>
 #include <project/project_file.h>
+#include <kiplatform/environment.h>
 #include <pcbplot.h>
 #include <pgm_base.h>
 #include <gerber_jobfile_writer.h>
@@ -41,6 +40,7 @@
 #include <string_utils.h>
 #include <widgets/wx_html_report_panel.h>
 #include <widgets/std_bitmap_button.h>
+#include <widgets/wx_dirpickerctrl.h>
 #include <widgets/color_swatch.h>
 #include <tool/tool_manager.h>
 #include <tools/zone_filler_tool.h>
@@ -56,6 +56,8 @@
 #include <jobs/job_export_pcb_svg.h>
 #include <plotters/plotters_pslike.h>
 #include <pcb_plotter.h>
+#include <settings/color_settings.h>
+#include <settings/settings_manager.h>
 
 
 LSEQ DIALOG_PLOT::s_lastAllLayersOrder;
@@ -128,7 +130,7 @@ DIALOG_PLOT::DIALOG_PLOT( PCB_EDIT_FRAME* aEditFrame, wxWindow* aParent, JOB_EXP
         PCB_PLOTTER::PlotJobToPlotOpts( m_plotOpts, m_job, m_messagesPanel->Reporter() );
         m_messagesPanel->Hide();
 
-        m_browseButton->Hide();
+        m_outputPath->HideBrowseButton();
         m_openDirButton->Hide();
         m_staticTextPlotFmt->Hide();
         m_plotFormatOpt->Hide();
@@ -147,6 +149,19 @@ DIALOG_PLOT::DIALOG_PLOT( PCB_EDIT_FRAME* aEditFrame, wxWindow* aParent, JOB_EXP
     }
     else
     {
+        m_outputPath->SetupPathHandlers(
+                [&]( const wxString& aRawPath )
+                {
+                    std::function<bool( wxString* )> textResolver =
+                            [&]( wxString* token ) -> bool
+                            {
+                                return m_editFrame->GetBoard()->ResolveTextVar( token, 0 );
+                            };
+
+                    return ExpandPathVariables( aRawPath, &Prj(), &textResolver );
+                },
+                Prj().GetProjectPath() );
+
         m_plotOpts = m_editFrame->GetPlotSettings();
         m_messagesPanel->SetFileName( Prj().GetProjectPath() + wxT( "report.txt" ) );
         m_allCopperLayers->Hide();
@@ -159,6 +174,8 @@ DIALOG_PLOT::DIALOG_PLOT( PCB_EDIT_FRAME* aEditFrame, wxWindow* aParent, JOB_EXP
     // DIALOG_SHIM needs a unique hash_key because classname will be the same for both job and
     // non-job versions.
     m_hash_key = TO_UTF8( GetTitle() );
+
+    populateColorThemeSelector();
 
     m_variantChoiceCtrl->Append( board->GetVariantNamesForUI() );
     m_variantChoiceCtrl->SetSelection( 0 );
@@ -245,7 +262,6 @@ DIALOG_PLOT::DIALOG_PLOT( PCB_EDIT_FRAME* aEditFrame, wxWindow* aParent, JOB_EXP
 
     bmiddleSizer->Insert( 1, sbSizer, 1, wxALL | wxEXPAND, 5 );
 
-    m_browseButton->SetBitmap( KiBitmapBundle( BITMAPS::small_folder ) );
     m_openDirButton->SetBitmap( KiBitmapBundle( BITMAPS::small_new_window ) );
 
     if( m_job )
@@ -285,6 +301,91 @@ DIALOG_PLOT::~DIALOG_PLOT()
 }
 
 
+void DIALOG_PLOT::populateColorThemeSelector()
+{
+    m_colorTheme->Clear();
+
+    for( COLOR_SETTINGS* settings : Pgm().GetSettingsManager().GetColorSettingsList() )
+        m_colorTheme->Append( settings->GetName(), static_cast<void*>( settings ) );
+}
+
+
+void DIALOG_PLOT::setColorThemeSelection( const wxString& aTheme )
+{
+    wxString target = aTheme;
+
+    if( target.IsEmpty() )
+    {
+        PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+        target = cfg ? cfg->m_ColorTheme : DEFAULT_THEME;
+    }
+
+    for( int ii = 0; ii < (int) m_colorTheme->GetCount(); ++ii )
+    {
+        COLOR_SETTINGS* settings = static_cast<COLOR_SETTINGS*>( m_colorTheme->GetClientData( ii ) );
+
+        if( settings && ( settings->GetFilename() == target || settings->GetName().Lower() == target.Lower() ) )
+        {
+            m_colorTheme->SetSelection( ii );
+            return;
+        }
+    }
+
+    if( m_colorTheme->GetCount() > 0 )
+        m_colorTheme->SetSelection( 0 );
+}
+
+
+COLOR_SETTINGS* DIALOG_PLOT::getEditorColorSettings() const
+{
+    PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+    return ::GetColorSettings( cfg ? cfg->m_ColorTheme : DEFAULT_THEME );
+}
+
+
+COLOR_SETTINGS* DIALOG_PLOT::getColorSettings() const
+{
+    int selection = m_colorTheme->GetSelection();
+
+    if( selection >= 0 && selection < (int) m_colorTheme->GetCount() )
+    {
+        if( COLOR_SETTINGS* settings = static_cast<COLOR_SETTINGS*>( m_colorTheme->GetClientData( selection ) ) )
+            return settings;
+    }
+
+    return getEditorColorSettings();
+}
+
+
+bool DIALOG_PLOT::formatUsesColorTheme()
+{
+    switch( getPlotFormat() )
+    {
+    case PLOT_FORMAT::SVG:
+    case PLOT_FORMAT::PDF:
+    case PLOT_FORMAT::PNG:
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+
+void DIALOG_PLOT::updateColorThemeControl()
+{
+    bool enable = formatUsesColorTheme();
+
+    if( getPlotFormat() == PLOT_FORMAT::SVG )
+        enable = enable && m_SVGColorChoice->GetSelection() == 0;
+    else if( getPlotFormat() == PLOT_FORMAT::PDF )
+        enable = enable && m_PDFColorChoice->GetSelection() == 0;
+
+    m_colorThemeLabel->Enable( enable );
+    m_colorTheme->Enable( enable );
+}
+
+
 bool DIALOG_PLOT::TransferDataToWindow()
 {
     BOARD*      board = m_editFrame->GetBoard();
@@ -311,6 +412,13 @@ bool DIALOG_PLOT::TransferDataToWindow()
     }
     else
     {
+        // When editing a schematic that is not part of a project in the stand alone mode, the
+        // project path is not defined so point to the users document path to save the plot files.
+        if( m_outputPath->GetPath().IsEmpty() && Prj().IsNullProject() )
+        {
+            m_outputPath->SetPath( KIPLATFORM::ENV::GetDocumentsPath() );
+        }
+
         wxString currentVariant = board->GetCurrentVariant();
 
         if( !currentVariant.IsEmpty() )
@@ -321,6 +429,8 @@ bool DIALOG_PLOT::TransferDataToWindow()
                 m_variantChoiceCtrl->SetSelection( idx );
         }
     }
+
+    setColorThemeSelection( m_job ? m_job->m_colorTheme : wxString() );
 
     if( !m_job && !projectFile.m_PcbLastPath[ LAST_PATH_PLOT ].IsEmpty() )
         m_plotOpts.SetOutputDirectory( projectFile.m_PcbLastPath[ LAST_PATH_PLOT ] );
@@ -488,26 +598,27 @@ void DIALOG_PLOT::updateJobOutputLabel()
     PLOT_FORMAT fmt = getPlotFormat();
     bool        singleFile = ( fmt == PLOT_FORMAT::PDF && m_pdfSingle->GetValue() )
                              || ( fmt == PLOT_FORMAT::DXF && m_DXF_exportAsMultiLayeredFile->GetValue() );
-
-    wxString label = singleFile ? _( "Output file:" ) : _( "Output directory:" );
-
-    if( m_staticTextDir->GetLabel() == label )
-        return;
-
-    m_staticTextDir->SetLabel( label );
+    wxString    label;
+    wxString    tooltip;
 
     if( singleFile )
     {
-        m_outputDirectoryName->SetToolTip( _( "Target file for the plot. Can be absolute or relative to the board "
-                                              "file location." ) );
+        label = _( "Output file:" );
+        tooltip = _( "Target file for the plot. Can be absolute or relative to the board file location." );
     }
     else
     {
-        m_outputDirectoryName->SetToolTip( _( "Target directory for plot files. Can be absolute or relative to "
-                                              "the board file location." ) );
+        label = _( "Output directory:" );
+        tooltip = _( "Target directory for plot files. Can be absolute or relative to the board file location." );
     }
 
-    Layout();
+    m_outputPath->SetToolTip( tooltip );
+
+    if( m_staticTextDir->GetLabel() != label )
+    {
+        m_staticTextDir->SetLabel( label );
+        Layout();
+    }
 }
 
 
@@ -608,6 +719,12 @@ void DIALOG_PLOT::transferPlotParamsToJob()
     m_job->m_plotAllCopperLayers = m_allCopperLayers->GetValue() && allCopperLayersChecked();
     m_job->m_plotOnAllLayersSequence = m_plotOpts.GetPlotOnAllLayersSequence();
 
+    // An empty theme follows the PCB editor at run time, so leave it that way until the user picks one.
+    if( formatUsesColorTheme() && ( !m_job->m_colorTheme.IsEmpty() || getColorSettings() != getEditorColorSettings() ) )
+    {
+        m_job->m_colorTheme = getColorSettings()->GetFilename();
+    }
+
     if( m_job->m_plotFormat == JOB_EXPORT_PCB_PLOT::PLOT_FORMAT::SVG ||
         m_job->m_plotFormat == JOB_EXPORT_PCB_PLOT::PLOT_FORMAT::PDF )
     {
@@ -634,7 +751,7 @@ void DIALOG_PLOT::reInitDialog()
     // after calling the Drill or DRC dialogs some parameters can be modified....
 
     // Output directory
-    m_outputDirectoryName->SetValue( m_plotOpts.GetOutputDirectory() );
+    m_outputPath->SetPath( m_plotOpts.GetOutputDirectory() );
 
     // Origin of coordinates:
     m_useAuxOriginCheckBox->SetValue( m_plotOpts.GetUseAuxOrigin() );
@@ -928,41 +1045,6 @@ void DIALOG_PLOT::OnChangeDXFPlotMode( wxCommandEvent& event )
 }
 
 
-void DIALOG_PLOT::onOutputDirectoryBrowseClicked( wxCommandEvent& event )
-{
-    // Build the absolute path of current output directory to preselect it in the file browser.
-    std::function<bool( wxString* )> textResolver =
-            [&]( wxString* token ) -> bool
-            {
-                return m_editFrame->GetBoard()->ResolveTextVar( token, 0 );
-            };
-
-    wxString path = ResolveProjectPath( m_outputDirectoryName->GetValue(), &Prj(), &textResolver );
-
-    wxDirDialog dirDialog( this, _( "Select Output Directory" ), path );
-
-    if( dirDialog.ShowModal() == wxID_CANCEL )
-        return;
-
-    wxFileName dirName = wxFileName::DirName( dirDialog.GetPath() );
-
-    wxFileName fn( Prj().AbsolutePath( m_editFrame->GetBoard()->GetFileName() ) );
-    wxString   defaultPath = fn.GetPathWithSep();
-    wxFileName relPathTest; // Used to test if we can make the path relative
-
-    relPathTest.Assign( dirDialog.GetPath() );
-
-    // Test if making the path relative is possible before asking the user if they want to do it
-    if( relPathTest.MakeRelativeTo( defaultPath ) )
-    {
-        if( IsOK( this, wxString::Format( _( "Do you want to use a path relative to\n'%s'?" ), defaultPath ) ) )
-            dirName.MakeRelativeTo( defaultPath );
-    }
-
-    m_outputDirectoryName->SetValue( dirName.GetFullPath() );
-}
-
-
 PLOT_FORMAT DIALOG_PLOT::getPlotFormat()
 {
     // plot format id's are ordered like displayed in m_plotFormatOpt
@@ -1097,6 +1179,8 @@ void DIALOG_PLOT::SetPlotFormat( wxCommandEvent& event )
         m_PlotOptionsSizer->Show( formatSizer, formatSizer == shownFormatSizer );
     }
 
+    updateColorThemeControl();
+
     Layout();
     m_MainSizer->SetSizeHints( this );
 }
@@ -1173,10 +1257,14 @@ void DIALOG_PLOT::applyPlotSettings()
     tempOptions.SetDXFPlotUnits( sel == 0 ? DXF_UNITS::INCH : DXF_UNITS::MM );
 
     if( !m_DXF_plotTextStrokeFontOpt->IsEnabled() ) // Currently, only DXF supports this option
+    {
         tempOptions.SetTextMode( PLOT_TEXT_MODE::DEFAULT );
+    }
     else
-        tempOptions.SetTextMode( m_DXF_plotTextStrokeFontOpt->GetValue() ? PLOT_TEXT_MODE::DEFAULT :
-                                                                           PLOT_TEXT_MODE::NATIVE );
+    {
+        tempOptions.SetTextMode( m_DXF_plotTextStrokeFontOpt->GetValue() ? PLOT_TEXT_MODE::DEFAULT
+                                                                         : PLOT_TEXT_MODE::NATIVE );
+    }
 
     tempOptions.SetDXFMultiLayeredExportOption( m_DXF_exportAsMultiLayeredFile->GetValue() );
 
@@ -1253,17 +1341,25 @@ void DIALOG_PLOT::applyPlotSettings()
 
     tempOptions.SetFormat( getPlotFormat() );
 
-    tempOptions.SetDisableGerberMacros( m_disableApertMacros->GetValue() );
-    tempOptions.SetUseGerberProtelExtensions( m_useGerberExtensions->GetValue() );
-    tempOptions.SetUseGerberX2format( m_useGerberX2Format->GetValue() );
-    tempOptions.SetIncludeGerberNetlistInfo( m_useGerberNetAttributes->GetValue() );
-    tempOptions.SetCreateGerberJobFile( m_generateGerberJobFile->GetValue() );
-
-    tempOptions.SetGerberPrecision( m_coordFormatCtrl->GetSelection() == 0 ? 5 : 6 );
-    tempOptions.SetSvgPrecision( m_svgPrecsision->GetValue() );
-    tempOptions.SetSvgFitPageToBoard( m_SVG_fitPageToBoard->GetValue() );
-    tempOptions.SetPngDPI( m_pngDPI->GetValue() );
-    tempOptions.SetPngAntialias( m_pngAntialias->GetValue() );
+    if( getPlotFormat() == PLOT_FORMAT::GERBER )
+    {
+        tempOptions.SetDisableGerberMacros( m_disableApertMacros->GetValue() );
+        tempOptions.SetUseGerberProtelExtensions( m_useGerberExtensions->GetValue() );
+        tempOptions.SetUseGerberX2format( m_useGerberX2Format->GetValue() );
+        tempOptions.SetIncludeGerberNetlistInfo( m_useGerberNetAttributes->GetValue() );
+        tempOptions.SetCreateGerberJobFile( m_generateGerberJobFile->GetValue() );
+        tempOptions.SetGerberPrecision( m_coordFormatCtrl->GetSelection() == 0 ? 5 : 6 );
+    }
+    else if( getPlotFormat() == PLOT_FORMAT::SVG )
+    {
+        tempOptions.SetSvgPrecision( m_svgPrecsision->GetValue() );
+        tempOptions.SetSvgFitPageToBoard( m_SVG_fitPageToBoard->GetValue() );
+    }
+    else if( getPlotFormat() == PLOT_FORMAT::PNG )
+    {
+        tempOptions.SetPngDPI( m_pngDPI->GetValue() );
+        tempOptions.SetPngAntialias( m_pngAntialias->GetValue() );
+    }
 
     LSET selectedLayers;
 
@@ -1301,7 +1397,7 @@ void DIALOG_PLOT::applyPlotSettings()
 
     // Set output directory and replace backslashes with forward ones
     wxString dirStr;
-    dirStr = m_outputDirectoryName->GetValue();
+    dirStr = m_outputPath->GetPath();
     dirStr.Replace( wxT( "\\" ), wxT( "/" ) );
     tempOptions.SetOutputDirectory( dirStr );
     m_editFrame->Prj().GetProjectFile().m_PcbLastPath[ LAST_PATH_PLOT ] = dirStr;
@@ -1339,9 +1435,8 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
 
         applyPlotSettings();
 
-        PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
-
-        m_plotOpts.SetColorSettings( ::GetColorSettings( cfg ? cfg->m_ColorTheme : DEFAULT_THEME ) );
+        // The formats without a selector keep plotting with the editor theme.
+        m_plotOpts.SetColorSettings( formatUsesColorTheme() ? getColorSettings() : getEditorColorSettings() );
 
         m_plotOpts.SetSketchPadLineWidth( board->GetDesignSettings().GetLineThickness( F_Fab ) );
 
@@ -1442,7 +1537,12 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
             }
         }
 
-        pcbPlotter.Plot( outputDir.GetPath(), layersToPlot, commonLayers, m_useGerberExtensions->GetValue() );
+        bool plotAllLayersToOneFile = m_plotOpts.m_PDFSingle || m_plotOpts.GetDXFMultiLayeredExportOption();
+        bool forceAllLayersToOnePage = false;
+
+        pcbPlotter.Plot( outputDir.GetPath(), layersToPlot, commonLayers, m_plotOpts.GetUseGerberProtelExtensions(),
+                         plotAllLayersToOneFile, forceAllLayersToOnePage );
+
         if( getPlotFormat() == PLOT_FORMAT::GERBER )
         {
             const VECTOR2I origin = m_plotOpts.GetUseAuxOrigin()
@@ -1451,7 +1551,6 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
                                                   outputDir.GetPath(), origin, reporter ) )
                 reporter.Report( _( "Board construction export failed." ), RPT_SEVERITY_ERROR );
         }
-
 
         board->SetCurrentVariant( oldVariant );
     }
@@ -1482,13 +1581,7 @@ void DIALOG_PLOT::onRunDRC( wxCommandEvent& event )
 
 void DIALOG_PLOT::onOpenOutputDirectory( wxCommandEvent& event )
 {
-    std::function<bool( wxString* )> textResolver =
-            [&]( wxString* token ) -> bool
-            {
-                return m_editFrame->GetBoard()->ResolveTextVar( token, 0 );
-            };
-
-    wxString path = ResolveProjectPath( m_outputDirectoryName->GetValue(), &Prj(), &textResolver );
+    wxString path = m_outputPath->GetResolvedPath();
 
     if( !wxDirExists( path ) )
     {
@@ -1553,6 +1646,14 @@ void DIALOG_PLOT::updatePdfColorOptions()
         m_pdfBackgroundColorSwatch->Enable();
         m_pdfBackgroundColorText->Enable();
     }
+
+    updateColorThemeControl();
+}
+
+
+void DIALOG_PLOT::onSVGColorChoice( wxCommandEvent& aEvent )
+{
+    updateColorThemeControl();
 }
 
 

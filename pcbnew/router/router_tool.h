@@ -78,7 +78,7 @@ public:
     int SpreadTracks( const TOOL_EVENT& aEvent );
 
     int InlineBreakTrack( const TOOL_EVENT& aEvent );
-    bool CanInlineDrag( int aDragMode );
+    bool CanInlineDrag();
     int InlineDrag( const TOOL_EVENT& aEvent );
 
     int SelectCopperLayerPair( const TOOL_EVENT& aEvent );
@@ -165,8 +165,6 @@ private:
 
     bool                         m_inRouterTool;         // Re-entrancy guard
     bool                         m_inRouteSelected;
-
-    bool                         m_startWithVia;         // User pressed V before routing started
 
     // A staggered via stack queued mid-route, committed after the PNS world is torn down.
     bool         m_pendingViaStack = false;

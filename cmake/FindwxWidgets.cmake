@@ -293,6 +293,7 @@ if(wxWidgets_FIND_STYLE STREQUAL "win32")
     # Find wxWidgets multilib base libraries.
     find_library(WX_base${_DBG}
       NAMES
+      wxbase34${_UCD}${_DBG}
       wxbase33${_UCD}${_DBG}
       wxbase32${_UCD}${_DBG}
       wxbase31${_UCD}${_DBG}
@@ -309,6 +310,7 @@ if(wxWidgets_FIND_STYLE STREQUAL "win32")
     foreach(LIB net odbc xml)
       find_library(WX_${LIB}${_DBG}
         NAMES
+        wxbase34${_UCD}${_DBG}_${LIB}
         wxbase33${_UCD}${_DBG}_${LIB}
         wxbase32${_UCD}${_DBG}_${LIB}
         wxbase31${_UCD}${_DBG}_${LIB}
@@ -327,6 +329,7 @@ if(wxWidgets_FIND_STYLE STREQUAL "win32")
     # Find wxWidgets monolithic library.
     find_library(WX_mono${_DBG}
       NAMES
+      wx${_PF}${_UNV}34${_UCD}${_DBG}
       wx${_PF}${_UNV}33${_UCD}${_DBG}
       wx${_PF}${_UNV}32${_UCD}${_DBG}
       wx${_PF}${_UNV}31${_UCD}${_DBG}
@@ -346,6 +349,7 @@ if(wxWidgets_FIND_STYLE STREQUAL "win32")
                 stc ribbon propgrid webview)
       find_library(WX_${LIB}${_DBG}
         NAMES
+        wx${_PF}${_UNV}34${_UCD}${_DBG}_${LIB}
         wx${_PF}${_UNV}33${_UCD}${_DBG}_${LIB}
         wx${_PF}${_UNV}32${_UCD}${_DBG}_${LIB}
         wx${_PF}${_UNV}31${_UCD}${_DBG}_${LIB}
@@ -524,8 +528,17 @@ if(wxWidgets_FIND_STYLE STREQUAL "win32")
     if(VCPKG_TOOLCHAIN)
         if( CMAKE_BUILD_TYPE STREQUAL "Debug" )
             set( EXTRA_LIB_PATH "${WX_ROOT_DIR}/debug/lib" )
+            set( WX_VCPKG_CONFIGURATION mswud )
         else()
             set( EXTRA_LIB_PATH "${WX_ROOT_DIR}/lib" )
+            set( WX_VCPKG_CONFIGURATION mswu )
+        endif()
+
+        # The vcpkg wrapper presets wxWidgets_LIB_DIR to lib for both build types.
+        if( NOT CMAKE_CONFIGURATION_TYPES AND wxWidgets_LIB_DIR STREQUAL "${WX_ROOT_DIR}/lib" AND
+            EXISTS "${EXTRA_LIB_PATH}/${WX_VCPKG_CONFIGURATION}/wx/setup.h" )
+            set( wxWidgets_LIB_DIR "${EXTRA_LIB_PATH}" )
+            set( wxWidgets_CONFIGURATION "${WX_VCPKG_CONFIGURATION}" )
         endif()
     endif()
 

@@ -138,7 +138,7 @@ kiapi::common::ApiRequest makeBeginCommitRequest()
 
     kiapi::common::ApiRequest request;
     request.mutable_header()->set_client_name( "kicad.qa" );
-    request.mutable_message()->PackFrom( command );
+    BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
 
     return request;
 }
@@ -152,7 +152,7 @@ kiapi::common::ApiRequest makeRevertRequest( BOARD* aBoard )
 
     kiapi::common::ApiRequest request;
     request.mutable_header()->set_client_name( "kicad.qa" );
-    request.mutable_message()->PackFrom( command );
+    BOOST_REQUIRE( request.mutable_message()->PackFrom( command ) );
 
     return request;
 }
@@ -781,21 +781,17 @@ BOOST_AUTO_TEST_CASE( TaskQueriesAllowedDuringTask )
     API_HANDLER_PCB handler( m_context );
 
     // Status/result retrieval is safe while a task runs
-    BOOST_CHECK( handler.AllowsDuringTask(
-            kiapi::board::tasks::GetDrcTaskResult().GetTypeName() ) );
+    BOOST_CHECK( handler.AllowsDuringTask( std::string( kiapi::board::tasks::GetDrcTaskResult().GetTypeName() ) ) );
 
     // Starting or mutating commands is not
-    BOOST_CHECK( !handler.AllowsDuringTask(
-            kiapi::board::tasks::StartDrcTask().GetTypeName() ) );
-    BOOST_CHECK( !handler.AllowsDuringTask(
-            kiapi::board::tasks::StartRefillZonesTask().GetTypeName() ) );
-    BOOST_CHECK( !handler.AllowsDuringTask(
-            kiapi::common::commands::GetItems().GetTypeName() ) );
+    BOOST_CHECK( !handler.AllowsDuringTask( std::string( kiapi::board::tasks::StartDrcTask().GetTypeName() ) ) );
+    BOOST_CHECK( !handler.AllowsDuringTask( std::string( kiapi::board::tasks::StartRefillZonesTask().GetTypeName() ) ) );
+    BOOST_CHECK( !handler.AllowsDuringTask( std::string( kiapi::common::commands::GetItems().GetTypeName() ) ) );
 
     // What a running task serves is the server's explicit read allow-list: it holds every query a
     // handler allows during a task, and nothing that starts or changes anything
     BOOST_CHECK( KICAD_API_SERVER::IsReadServedDuringTask(
-            kiapi::board::tasks::GetDrcTaskResult().GetTypeName() ) );
+            std::string( kiapi::board::tasks::GetDrcTaskResult().GetTypeName() ) ) );
     BOOST_CHECK( KICAD_API_SERVER::IsReadServedDuringTask( "kiapi.common.tasks.GetTaskStatus" ) );
     BOOST_CHECK( KICAD_API_SERVER::IsReadServedDuringTask( "kiapi.backplane.embed.GetMarkers" ) );
 
@@ -812,7 +808,7 @@ BOOST_AUTO_TEST_CASE( TaskQueriesAllowedDuringTask )
     // GetPlan is a read as stored; with `derived` it builds the audit from connectivity
     google::protobuf::Any                 any;
     kiapi::backplane::plan::GetPlan       getPlan;
-    const std::string                     planType = getPlan.GetTypeName();
+    const std::string                     planType( getPlan.GetTypeName() );
 
     any.PackFrom( getPlan );
     BOOST_CHECK( KICAD_API_SERVER::IsReadServedDuringTask( planType, any ) );

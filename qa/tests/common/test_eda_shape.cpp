@@ -26,6 +26,7 @@
 #include <tool/point_editor_behavior.h>
 #include <qa_utils/geometry/geometry.h> // For KI_TEST::IsVecWithinTol
 #include <geometry/shape_arc.h> // For SHAPE_ARC::DefaultAccuracyForPCB()
+#include <geometry/shape_ellipse.h>
 #include <geometry/shape_line_chain.h>
 #include <geometry/shape_segment.h>
 #include <render_settings.h>
@@ -41,7 +42,11 @@ public:
 
     void Mirror( const SEG& aAxis ) { mirror( aAxis ); }
 
+    void Flip( const VECTOR2I& aCentre, FLIP_DIRECTION aFlipDirection ) { flip( aCentre, aFlipDirection ); }
+
     BOX2I BBox() const { return getBoundingBox(); }
+
+    bool HitTest( const VECTOR2I& aPosition, int aAccuracy ) const { return hitTest( aPosition, aAccuracy ); }
 };
 
 
@@ -422,6 +427,47 @@ BOOST_AUTO_TEST_CASE( EllipseArcIsOpenCurve )
 }
 
 
+BOOST_AUTO_TEST_CASE( EllipseArcEndingTangentsFollowBody )
+{
+    auto checkCase = []( const std::string& aCaseName, int aMajorRadius, int aMinorRadius, double aRotation,
+                         double aStartAngle, double aEndAngle )
+    {
+        BOOST_TEST_INFO_SCOPE( aCaseName );
+
+        EDA_SHAPE_MOCK arc( SHAPE_T::ELLIPSE_ARC );
+        arc.SetEllipseCenter( VECTOR2I( 0, 0 ) );
+        arc.SetEllipseMajorRadius( aMajorRadius );
+        arc.SetEllipseMinorRadius( aMinorRadius );
+        arc.SetEllipseRotation( EDA_ANGLE( aRotation, DEGREES_T ) );
+        arc.SetEllipseStartAngle( EDA_ANGLE( aStartAngle, DEGREES_T ) );
+        arc.SetEllipseEndAngle( EDA_ANGLE( aEndAngle, DEGREES_T ) );
+
+        const SHAPE_ELLIPSE ellipse( arc.GetEllipseCenter(), arc.GetEllipseMajorRadius(), arc.GetEllipseMinorRadius(),
+                                     arc.GetEllipseRotation(), arc.GetEllipseStartAngle(), arc.GetEllipseEndAngle() );
+
+        // The polyline the body is drawn from
+        const SHAPE_LINE_CHAIN body = ellipse.ConvertToPolyline( 1 );
+
+        // An ending faces away from the body, so the start one runs back along it
+        const EDA_ANGLE bodyStart( body.CPoint( 0 ) - body.CPoint( 1 ) );
+        const EDA_ANGLE bodyEnd( body.CPoint( -1 ) - body.CPoint( -2 ) );
+
+        EDA_ANGLE startTangent;
+        EDA_ANGLE endTangent;
+
+        arc.GetEndingTangents( startTangent, endTangent, 0 );
+
+        BOOST_CHECK_SMALL( ( startTangent - bodyStart ).Normalize180().AsDegrees(), 0.5 );
+        BOOST_CHECK_SMALL( ( endTangent - bodyEnd ).Normalize180().AsDegrees(), 0.5 );
+    };
+
+    checkCase( "endpoints on the axes", 20000000, 5000000, 0.0, 0.0, 90.0 );
+    checkCase( "across a quadrant", 20000000, 5000000, 0.0, 45.0, 135.0 );
+    checkCase( "rotated ellipse", 10000000, 5000000, 30.0, 20.0, 100.0 );
+    checkCase( "end angle below the start", 10000000, 10000000, 0.0, 90.0, 0.0 );
+}
+
+
 BOOST_AUTO_TEST_CASE( EllipsePerimeterForCircleCase )
 {
     // An ellipse with MajorRadius == MinorRadius is a circle.
@@ -536,6 +582,44 @@ BOOST_AUTO_TEST_CASE( OpenArrowBezierTangentsUseDepth )
 
     checkAngleInRange( startTangent, -180.0, -90.0 );
     checkAngleInRange( endTangent, 0.0, 90.0 );
+}
+
+
+// https://gitlab.com/kicad/code/kicad/-/issues/25866
+// Mirroring an arc swaps its start and end points to keep the arc direction, so the line endings
+// must be swapped with them.
+BOOST_AUTO_TEST_CASE( MirroredArcKeepsLineEndingOnSamePoint )
+{
+    auto makeArc =
+            []()
+            {
+                auto arc = std::make_unique<EDA_SHAPE_MOCK>( SHAPE_T::ARC );
+                arc->SetArcGeometry( { 1000, 0 }, { 707, 707 }, { 0, 1000 } );
+                arc->SetStartEndingStyle( LINE_ENDING_STYLE::ARROW );
+                return arc;
+            };
+
+    // The ending is on the arc point at (1000, 0) before mirroring
+    auto endingPoint =
+            []( const EDA_SHAPE_MOCK& aArc )
+            {
+                BOOST_REQUIRE( ( aArc.GetStartEndingStyle() == LINE_ENDING_STYLE::NONE )
+                               != ( aArc.GetEndEndingStyle() == LINE_ENDING_STYLE::NONE ) );
+
+                return aArc.GetStartEndingStyle() != LINE_ENDING_STYLE::NONE ? aArc.GetStart() : aArc.GetEnd();
+            };
+
+    std::unique_ptr<EDA_SHAPE_MOCK> flipped = makeArc();
+    flipped->Flip( { 0, 0 }, FLIP_DIRECTION::LEFT_RIGHT );
+    checkVectorEqual( endingPoint( *flipped ), { -1000, 0 } );
+
+    flipped = makeArc();
+    flipped->Flip( { 0, 0 }, FLIP_DIRECTION::TOP_BOTTOM );
+    checkVectorEqual( endingPoint( *flipped ), { 1000, 0 } );
+
+    std::unique_ptr<EDA_SHAPE_MOCK> mirrored = makeArc();
+    mirrored->Mirror( SEG( { 0, 0 }, { 0, 1000 } ) );
+    checkVectorEqual( endingPoint( *mirrored ), { -1000, 0 } );
 }
 
 
@@ -1174,6 +1258,137 @@ BOOST_AUTO_TEST_CASE( BodyPolyPointsShortenFirstOpenOutline )
     BOOST_REQUIRE_EQUAL( pts.size(), 3 );
     checkVectorEqual( pts.front(), { 0, 0 } );
     checkVectorEqual( pts.back(), { 1000, 1000 } );
+}
+
+
+/**
+ * Solid fill draws an arc as a pie wedge, and a curve or elliptical arc as the body closed
+ * by its chord.  Hatching drew nothing for any of them.
+ * See https://gitlab.com/kicad/code/kicad/-/issues/25862
+ */
+BOOST_AUTO_TEST_CASE( HatchedArcFillsItsWedge )
+{
+    const int radius = schIUScale.MilsToIU( 400 );
+    const int diagonal = KiROUND( radius / std::sqrt( 2.0 ) );
+
+    EDA_SHAPE_MOCK arc( SHAPE_T::ARC );
+    arc.SetWidth( schIUScale.MilsToIU( 4 ) );
+    arc.SetFillMode( FILL_T::HATCH );
+    arc.SetArcGeometry( VECTOR2I( radius, 0 ), VECTOR2I( diagonal, diagonal ), VECTOR2I( 0, radius ) );
+
+    BOOST_REQUIRE( arc.GetHatchLineSpacing() > 0 );
+    BOOST_REQUIRE_MESSAGE( !arc.GetHatchLines().empty(), "a hatched arc produced no hatch lines" );
+    BOOST_CHECK_MESSAGE( arc.GetHatching().OutlineCount() > 0, "a hatched arc produced no hatch polygons" );
+
+    const int tolerance = schIUScale.MilsToIU( 2 );
+    double    nearestToCenter = 2.0 * radius;
+
+    for( const SEG& seg : arc.GetHatchLines() )
+    {
+        for( const VECTOR2I& pt : { seg.A, seg.B } )
+        {
+            BOOST_CHECK_GE( pt.x, -tolerance );
+            BOOST_CHECK_GE( pt.y, -tolerance );
+            BOOST_CHECK_LE( pt.EuclideanNorm(), radius + tolerance );
+
+            if( pt.EuclideanNorm() < nearestToCenter )
+                nearestToCenter = pt.EuclideanNorm();
+        }
+    }
+
+    BOOST_CHECK_MESSAGE( nearestToCenter < radius / 2.0,
+                         "the hatch stops short of the center, so the filled region is the chord "
+                         "segment and not the wedge a solid fill draws" );
+}
+
+
+BOOST_AUTO_TEST_CASE( HatchedArcHitTestsInsideItsWedge )
+{
+    const int radius = schIUScale.MilsToIU( 400 );
+    const int diagonal = KiROUND( radius / std::sqrt( 2.0 ) );
+
+    EDA_SHAPE_MOCK arc( SHAPE_T::ARC );
+    arc.SetWidth( schIUScale.MilsToIU( 4 ) );
+    arc.SetFillMode( FILL_T::HATCH );
+    arc.SetArcGeometry( VECTOR2I( radius, 0 ), VECTOR2I( diagonal, diagonal ), VECTOR2I( 0, radius ) );
+
+    const int accuracy = arc.GetHatchLineSpacing();
+    const int offset = schIUScale.MilsToIU( 40 );
+
+    BOOST_CHECK_MESSAGE( arc.HitTest( VECTOR2I( offset, offset ), accuracy ),
+                         "a point inside the hatched wedge does not hit the arc" );
+    BOOST_CHECK_MESSAGE( !arc.HitTest( VECTOR2I( -offset, -offset ), accuracy ),
+                         "a point outside the hatched wedge hits the arc" );
+}
+
+
+BOOST_AUTO_TEST_CASE( HatchedBezierFillsItsChordedArea )
+{
+    EDA_SHAPE_MOCK curve( SHAPE_T::BEZIER );
+    curve.SetWidth( schIUScale.MilsToIU( 4 ) );
+    curve.SetFillMode( FILL_T::HATCH );
+    curve.SetStart( VECTOR2I( 0, 0 ) );
+    curve.SetBezierC1( VECTOR2I( schIUScale.MilsToIU( 200 ), schIUScale.MilsToIU( 400 ) ) );
+    curve.SetBezierC2( VECTOR2I( schIUScale.MilsToIU( 600 ), schIUScale.MilsToIU( 400 ) ) );
+    curve.SetEnd( VECTOR2I( schIUScale.MilsToIU( 800 ), 0 ) );
+
+    BOOST_REQUIRE_MESSAGE( !curve.GetHatchLines().empty(), "a hatched curve produced no hatch lines" );
+
+    for( const SEG& seg : curve.GetHatchLines() )
+    {
+        BOOST_CHECK_GE( seg.A.y, 0 );
+        BOOST_CHECK_GE( seg.B.y, 0 );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( HatchedEllipticalArcFillsItsChordedArea )
+{
+    EDA_SHAPE_MOCK arc( SHAPE_T::ELLIPSE_ARC );
+    arc.SetWidth( schIUScale.MilsToIU( 4 ) );
+    arc.SetFillMode( FILL_T::HATCH );
+    arc.SetEllipseCenter( VECTOR2I( 0, 0 ) );
+    arc.SetEllipseMajorRadius( schIUScale.MilsToIU( 400 ) );
+    arc.SetEllipseMinorRadius( schIUScale.MilsToIU( 200 ) );
+    arc.SetEllipseRotation( EDA_ANGLE( 0.0, DEGREES_T ) );
+    arc.SetEllipseStartAngle( EDA_ANGLE( 0.0, DEGREES_T ) );
+    arc.SetEllipseEndAngle( EDA_ANGLE( 90.0, DEGREES_T ) );
+
+    BOOST_CHECK_MESSAGE( !arc.GetHatchLines().empty(), "a hatched elliptical arc produced no hatch lines" );
+}
+
+
+BOOST_AUTO_TEST_CASE( HatchedArcRehatchesWhenGeometryChanges )
+{
+    const int small = schIUScale.MilsToIU( 400 );
+    const int large = 2 * small;
+
+    EDA_SHAPE_MOCK arc( SHAPE_T::ARC );
+    arc.SetWidth( schIUScale.MilsToIU( 4 ) );
+    arc.SetFillMode( FILL_T::HATCH );
+    arc.SetArcGeometry( VECTOR2I( small, 0 ),
+                        VECTOR2I( KiROUND( small / std::sqrt( 2.0 ) ), KiROUND( small / std::sqrt( 2.0 ) ) ),
+                        VECTOR2I( 0, small ) );
+
+    BOOST_REQUIRE( !arc.GetHatchLines().empty() );
+
+    arc.SetArcGeometry( VECTOR2I( large, 0 ),
+                        VECTOR2I( KiROUND( large / std::sqrt( 2.0 ) ), KiROUND( large / std::sqrt( 2.0 ) ) ),
+                        VECTOR2I( 0, large ) );
+
+    double furthest = 0.0;
+
+    for( const SEG& seg : arc.GetHatchLines() )
+    {
+        for( const VECTOR2I& pt : { seg.A, seg.B } )
+        {
+            if( pt.EuclideanNorm() > furthest )
+                furthest = pt.EuclideanNorm();
+        }
+    }
+
+    BOOST_CHECK_MESSAGE( furthest > 1.5 * small,
+                         "the hatch still covers only the old radius, so SetArcGeometry left a stale cache" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

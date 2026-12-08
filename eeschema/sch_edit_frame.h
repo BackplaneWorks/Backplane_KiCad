@@ -42,6 +42,7 @@
 #include <widgets/net_navigator_tree.h>
 #include <map>
 #include <connectivity/conn_subscription.h>
+#include <mdw/client/mdw_subscription.h>
 
 class SCH_ITEM;
 class EDA_ITEM;
@@ -71,6 +72,7 @@ class PROGRESS_REPORTER;
 class wxSearchCtrl;
 class wxGenericTreeCtrl;
 class BITMAP_BUTTON;
+class MDW_STATUS_PILL;
 
 
 namespace SCH_CONNECTIVITY
@@ -166,6 +168,24 @@ public:
      */
     bool LoadProjectSettings();
 
+    /// Apply the project file's render settings.  The drawing sheet name is left alone because
+    /// Page Settings holds an unsaved choice in BASE_SCREEN until the schematic is saved.
+    void ApplyProjectFileSettings();
+
+    /**
+     * Bring the frame in line with a project file that was reread from disk.
+     *
+     * Every value this frame copies out of the project file and writes back on save must be
+     * refreshed here; a copy left stale silently undoes the new file on the next save.
+     */
+    void ReloadProjectFileSettings();
+
+    /**
+     * Update what depends on the schematic's project settings after they changed in memory.
+     * @param aAliasesChanged rebuilds connectivity for the new bus alias members.
+     */
+    void RefreshProjectSettings( bool aAliasesChanged );
+
     /**
      * Load the drawing sheet file.
      */
@@ -192,6 +212,17 @@ public:
      * data structures and GUI elements.
      */
     void OnModify() override;
+
+    /**
+     * Set whether the schematic has unsaved changes.
+     *
+     * @param aModified is true when the schematic has unsaved changes.
+     */
+    void SetContentModified( bool aModified );
+
+    /// Recompute the Design Workspace status pill from the active project's session and
+    /// re-observe its event bus. Safe to call with no binding or in standalone mode.
+    void UpdateWorkspacePill();
 
     SEVERITY GetSeverity( int aErrorCode ) const override;
 
@@ -277,13 +308,11 @@ public:
     void CopyVariant();
 
     /**
-     * Update the variant name control on the main toolbar.
+     * Refill the toolbar variant control and any open symbol fields table from the schematic.
      *
-     * Updating will attempt to maintain the current selection if it's available.  If the current
-     * selection is no longer available, the default (no variant) will be selected.
-     *
+     * The control selects the schematic's current variant.
      */
-    void UpdateVariantSelectionCtrl( const wxArrayString& aVariantNames );
+    void SyncVariantUI();
 
     void SetCurrentVariant( const wxString& aVariantName );
 
@@ -330,6 +359,8 @@ public:
      * Tell Pcbnew to clear the existing highlighted net, if one exists
      */
     void SendCrossProbeClearHighlight();
+
+    bool HandleApiRequest( const std::string& aRequest, std::string& aResponse );
 
     const wxString& GetHighlightedConnection() const
     {
@@ -517,6 +548,20 @@ public:
     /// Embedded mode: every sheet file, and a reload keeping the sheet, view and selection.
     std::vector<wxString> EmbedWatchedFiles() const override;
     bool                  EmbedReload() override;
+
+    /**
+     * Ask whether to reload when that would discard unsaved edits.
+     *
+     * @return true when there are no unsaved edits or the user chose to reload.
+     */
+    bool ConfirmReloadFromDisk( const wxString& aMessage, const wxString& aTitle );
+
+    /**
+     * Check whether the last read of the project file brought a top-level sheet list that the
+     * open schematic does not have.  An unsaved change made here is not one.  A reread list that
+     * matches the open sheets is settled.
+     */
+    bool TopLevelSheetsChangedOnDisk();
 
     void SetSchematic( SCHEMATIC* aSchematic );
 
@@ -1070,6 +1115,14 @@ protected:
     void onPluginAvailabilityChanged( wxCommandEvent& aEvt );
 
 private:
+    void sendCurrentSheetPath();
+
+    /// Register the loaded schematic and its project for autosave history. A no-op when they already are.
+    void registerHistorySaver();
+
+    /// Select the schematic's current variant in the toolbar control, which must exist.
+    void selectCurrentVariant();
+
     // Called when resizing the Hierarchy Navigator panel
     void OnResizeHierarchyNavigator( wxSizeEvent& aEvent );
 
@@ -1104,6 +1157,29 @@ private:
     void initScreenZoom();
 
     /**
+     * Leave the frame on an empty schematic after a load that failed or was cancelled.
+     *
+     * SetSchematic() has already freed the old sheets, so every view that holds a sheet path,
+     * such as the hierarchy navigator and the navigation history, is rebuilt.
+     */
+    void showEmptySchematic();
+
+    /**
+     * Send #EDA_EVT_SCHEMATIC_CHANGED to this frame and to every schematic change listener.
+     */
+    void broadcastSchematicChanged();
+
+    /**
+     * Make the symbol fields table let go of the schematic before it is freed.
+     *
+     * The table is destroyed with any unsaved edits, as on a project change.
+     */
+    void releaseSchematic();
+
+    /// Destroy the symbol fields table, which holds pointers into the schematic, discarding unsaved edits.
+    void destroySymbolFieldsTable();
+
+    /**
      * Verify that the symbol library links \a aSheet and all of its child sheets have
      * been remapped to the symbol library table.
      *
@@ -1133,6 +1209,15 @@ private:
      * @return True if the file has been saved.
      */
     bool saveSchematicFile( SCH_SHEET* aSheet, const wxString& aSavePath, bool isSaveAs );
+
+    /**
+     * Show the older-format infobar.
+     *
+     * @param aOfferUpgrade adds an "Upgrade Format Now" link in a Git-tracked project, which saves every
+     *                      sheet unchanged in the current format so the upgrade can be committed apart
+     *                      from any edit.
+     */
+    void showOutdatedFormatInfo( bool aOfferUpgrade );
 
     /**
      * Fill a map of uuid -> reference from the currently loaded schematic.
@@ -1190,6 +1275,8 @@ private:
     DIALOG_ERC*                 m_ercDialog;
     DIALOG_BOOK_REPORTER*       m_diffSymbolDialog;
     HIERARCHY_PANE*             m_hierarchy;
+    MDW_STATUS_PILL*            m_workspacePill = nullptr;
+    MDW_SUBSCRIPTION            m_libraryUpdates;
     DIALOG_SYMBOL_FIELDS_TABLE* m_symbolFieldsTableDialog;
     DIALOG_SCHEMATIC_SETUP*     m_schematicSetupDialog;
 

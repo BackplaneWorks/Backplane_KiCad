@@ -41,7 +41,7 @@
 #include <advanced_config.h>
 #include <wx/debug.h>
 
-const int bdsSchemaVersion = 3;
+const int bdsSchemaVersion = 4;
 
 
 BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std::string& aPath ) :
@@ -163,7 +163,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
     m_SilkClearance       = pcbIUScale.mmToIU( DEFAULT_SILKCLEARANCE );
     m_MinResolvedSpokes   = DEFAULT_MINRESOLVEDSPOKES;
     m_MinSilkTextHeight   = pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_SIZE * 0.8 );
-    m_MinSilkTextThickness= pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_WIDTH * 0.8 );
+    m_MinSilkLineWidth    = pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_WIDTH * 0.8 );
     m_MinGrooveWidth      = pcbIUScale.mmToIU( DEFAULT_MINGROOVEWIDTH );
 
     for( int errorCode = DRCE_FIRST; errorCode <= DRCE_LAST; ++errorCode )
@@ -181,6 +181,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
     m_DRCSeverities[ DRCE_COPPER_OUTSIDE_BOARD ] = RPT_SEVERITY_WARNING;
 
     m_DRCSeverities[DRCE_MICROVIA_CROSSES_CORE] = RPT_SEVERITY_WARNING;
+    m_DRCSeverities[DRCE_MICROVIA_SPANS_DIELECTRICS] = RPT_SEVERITY_WARNING;
     m_DRCSeverities[DRCE_MICROVIA_STACK_NOT_FILLED] = RPT_SEVERITY_WARNING;
 
     m_DRCSeverities[ DRCE_COPPER_SLIVER ] = RPT_SEVERITY_WARNING;
@@ -201,7 +202,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
     m_DRCSeverities[ DRCE_SILK_MASK_CLEARANCE ] = RPT_SEVERITY_WARNING;
     m_DRCSeverities[ DRCE_SILK_EDGE_CLEARANCE ] = RPT_SEVERITY_WARNING;
     m_DRCSeverities[ DRCE_TEXT_HEIGHT ] = RPT_SEVERITY_WARNING;
-    m_DRCSeverities[ DRCE_TEXT_THICKNESS ] = RPT_SEVERITY_WARNING;
+    m_DRCSeverities[ DRCE_LINE_WIDTH ] = RPT_SEVERITY_WARNING;
 
     m_DRCSeverities[ DRCE_FOOTPRINT_TYPE_MISMATCH ] = RPT_SEVERITY_IGNORE;
 
@@ -348,8 +349,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
             &m_MinSilkTextHeight, pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_SIZE * 0.8 ),
             pcbIUScale.mmToIU( 0.00 ), pcbIUScale.mmToIU( 100.0 ), pcbIUScale.MM_PER_IU ) );
 
-    m_params.emplace_back( new PARAM_SCALED<int>( "rules.min_text_thickness",
-            &m_MinSilkTextThickness, pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_WIDTH * 0.8 ),
+    m_params.emplace_back( new PARAM_SCALED<int>( "rules.min_silk_line_width",
+            &m_MinSilkLineWidth, pcbIUScale.mmToIU( DEFAULT_SILK_TEXT_WIDTH * 0.8 ),
             pcbIUScale.mmToIU( 0.00 ), pcbIUScale.mmToIU( 25.0 ), pcbIUScale.MM_PER_IU ) );
 
     // Note: a clearance of -0.01 is a flag indicating we should use the legacy (pre-6.0) method
@@ -1179,6 +1180,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
             } );
 
     registerMigration( 2, 3, std::bind( &BOARD_DESIGN_SETTINGS::migrateSchema2to3, this ) );
+
+    registerMigration( 3, 4, std::bind( &BOARD_DESIGN_SETTINGS::migrateSchema3to4, this ) );
 }
 
 
@@ -1232,7 +1235,7 @@ void BOARD_DESIGN_SETTINGS::initFromOther( const BOARD_DESIGN_SETTINGS& aOther )
     m_SilkClearance               = aOther.m_SilkClearance;
     m_MinResolvedSpokes           = aOther.m_MinResolvedSpokes;
     m_MinSilkTextHeight           = aOther.m_MinSilkTextHeight;
-    m_MinSilkTextThickness        = aOther.m_MinSilkTextThickness;
+    m_MinSilkLineWidth            = aOther.m_MinSilkLineWidth;
     m_DRCSeverities               = aOther.m_DRCSeverities;
     m_DrcExclusions               = aOther.m_DrcExclusions;
     m_TeardropParamsList          = aOther.m_TeardropParamsList;
@@ -1341,7 +1344,7 @@ bool BOARD_DESIGN_SETTINGS::operator==( const BOARD_DESIGN_SETTINGS& aOther ) co
     if( m_SilkClearance          != aOther.m_SilkClearance ) return false;
     if( m_MinResolvedSpokes      != aOther.m_MinResolvedSpokes ) return false;
     if( m_MinSilkTextHeight      != aOther.m_MinSilkTextHeight ) return false;
-    if( m_MinSilkTextThickness   != aOther.m_MinSilkTextThickness ) return false;
+    if( m_MinSilkLineWidth       != aOther.m_MinSilkLineWidth ) return false;
     if( m_DRCSeverities          != aOther.m_DRCSeverities ) return false;
     if( m_DrcExclusions          != aOther.m_DrcExclusions ) return false;
     if( m_ZoneKeepExternalFillets     != aOther.m_ZoneKeepExternalFillets ) return false;
@@ -1522,10 +1525,35 @@ bool BOARD_DESIGN_SETTINGS::migrateSchema2to3()
 }
 
 
+bool BOARD_DESIGN_SETTINGS::migrateSchema3to4()
+{
+    // Schema 4 renamed text_thickness to line_width, which also checks silkscreen graphics
+    auto renameKey =
+            [&]( const std::string& aParent, const std::string& aOld, const std::string& aNew )
+            {
+                if( !Contains( aParent ) || !At( aParent ).is_object() )
+                    return;
+
+                nlohmann::json& parent = At( aParent );
+
+                if( !parent.contains( aOld ) )
+                    return;
+
+                // A key already written by a newer build wins
+                if( !parent.contains( aNew ) )
+                    parent[aNew] = parent[aOld];
+
+                parent.erase( aOld );
+            };
+
+    renameKey( "rule_severities", "text_thickness", "line_width" );
+    renameKey( "rules", "min_text_thickness", "min_silk_line_width" );
+
+    return true;
+}
+
 bool BOARD_DESIGN_SETTINGS::LoadFromFile( const wxString& aDirectory )
 {
-    bool ret = NESTED_SETTINGS::LoadFromFile( aDirectory );
-
     // A number of things won't have been translated by the PROJECT_FILE migration because of
     // descoped objects required to decode this data.  So, it will be in the legacy.pcbnew
     // section and needs to be pulled out here
@@ -1533,9 +1561,7 @@ bool BOARD_DESIGN_SETTINGS::LoadFromFile( const wxString& aDirectory )
     PROJECT_FILE* project = dynamic_cast<PROJECT_FILE*>( GetParent() );
 
     if( !project )
-        return ret;
-
-    bool migrated = false;
+        return NESTED_SETTINGS::LoadFromFile( aDirectory );
 
     auto drcName =
             []( int aCode ) -> std::string
@@ -1543,10 +1569,10 @@ bool BOARD_DESIGN_SETTINGS::LoadFromFile( const wxString& aDirectory )
                 return std::string( DRC_ITEM::Create( aCode )->GetSettingsKey().ToUTF8() );
             };
 
-    const std::string rs = "rule_severities.";
     const std::string no_courtyard_key = "legacy_no_courtyard_defined";
     const std::string courtyard_overlap_key = "legacy_courtyards_overlap";
 
+    // Translate in the parent first, since the load settles what it read back into the parent
     try
     {
         nlohmann::json& severities =
@@ -1555,41 +1581,40 @@ bool BOARD_DESIGN_SETTINGS::LoadFromFile( const wxString& aDirectory )
         if( severities.contains( no_courtyard_key ) )
         {
             if( severities[no_courtyard_key].get<bool>() )
-                Set( rs + drcName( DRCE_MISSING_COURTYARD ), "error" );
+                severities[drcName( DRCE_MISSING_COURTYARD )] = "error";
             else
-                Set( rs + drcName( DRCE_MISSING_COURTYARD ), "ignore" );
-
-            severities.erase( no_courtyard_key );
-            migrated = true;
+                severities[drcName( DRCE_MISSING_COURTYARD )] = "ignore";
         }
 
         if( severities.contains( courtyard_overlap_key ) )
         {
             if( severities[courtyard_overlap_key].get<bool>() )
-                Set( rs + drcName( DRCE_OVERLAPPING_FOOTPRINTS ), "error" );
+                severities[drcName( DRCE_OVERLAPPING_FOOTPRINTS )] = "error";
             else
-                Set( rs + drcName( DRCE_OVERLAPPING_FOOTPRINTS ), "ignore" );
-
-            severities.erase( courtyard_overlap_key );
-            migrated = true;
+                severities[drcName( DRCE_OVERLAPPING_FOOTPRINTS )] = "ignore";
         }
     }
     catch( ... )
     {
     }
 
-    if( Contains( "legacy" ) )
+    bool ret = NESTED_SETTINGS::LoadFromFile( aDirectory );
+
+    // Erase only these keys from the baseline, since the flushed store lacks severities from newer versions
+    for( const std::string& key : { no_courtyard_key, courtyard_overlap_key, std::string( "hole_near_hole" ) } )
+        dropFromParentOriginal( "rule_severities." + key );
+
+    // A 5.1 import wrote these without a separator. Nothing reads them, so the parent copy goes too
+    for( const char* key :
+         { "rule_severitieslegacy_no_courtyard_defined", "rule_severitieslegacy_courtyards_overlap" } )
     {
-        // This defaults to false for new boards, but version 5.1.x and prior kept the fillets
-        // so we do the same for legacy boards.
-        m_ZoneKeepExternalFillets = true;
+        Internals()->erase( key );
 
-        project->At( "legacy" ).erase( "pcbnew" );
+        if( project->Contains( "board.design_settings" ) )
+            project->At( "board.design_settings" ).erase( key );
+
+        dropFromParentOriginal( key );
     }
-
-    // Now that we have everything, we need to load again
-    if( migrated )
-        Load();
 
     return ret;
 }
@@ -1669,7 +1694,7 @@ BOARD_DESIGN_SETTINGS::ValidateDesignRules( std::optional<EDA_UNITS> aUnits ) co
                    pcbIUScale.mmToIU( 0.00 ), pcbIUScale.mmToIU( 25.0 ) );
     addRangeError( wxS( "min_text_height" ), m_MinSilkTextHeight,
                    pcbIUScale.mmToIU( 0.00 ), pcbIUScale.mmToIU( 100.0 ) );
-    addRangeError( wxS( "min_text_thickness" ), m_MinSilkTextThickness,
+    addRangeError( wxS( "min_silk_line_width" ), m_MinSilkLineWidth,
                    pcbIUScale.mmToIU( 0.00 ), pcbIUScale.mmToIU( 25.0 ) );
     addRangeError( wxS( "min_copper_edge_clearance" ), m_CopperEdgeClearance,
                    pcbIUScale.mmToIU( -0.01 ), pcbIUScale.mmToIU( 25.0 ) );

@@ -278,6 +278,32 @@ BOOST_AUTO_TEST_CASE( LibSymbolEllipseLoweredForKicad10 )
 }
 
 
+// The target draws every stacked pin number in full, so the notation and icon settings are dropped from the
+// library cache and the export proceeds.
+BOOST_AUTO_TEST_CASE( PinStackDisplayDroppedForKicad10 )
+{
+    SCH_SCREEN  screen;
+    LIB_SYMBOL* symbol = new LIB_SYMBOL( wxT( "test" ) );
+    SCH_PIN*    pin = new SCH_PIN( symbol );
+    pin->SetNumber( wxT( "[1,2,3]" ) );
+    pin->SetNumberDisplay( PIN_NUMBER_DISPLAY::FIRST_AND_COUNT );
+    pin->SetStackIconOnName( true );
+    symbol->AddDrawItem( pin );
+    screen.AddLibSymbol( symbol );
+
+    COMPATIBILITY_REPORT report = ClassifyScreenForDowngrade( &screen, kicad10 );
+
+    BOOST_CHECK( !report.IsBlocked() );
+    BOOST_CHECK_EQUAL( report.Count( DOWNGRADE_BUCKET::DROP ), 1 );
+
+    DowngradeScreenInPlace( &screen, kicad10 );
+
+    BOOST_CHECK( pin->GetNumberDisplay() == PIN_NUMBER_DISPLAY::ALL );
+    BOOST_CHECK( !pin->GetStackIconOnName() );
+    BOOST_CHECK_EQUAL( ClassifyScreenForDowngrade( &screen, kicad10 ).Count( DOWNGRADE_BUCKET::DROP ), 0 );
+}
+
+
 // Turning a local power symbol global merges nets across sheets. A netlist change must never
 // ship silently, so the export blocks for 9.0.
 BOOST_AUTO_TEST_CASE( LocalPowerSymbolBlocksKicad9 )
@@ -456,11 +482,8 @@ BOOST_AUTO_TEST_CASE( SheetVariantFlattenedIntoSchematic )
     child->AddField( SCH_FIELD( child, FIELD_T::SHEET_USER, wxT( "Note" ) ) );
     child->GetFields().back().SetText( wxT( "base note" ) );
 
-    SCH_SHEET_PATH childPath = rootPath;
-    childPath.push_back( child );
-
     SCH_SHEET_INSTANCE instance;
-    instance.m_Path = childPath.Path();
+    instance.m_Path = rootPath.Path();
 
     SCH_SHEET_VARIANT variant( wxT( "V1" ) );
     variant.InitializeAttributes( *child );
@@ -1559,28 +1582,37 @@ BOOST_AUTO_TEST_CASE( UnrepresentableErcExclusionsAreReportedAndDropped )
 }
 
 
+// Derived from the reviewed versions so reviewing a schema bump cannot turn a case into a current schema
 BOOST_AUTO_TEST_CASE( UnreviewedProjectSchemasBlockWithoutMutation )
 {
+    using POINTER = nlohmann::json::json_pointer;
+
+    const PROJECT_SCHEMAS_REVIEWED reviewed;
+
+    const std::vector<std::pair<POINTER, int>> schemas = {
+        { POINTER( "/meta/version" ), reviewed.m_Project + 1 },
+        { POINTER( "/net_settings/meta/version" ), reviewed.m_NetSettings + 1 },
+        { POINTER( "/tuning_profiles/meta/version" ), reviewed.m_TuningProfiles + 1 },
+        { POINTER( "/component_class_settings/meta/version" ), reviewed.m_ComponentClasses + 1 },
+        { POINTER( "/erc/meta/version" ), reviewed.m_Erc + 1 },
+        { POINTER( "/board/design_settings/meta/version" ), reviewed.m_BoardDesignSettings + 1 },
+    };
+
     for( const auto& target : { kicad9, kicad10 } )
     {
-        for( int schema = 0; schema < 5; ++schema )
+        for( const auto& [pointer, version] : schemas )
         {
-            nlohmann::json document = currentErcExclusionDocument();
-            if( schema == 0 )
-                document["meta"]["version"] = 5;
-            else if( schema == 1 )
-                document["board"]["design_settings"]["meta"]["version"] = 4;
-            else if( schema == 2 )
-                document["erc"]["meta"]["version"] = 2;
-            else if( schema == 3 )
-                document["tuning_profiles"]["meta"]["version"] = 3;
-            else
-                document["net_settings"]["meta"]["version"] = 6;
-            const nlohmann::json original = document;
-            COMPATIBILITY_REPORT report;
-            DowngradeProjectFileJson( document, target, report );
-            BOOST_CHECK( report.IsBlocked() );
-            BOOST_CHECK( document == original );
+            BOOST_TEST_CONTEXT( pointer.to_string() )
+            {
+                nlohmann::json document = currentErcExclusionDocument();
+                document[pointer] = version;
+
+                const nlohmann::json original = document;
+                COMPATIBILITY_REPORT report;
+                DowngradeProjectFileJson( document, target, report );
+                BOOST_CHECK( report.IsBlocked() );
+                BOOST_CHECK( document == original );
+            }
         }
     }
 }
