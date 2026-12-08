@@ -94,12 +94,28 @@ size_t FindMatchingParen( const std::string& aText, size_t aOpenPos )
     return std::string::npos;
 }
 
+std::string EscapeSExprString( const std::string& aStr )
+{
+    std::string out;
+    out.reserve( aStr.size() );
+    for( char c : aStr )
+    {
+        if( c == '\\' || c == '"' )
+            out.push_back( '\\' );
+        else if( c == '\n' || c == '\r' )
+            continue;
+        out.push_back( c );
+    }
+    return out;
+}
+
 // Update a specific footprint's pad net in a native .kicad_pcb S-expression file
 // while preserving 100% upstream-compatible KiCad format.
 bool UpdatePcbPadNet( const std::filesystem::path& aPcbPath, const std::string& aConnectorRef,
                       const std::string& aPinNumber, const std::string& aNewNetName,
                       std::string& aError )
 {
+    const std::string escapedNet = EscapeSExprString( aNewNetName );
     std::string text = ReadFile( aPcbPath );
     if( text.empty() )
     {
@@ -130,7 +146,7 @@ bool UpdatePcbPadNet( const std::filesystem::path& aPcbPath, const std::string& 
     if( targetNetId < 0 )
     {
         targetNetId = maxNetId + 1;
-        std::string newDecl = "\n\t(net " + std::to_string( targetNetId ) + " \"" + aNewNetName + "\")";
+        std::string newDecl = "\n\t(net " + std::to_string( targetNetId ) + " \"" + escapedNet + "\")";
         if( lastNetDeclEnd != std::string::npos )
             text.insert( lastNetDeclEnd, newDecl );
         else
@@ -184,7 +200,7 @@ bool UpdatePcbPadNet( const std::filesystem::path& aPcbPath, const std::string& 
 
                 std::string padBlock = fpBlock.substr( padStart, padEnd - padStart + 1 );
                 const std::string newNetExpr =
-                        "(net " + std::to_string( targetNetId ) + " \"" + aNewNetName + "\")";
+                        "(net " + std::to_string( targetNetId ) + " \"" + escapedNet + "\")";
 
                 size_t netPos = padBlock.find( "(net " );
                 if( netPos != std::string::npos )
@@ -573,6 +589,22 @@ MB_ECO_RESULT ApplyEcoActions( MB_SCHEMATIC& aSchematic, const std::vector<MB_EC
             const std::string ref = act.target.substr( 0, dot );
             const std::string pnum = act.target.substr( dot + 1 );
             const auto        pcbPath = aSchematic.ResolvePath( mod->pcb_path );
+            const auto        schPath = aSchematic.ResolvePath( mod->sch_path );
+
+            // Concurrency / stale-file guard: refuse push write if child PCB changed on disk
+            // since last sync/preview so concurrent edits are never silently clobbered.
+            if( !mod->source_hash.empty() )
+            {
+                const std::string liveHash = ComputeChildSourceHash( pcbPath, schPath );
+                if( liveHash != mod->source_hash )
+                {
+                    result.errors.push_back( "Stale child board '" + mod->id
+                                             + "': file changed on disk since ECO preview ("
+                                             + mod->source_hash.substr( 0, 8 ) + " != "
+                                             + liveHash.substr( 0, 8 ) + "); aborted write." );
+                    continue;
+                }
+            }
 
             std::string err;
             if( UpdatePcbPadNet( pcbPath, ref, pnum, act.new_value, err ) )

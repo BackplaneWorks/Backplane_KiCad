@@ -51,7 +51,11 @@ run_xvfb_capture() {
   "system": { "first_run_shown": true }
 }
 JSON
-            echo "{}" > "$HOME/.config/kicad/10.99/kicad.json"
+            cat > "$HOME/.config/kicad/10.99/kicad.json" << "JSON"
+{
+  "aui": { "show_git_commit_pane": false }
+}
+JSON
             echo "(sym_lib_table (version 7))" > "$HOME/.config/kicad/10.99/sym-lib-table"
             echo "(fp_lib_table (version 7))" > "$HOME/.config/kicad/10.99/fp-lib-table"
             echo "(design_block_lib_table (version 7))" > "$HOME/.config/kicad/10.99/design-block-lib-table"

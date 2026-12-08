@@ -320,4 +320,100 @@ BOOST_AUTO_TEST_CASE( ConnectorMateSolverAnd3DCollisionDetection )
     BOOST_CHECK( manifestJson.find( "\"instances\"" ) != std::string::npos );
 }
 
+BOOST_AUTO_TEST_CASE( FlipYesMirroredPadToPad3DAlignment )
+{
+    TEMP_WORKSPACE ws;
+    // PinHeader 2x2 (pin 1 at -1.27,0; pin 2 at +1.27,0) on top of mb
+    // PinSocket 2x2 mirrored (pin 1 at +1.27,0; pin 2 at -1.27,0) on top of db, mated with flip=true (180 deg Y)
+    auto make2x2 = []( const std::string& aRef, double aX, double aY, bool aMirrored )
+    {
+        double sx = aMirrored ? -1.0 : 1.0;
+        std::ostringstream out;
+        out << "(kicad_pcb (version 20241229) (generator \"pcbnew\")\n";
+        out << "  (general (thickness 1.6))\n  (net 0 \"\")\n  (net 1 \"+3V3\")\n  (net 2 \"GND\")\n";
+        out << "  (gr_rect (start 0 0) (end 50 40) (layer \"Edge.Cuts\"))\n";
+        out << "  (footprint \"Connector_PinHeader_2.54mm:PinHeader_2x02_P2.54mm_Vertical\"\n";
+        out << "    (layer \"F.Cu\") (at " << aX << " " << aY << " 0)\n";
+        out << "    (property \"Reference\" \"" << aRef << "\")\n";
+        out << "    (pad \"1\" thru_hole circle (at " << ( -1.27 * sx )
+            << " 0) (size 1.7 1.7) (net 1 \"+3V3\"))\n";
+        out << "    (pad \"2\" thru_hole circle (at " << ( 1.27 * sx )
+            << " 0) (size 1.7 1.7) (net 2 \"GND\"))\n";
+        out << "  )\n)\n";
+        return out.str();
+    };
+
+    const auto mbPcb = ws.WriteFile( "mb.kicad_pcb", make2x2( "J1", 25.0, 20.0, false ) );
+    const auto dbPcb = ws.WriteFile( "db.kicad_pcb", make2x2( "J1", 10.0, 15.0, true ) );
+
+    MB_SCHEMATIC sch;
+    sch.base_dir = ws.dir;
+    sch.modules.push_back( DiscoverChildModule( mbPcb, ws.dir, "mb" ) );
+    sch.modules.push_back( DiscoverChildModule( dbPcb, ws.dir, "db" ) );
+
+    MB_ASSEMBLY asmb;
+    asmb.base_dir = ws.dir;
+    asmb.name = "flipped_mate";
+    asmb.instances.push_back( { "mb", "mb", "mb.kicad_pcb", true, {} } );
+    asmb.instances.push_back( { "db", "db", "db.kicad_pcb", false, {} } );
+    asmb.mates.push_back( { "M_FLIP", "mb", "J1", "db", "J1", 10.0, 0.0, 0.0, true, 0.0 } );
+
+    std::vector<std::string> errors;
+    BOOST_REQUIRE( ResolveConnectorMates( asmb, errors ) );
+    BOOST_CHECK( errors.empty() );
+
+    const auto checks = VerifyMatedPinAlignment( sch, asmb, 0.05 );
+    BOOST_REQUIRE_EQUAL( checks.size(), 2u );
+    for( const auto& c : checks )
+    {
+        BOOST_CHECK( c.aligned );
+        BOOST_CHECK_SMALL( c.lateral_error_mm, 0.01 );
+        BOOST_CHECK_CLOSE( c.z_gap_mm, 10.0, 0.1 );
+    }
+}
+
+BOOST_AUTO_TEST_CASE( StaleChildFileRejectsEcoPushAndAutoNetInfo )
+{
+    TEMP_WORKSPACE ws;
+    const auto     mbPcb = ws.WriteFile(
+            "mb/mb.kicad_pcb",
+            MakeSampleBoardPcb( "J1", 30.0, 10.0, "top", { "+3V3", "SENSOR_INT" } ) );
+    const auto dbPcb = ws.WriteFile(
+            "db/db.kicad_pcb",
+            MakeSampleBoardPcb( "J1", 10.0, 10.0, "bottom", { "+3V3", "Net-(J1-Pin_2)" } ) );
+
+    MB_SCHEMATIC sch;
+    sch.base_dir = ws.dir;
+    sch.modules.push_back( DiscoverChildModule( mbPcb, ws.dir, "mb" ) );
+    sch.modules.push_back( DiscoverChildModule( dbPcb, ws.dir, "db" ) );
+
+    MB_CONNECTION conn;
+    conn.id = "CONN_1";
+    conn.type = CONN_TYPE::DIRECT;
+    conn.from_module = "mb";
+    conn.from_entry = "J1";
+    conn.to_module = "db";
+    conn.to_entry = "J1";
+    conn.pin_mappings = AutoMapEntryPins( sch.modules[0].entries[0], sch.modules[1].entries[0] );
+    sch.connections.push_back( conn );
+
+    // Auto-generated Net-(...) should be INFO (rename candidate), not ERROR
+    auto erc = RunCrossBoardErc( sch, true );
+    BOOST_REQUIRE_EQUAL( erc.size(), 1u );
+    BOOST_CHECK( erc[0].severity == ERC_SEVERITY::INFO );
+
+    auto pushEco = ComputePushEco( sch );
+    BOOST_REQUIRE_EQUAL( pushEco.size(), 1u );
+
+    // Simulate concurrent edit to db.kicad_pcb on disk after preview
+    ws.WriteFile( "db/db.kicad_pcb",
+                  MakeSampleBoardPcb( "J1", 10.0, 10.0, "bottom", { "+3V3", "CONCURRENT_EDIT" } ) );
+
+    // ApplyEcoActions MUST reject the stale push atomically!
+    auto res = ApplyEcoActions( sch, pushEco );
+    BOOST_CHECK_EQUAL( res.applied_count, 0 );
+    BOOST_CHECK_EQUAL( res.errors.size(), 1u );
+    BOOST_CHECK( res.errors[0].find( "Stale child board" ) != std::string::npos );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

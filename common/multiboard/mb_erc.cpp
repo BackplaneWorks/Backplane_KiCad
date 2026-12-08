@@ -302,14 +302,18 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
                 continue;
             }
 
-            // Signal / Net name conflict (including mismatched power rails like +3V3 <-> +5V)
+            // Signal / Net name conflict (distinguishing KiCad auto-generated Net-(...) rename candidates)
             if( !AreCompatibleDirectionalNets( pm.from_net, pm.to_net ) )
             {
+                const bool isAutoNet = ( pm.from_net.rfind( "Net-(", 0 ) == 0
+                                         || pm.to_net.rfind( "Net-(", 0 ) == 0 );
                 if( pm.status == ERC_CODE::OK )
                     pm.status = ERC_CODE::NET_NAME_CONFLICT;
                 MB_ERC_VIOLATION v;
-                v.severity = ( IsPowerType( ft ) || IsPowerType( tt ) ) ? ERC_SEVERITY::ERROR
-                                                                        : ERC_SEVERITY::WARNING;
+                v.severity = isAutoNet ? ERC_SEVERITY::INFO
+                                       : ( ( IsPowerType( ft ) || IsPowerType( tt ) )
+                                                   ? ERC_SEVERITY::ERROR
+                                                   : ERC_SEVERITY::WARNING );
                 v.code = ERC_CODE::NET_NAME_CONFLICT;
                 v.connection_id = conn.id;
                 v.from_module = conn.from_module;
@@ -318,10 +322,11 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
                 v.to_module = conn.to_module;
                 v.to_entry = conn.to_entry;
                 v.to_pin = pm.to_pin;
-                v.message = "Net conflict on " + conn.id + ": " + conn.from_module + ":"
-                            + conn.from_entry + "." + pm.from_pin + " (" + pm.from_net + ") <-> "
-                            + conn.to_module + ":" + conn.to_entry + "." + pm.to_pin + " ("
-                            + pm.to_net + ").";
+                v.message = ( isAutoNet ? "Auto-generated net rename candidate on "
+                                        : "Net conflict on " )
+                            + conn.id + ": " + conn.from_module + ":" + conn.from_entry + "."
+                            + pm.from_pin + " (" + pm.from_net + ") <-> " + conn.to_module + ":"
+                            + conn.to_entry + "." + pm.to_pin + " (" + pm.to_net + ").";
                 violations.push_back( std::move( v ) );
             }
         }

@@ -48,6 +48,21 @@ APIEXPORT bool ResolveConnectorMates( MB_ASSEMBLY& aAssembly, std::vector<std::s
 APIEXPORT std::vector<MB_COLLISION_INFO> CheckAssemblyInterferences( const MB_ASSEMBLY& aAssembly,
                                                                      double aMinClearanceMm = 0.0 );
 
+struct MB_PAD_ALIGNMENT_RESULT
+{
+    std::string mate_id;
+    std::string from_pin;
+    std::string to_pin;
+    double      lateral_error_mm = 0.0;
+    double      z_gap_mm = 0.0;
+    bool        aligned = true;
+};
+
+/// Verify physical 3D pad-to-pad alignment for every mated connector pair.
+APIEXPORT std::vector<MB_PAD_ALIGNMENT_RESULT> VerifyMatedPinAlignment(
+        const MB_SCHEMATIC& aSchematic, const MB_ASSEMBLY& aAssembly,
+        double aToleranceMm = 0.25 );
+
 /// Convert an MB_ASSEMBLY (with resolved transforms) into an ASSEMBLY_MANIFEST JSON string
 /// compatible with pcbnew/assembly/ASSEMBLY_EXPORTER for real OCCT STEP export & solid checks.
 APIEXPORT std::string ToAssemblyManifestJson( const MB_ASSEMBLY& aAssembly );

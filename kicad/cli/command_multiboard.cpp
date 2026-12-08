@@ -286,19 +286,31 @@ int MULTIBOARD_STEP_COMMAND::doPerform( KIWAY& aKiway )
             }
         } cleanup{ tmpManifest };
 
+        bool hasCollisions = false;
         if( checkCollisions )
         {
             auto cols = MULTIBOARD::CheckAssemblyInterferences( asmb, 0.0 );
             std::cout << "3D Interference Check (" << asmb.name << "): " << cols.size()
-                      << " collision(s)\n";
+                      << " component collision(s)\n";
             for( const auto& c : cols )
             {
                 std::cout << "  COLLISION: " << c.first_instance << ":" << c.first_component
                           << " <-> " << c.second_instance << ":" << c.second_component
                           << " (clearance=" << c.clearance_mm << " mm)\n";
             }
+            if( !cols.empty() )
+                hasCollisions = true;
+
+            // Also run real OCCT solid collision check through ASSEMBLY_EXPORTER (JOB_PCB_ASSEMBLY)
+            JOB_PCB_ASSEMBLY checkJob;
+            checkJob.filename = wxString::FromUTF8( tmpManifest.string() );
+            checkJob.check = true;
+            const int occtRc = aKiway.ProcessJob( KIWAY::FACE_PCB, &checkJob );
+            if( occtRc != EXIT_CODES::OK )
+                hasCollisions = true;
+
             if( m_argOutput.IsEmpty() )
-                return cols.empty() ? EXIT_CODES::OK : EXIT_CODES::ERR_RC_VIOLATIONS;
+                return hasCollisions ? EXIT_CODES::ERR_RC_VIOLATIONS : EXIT_CODES::OK;
         }
 
         JOB_PCB_ASSEMBLY job;
@@ -306,7 +318,10 @@ int MULTIBOARD_STEP_COMMAND::doPerform( KIWAY& aKiway )
         job.output = m_argOutput;
         job.check = false;
         job.SetConfiguredOutputPath( job.output );
-        return aKiway.ProcessJob( KIWAY::FACE_PCB, &job );
+        const int exportRc = aKiway.ProcessJob( KIWAY::FACE_PCB, &job );
+        if( exportRc != EXIT_CODES::OK )
+            return exportRc;
+        return hasCollisions ? EXIT_CODES::ERR_RC_VIOLATIONS : EXIT_CODES::OK;
     }
     catch( const std::exception& e )
     {

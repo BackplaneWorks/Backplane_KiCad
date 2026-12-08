@@ -206,10 +206,9 @@ bool ResolveConnectorMates( MB_ASSEMBLY& aAssembly, std::vector<std::string>& aE
             const double fromThick = itFrom->second.board_thickness_mm;
             const double toThick = itTo->second.board_thickness_mm;
 
-            // In KiCad STEP export, board top surface is Z = 0 and bottom surface is Z = -thickness
-            // (or Z in [0, thickness]; we use board-local Z=thickness/2 top, -thickness/2 bottom
-            // consistently with our 3D renderer and STEP standoff).
-            const double fromZ = ( fromConn->side == "bottom" ) ? -fromThick : 0.0;
+            // KiCad's STEP exporter places the PCB substrate in Z in [0, +thickness_mm]:
+            // bottom face is Z = 0.0, top face is Z = +thickness_mm.
+            const double fromZ = ( fromConn->side == "bottom" ) ? 0.0 : fromThick;
             const double normalSign = ( fromConn->side == "bottom" ) ? -1.0 : 1.0;
 
             // Connector local anchor on parent board (KiCad PCB Y is down; STEP negates Y,
@@ -227,8 +226,8 @@ bool ResolveConnectorMates( MB_ASSEMBLY& aAssembly, std::vector<std::string>& aE
             toInst->transform.rotation_deg =
                     ComposeEulerXYZ( fromInst->transform.rotation_deg, relRot );
 
-            // Connector local anchor on child board
-            const double toZ = ( toConn->side == "bottom" ) ? -toThick : 0.0;
+            // Connector local anchor on child board (in [0, +toThick] STEP frame)
+            const double toZ = ( toConn->side == "bottom" ) ? 0.0 : toThick;
             const std::array<double, 3> toLocalPt{ toConn->x_mm, -toConn->y_mm, toZ };
             const std::array<double, 3> toRotated =
                     RotatePointXYZ( toLocalPt, toInst->transform.rotation_deg );
@@ -287,9 +286,9 @@ std::vector<MB_COLLISION_INFO> CheckAssemblyInterferences( const MB_ASSEMBLY& aA
         if( !geom.valid )
             continue;
 
-        // Board substrate box (note: PCB Y is negated into right-handed 3D Y)
-        const std::array<double, 3> bMin{ geom.min_x_mm, -geom.max_y_mm, -geom.thickness_mm };
-        const std::array<double, 3> bMax{ geom.max_x_mm, -geom.min_y_mm, 0.0 };
+        // Board substrate box matching KiCad STEP exporter frame Z in [0, +thickness_mm]
+        const std::array<double, 3> bMin{ geom.min_x_mm, -geom.max_y_mm, 0.0 };
+        const std::array<double, 3> bMax{ geom.max_x_mm, -geom.min_y_mm, geom.thickness_mm };
         boxes.push_back( { inst.id, "BOARD", false, TransformBox( bMin, bMax, inst.transform ) } );
 
         // Component boxes
@@ -297,9 +296,8 @@ std::vector<MB_COLLISION_INFO> CheckAssemblyInterferences( const MB_ASSEMBLY& aA
         {
             const double hw = comp.width_mm * 0.5;
             const double hd = comp.depth_mm * 0.5;
-            const double z0 = ( comp.side == "bottom" ) ? ( -geom.thickness_mm - comp.height_mm )
-                                                        : 0.0;
-            const double z1 = ( comp.side == "bottom" ) ? -geom.thickness_mm : comp.height_mm;
+            const double z0 = ( comp.side == "bottom" ) ? -comp.height_mm : geom.thickness_mm;
+            const double z1 = ( comp.side == "bottom" ) ? 0.0 : ( geom.thickness_mm + comp.height_mm );
             const std::array<double, 3> cMin{ comp.x_mm - hw, -comp.y_mm - hd, z0 };
             const std::array<double, 3> cMax{ comp.x_mm + hw, -comp.y_mm + hd, z1 };
             boxes.push_back(
@@ -344,6 +342,85 @@ std::vector<MB_COLLISION_INFO> CheckAssemblyInterferences( const MB_ASSEMBLY& aA
     }
 
     return collisions;
+}
+
+std::vector<MB_PAD_ALIGNMENT_RESULT> VerifyMatedPinAlignment( const MB_SCHEMATIC& aSchematic,
+                                                              const MB_ASSEMBLY&  aAssembly,
+                                                              double              aToleranceMm )
+{
+    std::vector<MB_PAD_ALIGNMENT_RESULT> results;
+
+    std::map<std::string, MB_MODULE> modByInst;
+    for( const auto& inst : aAssembly.instances )
+    {
+        const auto pcbPath = aAssembly.ResolvePath( inst.pcb_path );
+        if( !pcbPath.empty() && std::filesystem::exists( pcbPath ) )
+            modByInst[inst.id] = DiscoverChildModule( pcbPath, aAssembly.base_dir, inst.id );
+    }
+
+    auto padWorld = []( const MB_MODULE& aMod, const MB_BOARD_ENTRY& aEntry, const MB_PIN& aPin,
+                        const MB_TRANSFORM_3D& aXform ) -> std::array<double, 3>
+    {
+        const double rad = aEntry.rot_deg * DEG_TO_RAD;
+        const double rx = std::cos( rad ) * aPin.pad_x_mm - std::sin( rad ) * aPin.pad_y_mm;
+        const double ry = std::sin( rad ) * aPin.pad_x_mm + std::cos( rad ) * aPin.pad_y_mm;
+        const double z = ( aEntry.side == "bottom" ) ? 0.0 : aMod.board_thickness_mm;
+        return TransformPoint( { aEntry.x_mm + rx, -( aEntry.y_mm + ry ), z }, aXform );
+    };
+
+    for( const auto& mate : aAssembly.mates )
+    {
+        const auto* fInst = aAssembly.FindInstance( mate.from_instance );
+        const auto* tInst = aAssembly.FindInstance( mate.to_instance );
+        if( !fInst || !tInst )
+            continue;
+        auto itF = modByInst.find( mate.from_instance );
+        auto itT = modByInst.find( mate.to_instance );
+        if( itF == modByInst.end() || itT == modByInst.end() )
+            continue;
+        const auto* fConn = itF->second.FindEntry( mate.from_connector );
+        const auto* tConn = itT->second.FindEntry( mate.to_connector );
+        if( !fConn || !tConn )
+            continue;
+
+        // Find matching connection pin mappings if present, else compare 1:1 by pin number
+        const MB_CONNECTION* matchedConn = nullptr;
+        for( const auto& c : aSchematic.connections )
+        {
+            if( c.from_module == fInst->module_id && c.from_entry == mate.from_connector
+                && c.to_module == tInst->module_id && c.to_entry == mate.to_connector )
+            {
+                matchedConn = &c;
+                break;
+            }
+        }
+
+        auto checkPair = [&]( const std::string& aFromPin, const std::string& aToPin )
+        {
+            const MB_PIN* fp = fConn->FindPin( aFromPin );
+            const MB_PIN* tp = tConn->FindPin( aToPin );
+            if( !fp || !tp )
+                return;
+            const auto wpF = padWorld( itF->second, *fConn, *fp, fInst->transform );
+            const auto wpT = padWorld( itT->second, *tConn, *tp, tInst->transform );
+            const double lat = std::hypot( wpF[0] - wpT[0], wpF[1] - wpT[1] );
+            const double dz = std::abs( wpT[2] - wpF[2] );
+            results.push_back( { mate.id, aFromPin, aToPin, lat, dz, lat <= aToleranceMm } );
+        };
+
+        if( matchedConn )
+        {
+            for( const auto& pm : matchedConn->pin_mappings )
+                checkPair( pm.from_pin, pm.to_pin );
+        }
+        else
+        {
+            for( const auto& fp : fConn->pins )
+                checkPair( fp.number, fp.number );
+        }
+    }
+
+    return results;
 }
 
 std::string ToAssemblyManifestJson( const MB_ASSEMBLY& aAssembly )

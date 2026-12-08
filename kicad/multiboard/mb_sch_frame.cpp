@@ -270,13 +270,18 @@ private:
             if( !fOk || !tOk )
                 continue;
 
-            const bool            fromIsLeft = ( fMod->sch_x_mm <= tMod->sch_x_mm );
-            const wxPoint2DDouble p1 = ToScreen( EntryPortMm( *fMod, fIdx, fromIsLeft ).m_x,
-                                                 EntryPortMm( *fMod, fIdx, fromIsLeft ).m_y );
-            const wxPoint2DDouble p2 = ToScreen( EntryPortMm( *tMod, tIdx, !fromIsLeft ).m_x,
-                                                 EntryPortMm( *tMod, tIdx, !fromIsLeft ).m_y );
+            const bool sameColumn = std::abs( fMod->sch_x_mm - tMod->sch_x_mm ) < 20.0;
+            const bool fromRight = sameColumn ? true : ( fMod->sch_x_mm <= tMod->sch_x_mm );
+            const bool toRight = sameColumn ? true : !fromRight;
+            const wxPoint2DDouble p1 = ToScreen( EntryPortMm( *fMod, fIdx, fromRight ).m_x,
+                                                 EntryPortMm( *fMod, fIdx, fromRight ).m_y );
+            const wxPoint2DDouble p2 = ToScreen( EntryPortMm( *tMod, tIdx, toRight ).m_x,
+                                                 EntryPortMm( *tMod, tIdx, toRight ).m_y );
 
-            const double midX = ( p1.m_x + p2.m_x ) * 0.5 + ( static_cast<double>( ci ) - 1.0 ) * 12.0;
+            const double midX = sameColumn
+                                        ? ( std::max( p1.m_x, p2.m_x ) + 36.0 )
+                                        : ( ( p1.m_x + p2.m_x ) * 0.5
+                                            + ( static_cast<double>( ci ) - 1.0 ) * 12.0 );
 
             wxGraphicsPath path = gc->CreatePath();
             path.MoveToPoint( p1.m_x, p1.m_y );

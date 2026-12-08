@@ -43,6 +43,7 @@
 		(pad "6" thru_hole circle (at 1.27 5.08) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 6 "SPI_CS"))
 		(pad "7" thru_hole circle (at -1.27 7.62) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 7 "I2C_SDA"))
 		(pad "8" thru_hole circle (at 1.27 7.62) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 8 "I2C_SCL"))
+		(model "/usr/share/kicad/3dmodels/Connector_PinSocket_2.54mm.3dshapes/PinSocket_2x04_P2.54mm_Vertical.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 	)
 	(footprint "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
 		(layer "F.Cu")
@@ -51,6 +52,7 @@
 		(property "Value" "Alert_Wire_1x02" (at 0 2.5 0) (layer "F.Fab"))
 		(pad "1" thru_hole circle (at 0.00 0.00) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 9 "TEMP_ALERT"))
 		(pad "2" thru_hole circle (at 0.00 2.54) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 2 "GND"))
+		(model "/usr/share/kicad/3dmodels/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x02_P2.54mm_Vertical.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 	)
 	(footprint "Package_LGA:LGA-14_3x2.5mm"
 		(layer "F.Cu")
@@ -59,6 +61,7 @@
 		(property "Value" "ICM-42688-P_IMU" (at 0 2 0) (layer "F.Fab"))
 		(pad "1" smd rect (at -3.00 -2.50) (size 1.2 1.2) (layers "F.Cu"))
 		(pad "2" smd rect (at 3.00 2.50) (size 1.2 1.2) (layers "F.Cu"))
+		(model "/usr/share/kicad/3dmodels/Package_SO.3dshapes/SOIC-8_3.9x4.9mm_P1.27mm.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 	)
 	(footprint "Package_LGA:LGA-10_2x2mm"
 		(layer "F.Cu")
@@ -67,6 +70,7 @@
 		(property "Value" "BMP390_Baro" (at 0 2 0) (layer "F.Fab"))
 		(pad "1" smd rect (at -2.25 -2.25) (size 1.2 1.2) (layers "F.Cu"))
 		(pad "2" smd rect (at 2.25 2.25) (size 1.2 1.2) (layers "F.Cu"))
+		(model "/usr/share/kicad/3dmodels/Package_SO.3dshapes/SOIC-8_3.9x4.9mm_P1.27mm.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 	)
 	(footprint "Capacitor_SMD:C_0603"
 		(layer "F.Cu")
@@ -75,5 +79,6 @@
 		(property "Value" "1uF" (at 0 2 0) (layer "F.Fab"))
 		(pad "1" smd rect (at -1.20 -0.80) (size 1.2 1.2) (layers "F.Cu"))
 		(pad "2" smd rect (at 1.20 0.80) (size 1.2 1.2) (layers "F.Cu"))
+		(model "/usr/share/kicad/3dmodels/Capacitor_SMD.3dshapes/C_0805_2012Metric.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 	)
 )

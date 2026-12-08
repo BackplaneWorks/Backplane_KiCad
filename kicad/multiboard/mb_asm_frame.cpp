@@ -281,19 +281,18 @@ private:
             wxColour    pcbCol = boardColors[i % 4];
             wxColour    edgeCol = sel ? wxColour( 250, 204, 21 ) : wxColour( 15, 23, 42 );
 
-            // PCB substrate solid
-            AddBoxFaces( faces, { g.min_x_mm, -g.max_y_mm, -g.thickness_mm },
-                         { g.max_x_mm, -g.min_y_mm, 0.0 }, inst.transform, pcbCol, edgeCol, 255,
-                         false, center );
+            // PCB substrate solid matching KiCad STEP Z in [0, +thickness_mm]
+            AddBoxFaces( faces, { g.min_x_mm, -g.max_y_mm, 0.0 },
+                         { g.max_x_mm, -g.min_y_mm, g.thickness_mm }, inst.transform, pcbCol, edgeCol,
+                         255, false, center );
 
             // Components (connectors, ICs, passives)
             for( const auto& comp : g.components )
             {
                 const double hw = comp.width_mm * 0.5;
                 const double hd = comp.depth_mm * 0.5;
-                const double z0 = ( comp.side == "bottom" ) ? ( -g.thickness_mm - comp.height_mm )
-                                                            : 0.0;
-                const double z1 = ( comp.side == "bottom" ) ? -g.thickness_mm : comp.height_mm;
+                const double z0 = ( comp.side == "bottom" ) ? -comp.height_mm : g.thickness_mm;
+                const double z1 = ( comp.side == "bottom" ) ? 0.0 : ( g.thickness_mm + comp.height_mm );
 
                 wxColour cCol = wxColour( 45, 55, 72 ); // Dark IC package
                 if( comp.is_connector )
