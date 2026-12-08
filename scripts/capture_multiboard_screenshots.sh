@@ -37,7 +37,7 @@ run_xvfb_capture() {
             LIBGL_ALWAYS_SOFTWARE=1 \
             GDK_BACKEND=x11 \
             BACKPLANE_MB_ACTION="$mb_action" \
-            LD_LIBRARY_PATH="$BUILD_DIR/common:$BUILD_DIR/libs/core:$BUILD_DIR/libs/kiplatform:$BUILD_DIR/libs/kimath:$BUILD_DIR/libs/sexpr:$BUILD_DIR/libs/kicommon:$BUILD_DIR/kicad:/usr/lib/x86_64-linux-gnu" \
+            LD_LIBRARY_PATH="$BUILD_DIR/common:$BUILD_DIR/common/gal:$BUILD_DIR/api:$BUILD_DIR/3d-viewer/3d_cache/sg:$BUILD_DIR/plugins/3d:$BUILD_DIR/libs/core:$BUILD_DIR/libs/kiplatform:$BUILD_DIR/libs/kimath:$BUILD_DIR/libs/sexpr:$BUILD_DIR/kicad:/usr/lib/x86_64-linux-gnu" \
         bash -c '
             set -euo pipefail
             mkdir -p "$HOME/.config/kicad/10.99"
