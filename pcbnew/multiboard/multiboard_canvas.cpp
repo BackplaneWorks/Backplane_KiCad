@@ -74,6 +74,18 @@ double distToSegment( double px, double py, double ax, double ay, double bx, dou
 }
 
 
+/// A font whose glyphs are about aPixels tall on screen (point sizes are 3/4 of a pixel at 96 dpi).
+wxFont pxFont( int aPixels, bool aBold )
+{
+    wxFontInfo info( std::max( 1.0, aPixels * 0.75 ) );
+
+    if( aBold )
+        info.Bold();
+
+    return wxFont( info );
+}
+
+
 wxString shortFootprint( const std::string& aFootprint )
 {
     wxString fp = wxString::FromUTF8( aFootprint );
@@ -322,8 +334,8 @@ void MB_SCHEMATIC_CANVAS::drawSheet( wxGraphicsContext* aGc )
     aGc->StrokeLine( toScreenX( tbX ), toScreenY( tbY + 11 ), toScreenX( tbX + 110 ),
                      toScreenY( tbY + 11 ) );
 
-    wxFont title( wxFontInfo( wxSize( 0, std::max( 6, int( 4.0 * m_scale ) ) ) ).Bold() );
-    wxFont small( wxFontInfo( wxSize( 0, std::max( 5, int( 2.6 * m_scale ) ) ) ) );
+    wxFont title = pxFont( std::max( 6, int( 4.0 * m_scale ) ), true );
+    wxFont small = pxFont( std::max( 5, int( 2.6 * m_scale ) ), false );
     aGc->SetFont( title, SHEET_BORDER );
     aGc->DrawText( m_system ? wxString::FromUTF8( m_system->name ) : wxString(),
                    toScreenX( tbX + 2 ), toScreenY( tbY + 2.5 ) );
@@ -376,10 +388,10 @@ void MB_SCHEMATIC_CANVAS::drawModule( wxGraphicsContext* aGc, const MB_MODULE& a
         aGc->DrawEllipse( x + ( 2.6 + 2.0 * k ) * m_scale, y + 4.3 * m_scale, 1.2 * m_scale,
                           1.2 * m_scale );
 
-    wxFont nameFont( wxFontInfo( wxSize( 0, std::max( 7, int( 3.6 * m_scale ) ) ) ).Bold() );
-    wxFont projFont( wxFontInfo( wxSize( 0, std::max( 5, int( 2.2 * m_scale ) ) ) ) );
-    wxFont portFont( wxFontInfo( wxSize( 0, std::max( 6, int( 2.6 * m_scale ) ) ) ).Bold() );
-    wxFont portSmall( wxFontInfo( wxSize( 0, std::max( 5, int( 1.9 * m_scale ) ) ) ) );
+    wxFont nameFont = pxFont( std::max( 13, int( 3.6 * m_scale ) ), true );
+    wxFont projFont = pxFont( std::max( 9, int( 2.2 * m_scale ) ), false );
+    wxFont portFont = pxFont( std::max( 11, int( 2.6 * m_scale ) ), true );
+    wxFont portSmall = pxFont( std::max( 9, int( 1.9 * m_scale ) ), false );
 
     aGc->SetFont( nameFont, NAME_COLOUR );
     aGc->DrawText( wxString::FromUTF8( aModule.name ), x + 10 * m_scale, y + 0.6 * m_scale );
@@ -555,8 +567,8 @@ void MB_SCHEMATIC_CANVAS::drawConnection( wxGraphicsContext* aGc, const MB_CONNE
     if( sev != m_connSeverity.end() )
         detail += sev->second == MB_SEVERITY::ERROR ? wxString( wxT( " · " ) ) + _( "ERC error" ) : wxString( wxT( " · " ) ) + _( "ERC warning" );
 
-    wxFont f1( wxFontInfo( wxSize( 0, std::max( 6, int( 2.5 * m_scale ) ) ) ).Bold() );
-    wxFont f2( wxFontInfo( wxSize( 0, std::max( 5, int( 2.1 * m_scale ) ) ) ) );
+    wxFont f1 = pxFont( std::max( 6, int( 2.5 * m_scale ) ), true );
+    wxFont f2 = pxFont( std::max( 5, int( 2.1 * m_scale ) ), false );
     double w1, h1, w2, h2;
     aGc->SetFont( f1, colour );
     aGc->GetTextExtent( label, &w1, &h1 );

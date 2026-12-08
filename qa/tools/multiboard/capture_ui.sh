@@ -31,10 +31,16 @@ trap cleanup EXIT
 shot() { sleep 1; ffmpeg -loglevel error -y -f x11grab -video_size ${W}x${H} -i "$DISP" -frames:v 1 "$OUT/$1.png" && echo "captured $OUT/$1.png"; }
 waitwin() { for i in $(seq 1 ${2:-60}); do w=$(xdotool search --onlyvisible --name "$1" 2>/dev/null | tail -1); [ -n "$w" ] && { echo "$w"; return 0; }; sleep 1; done; echo "timeout waiting for '$1'" >&2; return 1; }
 gonewin() { for i in $(seq 1 ${2:-20}); do [ -z "$(xdotool search --onlyvisible --name "$1" 2>/dev/null)" ] && return 0; sleep 1; done; return 1; }
-focus() { xdotool windowactivate --sync "$1" 2>/dev/null || xdotool windowfocus --sync "$1" 2>/dev/null; sleep 0.7; }
+focus() { xdotool windowraise "$1" 2>/dev/null; xdotool windowfocus --sync "$1" 2>/dev/null; sleep 0.7; }
 key() { xdotool key --clearmodifiers "$@"; }
 place() { xdotool windowmove "$1" "$2" "$3"; [ $# -ge 5 ] && xdotool windowsize "$1" "$4" "$5"; sleep 1; }
-closedlg() { focus "$1"; key Escape; gonewin "$2" || { focus "$1"; key Escape; gonewin "$2"; }; }
+# Close a dialog the way a person would: click its bottom-right "Close" button.
+closedlg() {
+    focus "$1"
+    eval "$(xdotool getwindowgeometry --shell "$1")"
+    xdotool mousemove --window "$1" $(( WIDTH - 55 )) $(( HEIGHT - 26 )) click 1
+    gonewin "$2" 6 || { focus "$1"; key Escape; gonewin "$2" 6; }
+}
 
 "$STAGE/bin/kicad" "$WORK/design/sensor_system.kicad_pro" > "$OUT/kicad.log" 2>&1 &
 KPID=$!
@@ -68,7 +74,7 @@ focus "$MB"; key ctrl+shift+m
 CM=$(waitwin "Connection Manager" 60) || exit 1
 place "$CM" 70 60
 shot 06-connection-manager
-closedlg "$CM" "Connection Manager"
+closedlg "$CM" "Connection Manager" || { shot debug-cm-not-closed; xdotool getwindowgeometry "$CM"; }
 
 # Update Child Boards: the reverse ECO, previewed then written into the child .kicad_pcb
 focus "$MB"; key ctrl+shift+u

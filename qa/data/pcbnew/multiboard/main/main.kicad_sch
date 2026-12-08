@@ -2239,7 +2239,6 @@
 		(uuid "f2ecff37-acde-45e7-9669-4e80367e7908")
 	)
 	(symbol
-		(lib_name "power:+3V3")
 		(lib_id "power:+3V3")
 		(at 122.38 64.92 0)
 		(unit 1)
@@ -2317,7 +2316,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 145 140.08 0)
 		(unit 1)
@@ -2395,7 +2393,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Regulator_Linear:AMS1117-3.3")
 		(lib_id "Regulator_Linear:AMS1117-3.3")
 		(at 120 130 0)
 		(unit 1)
@@ -2432,6 +2429,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" "http://www.advanced-monolithic.com/pdf/ds1117.pdf"
 			(at 122.54 136.35 0)
@@ -2474,7 +2476,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+5V")
 		(lib_id "power:+5V")
 		(at 42.38 62.38 0)
 		(unit 1)
@@ -2552,7 +2553,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Connector_Generic:Conn_01x04")
 		(lib_id "Connector_Generic:Conn_01x04")
 		(at 200 70 0)
 		(unit 1)
@@ -2588,6 +2588,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 200 70 0)
@@ -2633,7 +2638,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 42.38 64.92 0)
 		(unit 1)
@@ -2711,7 +2715,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 95 140.08 0)
 		(unit 1)
@@ -2789,7 +2792,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+5V")
 		(lib_id "power:+5V")
 		(at 95 129.92 0)
 		(unit 1)
@@ -2867,7 +2869,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 192.38 70 0)
 		(unit 1)
@@ -2945,7 +2946,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Device:C_Small")
 		(lib_id "Device:C_Small")
 		(at 95 135 0)
 		(unit 1)
@@ -2983,6 +2983,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 95 135 0)
@@ -3022,7 +3027,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Connector_Generic:Conn_02x05_Odd_Even")
 		(lib_id "Connector_Generic:Conn_02x05_Odd_Even")
 		(at 130 70 0)
 		(unit 1)
@@ -3058,6 +3062,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 130 70 0)
@@ -3121,7 +3130,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+5V")
 		(lib_id "power:+5V")
 		(at 109.84 130 0)
 		(unit 1)
@@ -3199,7 +3207,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+5V")
 		(lib_id "power:+5V")
 		(at 170 129.92 0)
 		(unit 1)
@@ -3277,7 +3284,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 140.16 64.92 0)
 		(unit 1)
@@ -3355,7 +3361,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+3V3")
 		(lib_id "power:+3V3")
 		(at 145 129.92 0)
 		(unit 1)
@@ -3433,7 +3438,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Connector_Generic:Conn_01x08")
 		(lib_id "Connector_Generic:Conn_01x08")
 		(at 50 70 0)
 		(unit 1)
@@ -3469,6 +3473,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 50 70 0)
@@ -3526,7 +3535,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 122.38 75.08 0)
 		(unit 1)
@@ -3604,7 +3612,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 170 140.08 0)
 		(unit 1)
@@ -3682,7 +3689,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 140.16 70 0)
 		(unit 1)
@@ -3760,7 +3766,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Device:C_Polarized_Small")
 		(lib_id "Device:C_Polarized_Small")
 		(at 170 135 0)
 		(unit 1)
@@ -3782,7 +3787,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "470uF"
+		(property "Value" "1000uF"
 			(at 170.254 137.032 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3793,11 +3798,16 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"
+		(property "Footprint" "Capacitor_THT:CP_Radial_D12.5mm_P5.00mm"
 			(at 170 135 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 170 135 0)
@@ -3837,7 +3847,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+3V3")
 		(lib_id "power:+3V3")
 		(at 130.16 130 0)
 		(unit 1)
@@ -3915,7 +3924,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:+5V")
 		(lib_id "power:+5V")
 		(at 192.38 67.46 0)
 		(unit 1)
@@ -3993,7 +4001,6 @@
 		)
 	)
 	(symbol
-		(lib_name "power:GND")
 		(lib_id "power:GND")
 		(at 120 140.16 0)
 		(unit 1)
@@ -4071,7 +4078,6 @@
 		)
 	)
 	(symbol
-		(lib_name "Device:C_Small")
 		(lib_id "Device:C_Small")
 		(at 145 135 0)
 		(unit 1)
@@ -4109,6 +4115,11 @@
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
 		)
 		(property "Datasheet" ""
 			(at 145 135 0)

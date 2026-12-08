@@ -86,6 +86,8 @@ std::string MbErcCodeTitle( MB_ERC_CODE aCode );       ///< e.g. "Power to groun
 enum class MB_LINK_STATUS
 {
     OK,
+    SPARE,          ///< No net on either side (both pins unused)
+    AUTO_NAMED,     ///< One side's net is auto-named: Update Child Boards will rename it
     NET_CONFLICT,
     POWER_SHORT,
     RAIL_CONFLICT,

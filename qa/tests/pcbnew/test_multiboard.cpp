@@ -561,15 +561,15 @@ BOOST_AUTO_TEST_CASE( FixtureInterferenceRenderAndStep )
                             } );
     };
 
-    // The fixture stacks the mezzanine 9.5 mm up, lower than the 470 uF can on the motherboard:
-    // the can hits the mezzanine.  The mated connectors engage each other and are reported as
-    // MATED, not as a collision.
+    // A fully seated 2.54 mm header/socket stack puts the mezzanine 11.04 mm up; the 12.5 mm tall
+    // 1000 uF can under it hits the mezzanine.  The mated connectors engage each other and are
+    // reported as MATED, not as a collision.
     BOOST_CHECK( has( MB_INTERFERENCE_KIND::COLLISION, "C10", "SENSOR" ) );
     BOOST_CHECK( has( MB_INTERFERENCE_KIND::MATED, "J2", "SENSOR" ) );
     BOOST_CHECK( !has( MB_INTERFERENCE_KIND::COLLISION, "J2", "SENSOR" ) );
 
     // Raising the mezzanine clears the collision.
-    asmb.mates[0].standoff_mm = 14.0;
+    asmb.mates[0].standoff_mm = 15.0;
     MB_RESOLVED_ASSEMBLY raised = MbResolveAssembly( asmb, sys, live );
     hits = MbCheckInterference( raised, asmb, geometry );
     BOOST_CHECK( !has( MB_INTERFERENCE_KIND::COLLISION, "C10", "SENSOR" ) );

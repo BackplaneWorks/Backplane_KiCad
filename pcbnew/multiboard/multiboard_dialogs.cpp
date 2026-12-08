@@ -62,6 +62,8 @@ wxColour statusColour( MB_LINK_STATUS aStatus )
     switch( aStatus )
     {
     case MB_LINK_STATUS::OK:            return wxColour( 210, 240, 210 );
+    case MB_LINK_STATUS::SPARE:         return wxColour( 232, 232, 232 );
+    case MB_LINK_STATUS::AUTO_NAMED:    return wxColour( 210, 228, 255 );
     case MB_LINK_STATUS::UNCONNECTED:   return wxColour( 255, 236, 200 );
     case MB_LINK_STATUS::NET_CONFLICT:  return wxColour( 255, 226, 170 );
     case MB_LINK_STATUS::POWER_SHORT:
@@ -147,7 +149,7 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow* aParent, M
                                           _( "Pin" ),     _( "Net" ),        wxT( "" ),
                                           _( "To Board" ), _( "Connector" ), _( "Pin" ),
                                           _( "Net" ),     _( "System Net" ), _( "Status" ) };
-    const int widths[COL_COUNT] = { 70, 100, 80, 48, 150, 30, 100, 80, 70, 150, 150, 130 };
+    const int widths[COL_COUNT] = { 62, 84, 74, 40, 196, 26, 84, 74, 96, 196, 150, 176 };
 
     for( int c = 0; c < COL_COUNT; ++c )
     {
@@ -184,7 +186,7 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow* aParent, M
     buttons->Add( updateBtn, 0, wxRIGHT, 18 );
     buttons->Add( exportBtn, 0, wxRIGHT, 6 );
     buttons->AddStretchSpacer();
-    buttons->Add( new wxButton( this, wxID_OK, _( "Close" ) ), 0 );
+    buttons->Add( new wxButton( this, wxID_OK, _( "&Close" ) ), 0 );
     top->Add( buttons, 0, wxEXPAND | wxALL, 8 );
 
     SetSizer( top );
@@ -243,7 +245,7 @@ void DIALOG_MB_CONNECTION_MANAGER::fillRows()
         if( sel >= 1 && sel <= conns && r.connection != size_t( sel - 1 ) )
             continue;
 
-        if( sel == conns + 1 && r.status == MB_LINK_STATUS::OK )
+        if( sel == conns + 1 && ( r.status == MB_LINK_STATUS::OK || r.status == MB_LINK_STATUS::SPARE ) )
             continue;
 
         m_visibleRows.push_back( i );
@@ -259,7 +261,8 @@ void DIALOG_MB_CONNECTION_MANAGER::fillRows()
     int problems = 0;
 
     for( const MB_LINK_ROW& r : m_rows )
-        problems += r.status != MB_LINK_STATUS::OK;
+        problems += r.status != MB_LINK_STATUS::OK && r.status != MB_LINK_STATUS::SPARE
+                    && r.status != MB_LINK_STATUS::AUTO_NAMED;
 
     for( int row = 0; row < int( m_visibleRows.size() ); ++row )
     {
@@ -287,7 +290,7 @@ void DIALOG_MB_CONNECTION_MANAGER::fillRows()
         m_grid->SetCellAlignment( row, COL_ARROW, wxALIGN_CENTER, wxALIGN_CENTER );
         m_grid->SetCellBackgroundColour( row, COL_STATUS, statusColour( r.status ) );
 
-        if( r.status != MB_LINK_STATUS::OK )
+        if( r.status != MB_LINK_STATUS::OK && r.status != MB_LINK_STATUS::SPARE )
         {
             m_grid->SetCellBackgroundColour( row, COL_FROM_NET, statusColour( r.status ) );
             m_grid->SetCellBackgroundColour( row, COL_TO_NET, statusColour( r.status ) );
@@ -541,7 +544,7 @@ DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const w
     buttons->Add( none, 0 );
     buttons->AddStretchSpacer();
     buttons->Add( m_executeButton, 0, wxRIGHT, 6 );
-    buttons->Add( new wxButton( this, wxID_CANCEL, _( "Close" ) ), 0 );
+    buttons->Add( new wxButton( this, wxID_CANCEL, _( "&Close" ) ), 0 );
     top->Add( buttons, 0, wxEXPAND | wxALL, 8 );
     SetSizer( top );
 
@@ -575,6 +578,10 @@ void DIALOG_MB_ECO::onExecute( wxCommandEvent& )
     m_report->SetValue( m_execute( m_actions ) );
     m_executed = true;
     m_executeButton->Enable( false );
+
+    // Leave the keyboard on Close so Return/Escape dismiss the finished change order.
+    if( wxWindow* close = FindWindow( wxID_CANCEL ) )
+        close->SetFocus();
 }
 
 

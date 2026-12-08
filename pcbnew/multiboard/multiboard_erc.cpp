@@ -120,6 +120,8 @@ std::string MbLinkStatusLabel( MB_LINK_STATUS aStatus )
     switch( aStatus )
     {
     case MB_LINK_STATUS::OK:            return "OK";
+    case MB_LINK_STATUS::SPARE:         return "Spare (both open)";
+    case MB_LINK_STATUS::AUTO_NAMED:    return "Auto-named: ECO renames";
     case MB_LINK_STATUS::NET_CONFLICT:  return "Name conflict";
     case MB_LINK_STATUS::POWER_SHORT:   return "Power/GND short";
     case MB_LINK_STATUS::RAIL_CONFLICT: return "Rail conflict";
@@ -137,7 +139,7 @@ MB_LINK_STATUS MbClassifyLink( const std::string& aFromNet, const std::string& a
     const bool toHas = hasNet( aToNet );
 
     if( !fromHas && !toHas )
-        return MB_LINK_STATUS::OK;   // spare pin on both sides
+        return MB_LINK_STATUS::SPARE;   // spare pin on both sides
 
     if( fromHas != toHas )
         return MB_LINK_STATUS::UNCONNECTED;
@@ -157,6 +159,9 @@ MB_LINK_STATUS MbClassifyLink( const std::string& aFromNet, const std::string& a
     // the other side's name (that is what "Update Child Boards" does).
     if( !a.empty() && !b.empty() && a != b )
         return MB_LINK_STATUS::NET_CONFLICT;
+
+    if( a.empty() != b.empty() )
+        return MB_LINK_STATUS::AUTO_NAMED;
 
     return MB_LINK_STATUS::OK;
 }
