@@ -546,6 +546,10 @@ jobs:
           # Master-based runtimes ship as pre-releases.
           prerelease: true
           generate_release_notes: true
+          body: |
+            > **INCOMPLETE DRAFT (Linux only)** — Do NOT publish this draft directly.
+            > Linux, macOS, and Windows artifacts are all required for a Backplane KiCad release.
+            > Publish only via the `Backplane KiCad Publish Release` workflow once all three platform runs succeed.
           files: |
             release/*.tar.gz
             release/SHA256SUMS

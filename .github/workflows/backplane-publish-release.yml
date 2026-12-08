@@ -1,0 +1,126 @@
+name: Backplane KiCad Publish Release
+
+# Publishes a Backplane_KiCad release ONLY when Linux, macOS, and Windows builds
+# for the exact release tag commit have all succeeded and their archives, manifests,
+# library sources, and SHA256SUMS pass verification.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. backplane-kicad-v10.99.0-bp.13.6)
+        required: true
+      linux_run_id:
+        description: Successful Backplane KiCad Linux release run ID for this tag
+        required: true
+      macos_run_id:
+        description: Successful Backplane KiCad macOS run ID for this tag
+        required: true
+      windows_run_id:
+        description: Successful Backplane KiCad Windows run ID for this tag
+        required: true
+      publish:
+        description: Publish release (uncheck to leave as draft after verifying all 3 platforms)
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-release:
+    name: Verify Linux, macOS, and Windows artifacts and publish release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 1
+
+      - name: Verify tag format, commit SHA, and all three platform workflow runs
+        id: verify-runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          LINUX_RUN_ID: ${{ inputs.linux_run_id }}
+          MACOS_RUN_ID: ${{ inputs.macos_run_id }}
+          WINDOWS_RUN_ID: ${{ inputs.windows_run_id }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < BACKPLANE_VERSION)"
+          expected_tag="backplane-kicad-v${version}"
+          if [ "$TAG" != "$expected_tag" ]; then
+            echo "::error::Tag $TAG does not match BACKPLANE_VERSION ($expected_tag)"
+            exit 1
+          fi
+          tag_sha="$(git rev-parse HEAD)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=${tag_sha}" >> "$GITHUB_OUTPUT"
+
+          check_run() {
+            local label="$1" run_id="$2" expected_wf="$3"
+            local json status conclusion head_sha wf_path
+            json="$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}")"
+            status="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+            conclusion="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["conclusion"])')"
+            head_sha="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["head_sha"])')"
+            wf_path="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["path"])')"
+            echo "${label}: run=${run_id} workflow=${wf_path} status=${status} conclusion=${conclusion} sha=${head_sha}"
+            if [ "$wf_path" != "$expected_wf" ]; then
+              echo "::error::${label} run ${run_id} is from ${wf_path}, expected ${expected_wf}"
+              exit 1
+            fi
+            if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+              echo "::error::${label} run ${run_id} did not succeed (status=${status}, conclusion=${conclusion}); refusing to publish"
+              exit 1
+            fi
+            if [ "$head_sha" != "$tag_sha" ]; then
+              echo "::error::${label} run ${run_id} built ${head_sha}, but ${TAG} is at ${tag_sha}; refusing to publish"
+              exit 1
+            fi
+          }
+
+          check_run "Linux"   "$LINUX_RUN_ID"   ".github/workflows/backplane-linux-release.yml"
+          check_run "macOS"   "$MACOS_RUN_ID"   ".github/workflows/backplane-macos.yml"
+          check_run "Windows" "$WINDOWS_RUN_ID" ".github/workflows/backplane-windows.yml"
+
+      - name: Download Linux, macOS, and Windows artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage/linux stage/macos stage/windows release
+          gh run download "${{ inputs.linux_run_id }}" --repo "${{ github.repository }}" \
+            --name backplane-kicad-linux-x86_64 --dir stage/linux
+          gh run download "${{ inputs.macos_run_id }}" --repo "${{ github.repository }}" \
+            --name backplane-kicad-macos-native --dir stage/macos
+          gh run download "${{ inputs.windows_run_id }}" --repo "${{ github.repository }}" \
+            --name backplane-kicad-windows-x86_64 --dir stage/windows
+
+      - name: Assemble and verify complete cross-platform release
+        run: |
+          set -euo pipefail
+          for dir in stage/linux stage/macos stage/windows; do
+            find "$dir" -maxdepth 1 -type f ! -name SHA256SUMS -exec mv {} release/ \;
+          done
+          cat stage/linux/SHA256SUMS stage/macos/SHA256SUMS stage/windows/SHA256SUMS \
+            | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort -u -k2,2 > release/SHA256SUMS
+          python3 scripts/backplane-verify-release-assets-test.py
+          python3 scripts/backplane-verify-release-assets.py release \
+            --version "${{ steps.verify-runs.outputs.version }}" \
+            --expected-commit "${{ steps.verify-runs.outputs.tag_sha }}"
+
+      - name: Publish verified GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Backplane KiCad ${{ steps.verify-runs.outputs.version }}
+          draft: ${{ !inputs.publish }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            release/*.tar.gz
+            release/*.zip
+            release/SHA256SUMS
