@@ -106,6 +106,7 @@ set( QA_COMMON_SRCS
     test_layer_range.cpp
     test_lset.cpp
     test_markup_parser.cpp
+    test_multiboard.cpp
     test_notifications_manager.cpp
     test_paged_dialog.cpp
     test_project_archiver.cpp

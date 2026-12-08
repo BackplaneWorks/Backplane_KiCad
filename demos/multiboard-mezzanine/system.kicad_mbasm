@@ -1,0 +1,39 @@
+(kicad_mbasm
+  (version 20261208)
+  (generator "backplane_kicad")
+  (name "flight_controller_assembly")
+  (schematic "system.kicad_mbsch")
+
+  (board_instance "motherboard"
+    (module "motherboard")
+    (pcb "motherboard/motherboard.kicad_pcb")
+    (fixed yes)
+    (translation 0 0 0)
+    (rotation 0 0 0)
+  )
+
+  (board_instance "sensor_mezzanine"
+    (module "sensor_mezzanine")
+    (pcb "sensor_mezzanine/sensor_mezzanine.kicad_pcb")
+    (fixed no)
+    (translation 36 -5 10)
+    (rotation 0 0 0)
+  )
+
+  (board_instance "power_io_board"
+    (module "power_io_board")
+    (pcb "power_io_board/power_io_board.kicad_pcb")
+    (fixed yes)
+    (translation 96 -8 0)
+    (rotation 0 0 0)
+  )
+
+  (connector_mate "MATE_MEZZ_J1"
+    (from "motherboard" "J1")
+    (to "sensor_mezzanine" "J1")
+    (standoff 10.0)
+    (offset 0 0)
+    (flip no)
+    (rotate 0)
+  )
+)

@@ -252,6 +252,8 @@ static const wxChar* s_allowedExtensionsToList[] =
     wxT( "^.*\\.ps$" ),            // PostScript plot files
     wxT( "^.*\\.zip$" ),           // Zip archive files
     wxT( "^.*\\.kicad_jobset" ),   // KiCad jobs file
+    wxT( "^.*\\.kicad_mbsch" ),    // Multi-board system schematic
+    wxT( "^.*\\.kicad_mbasm" ),    // Multi-board 3D assembly
     nullptr                        // end of list
 };
 
@@ -510,6 +512,8 @@ wxString PROJECT_TREE_PANE::GetFileExt( TREE_FILE_TYPE type )
     case TREE_FILE_TYPE::DESIGN_RULES:          return FILEEXT::DesignRulesFileExtension;
     case TREE_FILE_TYPE::ZIP_ARCHIVE:           return FILEEXT::ArchiveFileExtension;
     case TREE_FILE_TYPE::JOBSET_FILE:           return FILEEXT::KiCadJobSetFileExtension;
+    case TREE_FILE_TYPE::MULTIBOARD_SCH:        return wxT( "kicad_mbsch" );
+    case TREE_FILE_TYPE::MULTIBOARD_ASM:        return wxT( "kicad_mbasm" );
 
     case TREE_FILE_TYPE::ROOT:
     case TREE_FILE_TYPE::UNKNOWN:
@@ -1056,6 +1060,8 @@ void PROJECT_TREE_PANE::showContextMenu()
 
         case TREE_FILE_TYPE::SEXPR_SCHEMATIC:
         case TREE_FILE_TYPE::SEXPR_PCB:
+        case TREE_FILE_TYPE::MULTIBOARD_SCH:
+        case TREE_FILE_TYPE::MULTIBOARD_ASM:
             KI_FALLTHROUGH;
 
         default:

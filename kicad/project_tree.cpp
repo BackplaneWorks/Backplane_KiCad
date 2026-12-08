@@ -147,6 +147,8 @@ void PROJECT_TREE::LoadIcons()
     images.push_back( getBundle( BITMAPS::editor, c_fileDefSize ) );                 // DESIGN_RULES
     images.push_back( getBundle( BITMAPS::zip, c_fileDefSize ) );                    // ZIP_ARCHIVE
     images.push_back( getBundle( BITMAPS::editor, c_fileDefSize ) );                 // JOBSET_FILE
+    images.push_back( getBundle( BITMAPS::hierarchy_nav, c_fileDefSize ) );          // MULTIBOARD_SCH
+    images.push_back( getBundle( BITMAPS::icon_3d, c_fileDefSize ) );                // MULTIBOARD_ASM
 
     SetImages( images );
 

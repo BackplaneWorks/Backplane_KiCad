@@ -61,6 +61,8 @@ enum class TREE_FILE_TYPE
     DESIGN_RULES,          // design rules (.kicad_dru)
     ZIP_ARCHIVE,           // .zip file
     JOBSET_FILE,             // jobs (.kicad_jobs)
+    MULTIBOARD_SCH,          // multi-board system schematic (.kicad_mbsch)
+    MULTIBOARD_ASM,          // multi-board 3D assembly (.kicad_mbasm)
     MAX                    // Sentinel
 };
 

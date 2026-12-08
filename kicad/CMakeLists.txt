@@ -53,6 +53,9 @@ set( KICAD_SRCS
     toolbars_kicad_manager.cpp
     tools/kicad_manager_actions.cpp
     tools/kicad_manager_control.cpp
+    multiboard/dialog_mb_connection_manager.cpp
+    multiboard/mb_sch_frame.cpp
+    multiboard/mb_asm_frame.cpp
     )
 
 set( KICAD_CLI_SRCS
@@ -66,6 +69,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_structure.cpp
     cli/command_pcb_drc.cpp
     cli/command_pcb_assembly.cpp
+    cli/command_multiboard.cpp
     cli/command_mergetool.cpp
     cli/command_git_mergedriver.cpp
     cli/command_fp_diff.cpp
@@ -191,6 +195,7 @@ if( APPLE )
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 
     set_target_properties( kicad-cli PROPERTIES
@@ -214,6 +219,7 @@ else()
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 
     target_link_libraries( kicad-cli
@@ -225,6 +231,7 @@ else()
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 endif()
 

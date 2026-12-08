@@ -184,6 +184,37 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
 
     m_frame->SetPcmButton( bb );
 
+    // Altium-style Multi-Board Design launchers
+    auto addDirectLauncher = [&]( const wxString& aTitle, const wxString& aHelp, BITMAPS aIcon,
+                                  std::function<void()> aCallback )
+    {
+        BITMAP_BUTTON* btn = new BITMAP_BUTTON( m_scrolledWindow, wxID_ANY );
+        btn->SetBitmap( KiBitmapBundle( aIcon ) );
+        btn->SetMinSize( btn->GetBestSize() );
+        btn->Bind( wxEVT_BUTTON, [cb = std::move( aCallback )]( wxCommandEvent& ) { cb(); } );
+
+        wxStaticText* label = new wxStaticText( m_scrolledWindow, wxID_ANY, aTitle );
+        label->SetFont( label->GetFont().Bold() );
+        wxStaticText* help = new wxStaticText( m_scrolledWindow, wxID_ANY, aHelp );
+        help->SetFont( help->GetFont().Italic() );
+
+        m_toolsSizer->Add( btn, 1, wxALIGN_CENTER_VERTICAL );
+        wxBoxSizer* textSizer = new wxBoxSizer( wxVERTICAL );
+        textSizer->Add( label );
+        textSizer->Add( help );
+        m_toolsSizer->Add( textSizer, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL );
+    };
+
+    addDirectLauncher( _( "Multi-Board Schematic" ),
+                       _( "Design multi-board system interconnect, Connection Manager, ERC and ECO" ),
+                       BITMAPS::hierarchy_nav,
+                       [this]() { m_frame->OpenMultiBoardSchematic(); } );
+
+    addDirectLauncher( _( "Multi-Board 3D Assembly" ),
+                       _( "Mate child PCBs in 3D, check collisions, and export unified STEP" ),
+                       BITMAPS::icon_3d,
+                       [this]() { m_frame->OpenMultiBoardAssembly(); } );
+
     Layout();
 }
 

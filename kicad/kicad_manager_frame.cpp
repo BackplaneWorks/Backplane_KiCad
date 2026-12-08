@@ -106,6 +106,8 @@
 #endif
 
 #include "kicad_manager_frame.h"
+#include "multiboard/mb_sch_frame.h"
+#include "multiboard/mb_asm_frame.h"
 #include "settings/kicad_settings.h"
 
 #include <project/project_file.h>
@@ -143,6 +145,10 @@ BEGIN_EVENT_TABLE( KICAD_MANAGER_FRAME, EDA_BASE_FRAME )
     EVT_MENU( ID_IMPORT_ORCAD_PROJECT, KICAD_MANAGER_FRAME::OnImportOrcadFiles )
     EVT_MENU( ID_COMPARE_PROJECT_BRANCHES,
               KICAD_MANAGER_FRAME::OnCompareProjectBranches )
+    EVT_MENU( ID_MULTIBOARD_SCHEMATIC,
+              KICAD_MANAGER_FRAME::OnOpenMultiBoardSchematic )
+    EVT_MENU( ID_MULTIBOARD_ASSEMBLY,
+              KICAD_MANAGER_FRAME::OnOpenMultiBoardAssembly )
 
     // Range menu events
     EVT_MENU_RANGE( ID_FILE1, ID_FILEMAX, KICAD_MANAGER_FRAME::OnFileHistory )
@@ -1953,6 +1959,14 @@ void KICAD_MANAGER_FRAME::OpenProjectTreeFile( const wxString& aPath, TREE_FILE_
 
         break;
 
+    case TREE_FILE_TYPE::MULTIBOARD_SCH:
+        OpenMultiBoardSchematic( fullFileName );
+        break;
+
+    case TREE_FILE_TYPE::MULTIBOARD_ASM:
+        OpenMultiBoardAssembly( fullFileName );
+        break;
+
     case TREE_FILE_TYPE::LEGACY_SCHEMATIC:
     case TREE_FILE_TYPE::SEXPR_SCHEMATIC:
     {
@@ -2077,5 +2091,64 @@ void KICAD_MANAGER_FRAME::ShowGitHistory()
         // A hidden pane is not refreshed on project load, so it may still hold the previous session
         m_gitCommitPane->RefreshFileList();
         m_gitCommitPane->ShowHistory();
+    }
+}
+
+
+void KICAD_MANAGER_FRAME::OnOpenMultiBoardSchematic( wxCommandEvent& )
+{
+    OpenMultiBoardSchematic();
+}
+
+
+void KICAD_MANAGER_FRAME::OnOpenMultiBoardAssembly( wxCommandEvent& )
+{
+    OpenMultiBoardAssembly();
+}
+
+
+void KICAD_MANAGER_FRAME::OpenMultiBoardSchematic( const wxString& aFilePath )
+{
+    std::filesystem::path p;
+    if( !aFilePath.IsEmpty() )
+        p = aFilePath.ToStdString();
+
+    auto* frame = new MULTIBOARD::MB_SCH_FRAME( this, p );
+    frame->Show( true );
+    frame->Raise();
+
+    wxString action;
+    if( wxGetEnv( wxS( "BACKPLANE_MB_ACTION" ), &action ) && !action.IsEmpty() )
+    {
+        frame->CallAfter(
+                [frame, action]()
+                {
+                    if( action == wxS( "connmgr" ) )
+                        frame->OpenConnectionManager();
+                    else if( action == wxS( "eco-import" ) )
+                        frame->OpenEcoPreview( MULTIBOARD::ECO_DIRECTION::IMPORT_FROM_CHILD );
+                    else if( action == wxS( "eco-push" ) )
+                        frame->OpenEcoPreview( MULTIBOARD::ECO_DIRECTION::UPDATE_CHILD_BOARD );
+                    else if( action == wxS( "eco-applied" ) )
+                        frame->ApplyImportEcoAndShowManager();
+                } );
+    }
+}
+
+
+void KICAD_MANAGER_FRAME::OpenMultiBoardAssembly( const wxString& aFilePath )
+{
+    std::filesystem::path p;
+    if( !aFilePath.IsEmpty() )
+        p = aFilePath.ToStdString();
+
+    auto* frame = new MULTIBOARD::MB_ASM_FRAME( this, p );
+    frame->Show( true );
+    frame->Raise();
+
+    wxString action;
+    if( wxGetEnv( wxS( "BACKPLANE_MB_ACTION" ), &action ) && action == wxS( "collision" ) )
+    {
+        frame->CallAfter( [frame]() { frame->SetStandoffForTest( 1.0 ); } );
     }
 }
