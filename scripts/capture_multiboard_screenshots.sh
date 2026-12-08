@@ -17,6 +17,8 @@ run_xvfb_capture() {
     local mb_action="$3"
     local target_file="$4"
     local win_title_re="$5"
+    local win_w="${6:-}"
+    local win_h="${7:-}"
 
     echo "[capture] $out_png (action=${mb_action:-none}) -> $target_file"
     bwrap --ro-bind / / \
@@ -69,13 +71,16 @@ JSON
             "'"$KICAD_BIN"'" "'"$target_file"'" >/dev/null 2>&1 &
             APP_PID=$!
             sleep "'"$wait_sec"'"
-            # Maximize or focus the target window if present
+            # Focus, resize (if requested), and position the target window
             if [ -n "'"$win_title_re"'" ]; then
                 WID=$(xdotool search --name "'"$win_title_re"'" 2>/dev/null | tail -1 || true)
                 if [ -n "$WID" ]; then
                     xdotool windowactivate "$WID" 2>/dev/null || true
+                    if [ -n "'"$win_w"'" ] && [ -n "'"$win_h"'" ]; then
+                        xdotool windowsize "$WID" "'"$win_w"'" "'"$win_h"'" 2>/dev/null || true
+                    fi
                     xdotool windowmove "$WID" 20 20 2>/dev/null || true
-                    sleep 0.6
+                    sleep 0.7
                 fi
             fi
             import -window root "'"$out_png"'"
@@ -84,11 +89,19 @@ JSON
         '
 }
 
-run_xvfb_capture "$OUT_DIR/01_project_manager.png" 4 "" "$FIXTURE/multiboard_system.kicad_pro" "KiCad"
+# Copy fixture outside the git worktree for Project Manager capture so the Git pane does not collapse the Project Tree
+PM_FIXTURE="$OUT_DIR/pm-fixture"
+rm -rf "$PM_FIXTURE"
+cp -a "$FIXTURE" "$PM_FIXTURE"
+rm -f "$PM_FIXTURE"/~*.lck
+
+run_xvfb_capture "$OUT_DIR/01_project_manager.png" 4 "" "$PM_FIXTURE/multiboard_system.kicad_pro" "KiCad" 1220 840
 run_xvfb_capture "$OUT_DIR/02_system_schematic.png" 4 "" "$FIXTURE/system.kicad_mbsch" "Multi-Board System Schematic"
 run_xvfb_capture "$OUT_DIR/03_connection_manager_conflicts.png" 5 "connmgr" "$FIXTURE/system_conflicts.kicad_mbsch" "Connection Manager"
 run_xvfb_capture "$OUT_DIR/04_eco_preview.png" 5 "eco-import" "$FIXTURE/system_conflicts.kicad_mbsch" "ECO Preview"
-run_xvfb_capture "$OUT_DIR/05_3d_assembly_mated.png" 4 "" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
-run_xvfb_capture "$OUT_DIR/06_3d_assembly_collision.png" 5 "collision" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
+run_xvfb_capture "$OUT_DIR/04b_eco_push_preview.png" 5 "eco-push" "$FIXTURE/system_conflicts.kicad_mbsch" "ECO Preview"
+run_xvfb_capture "$OUT_DIR/05_3d_assembly_mated.png" 5 "" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
+run_xvfb_capture "$OUT_DIR/06_3d_assembly_collision.png" 6 "collision" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
 
+rm -rf "$PM_FIXTURE"
 ls -lh "$OUT_DIR"/*.png

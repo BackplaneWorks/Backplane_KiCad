@@ -403,6 +403,29 @@ MB_PCB_GEOMETRY ExtractPcbGeometry( const std::filesystem::path& aPcbPath )
                     else if( fc.Str( 1 ) == "value" && comp.value.empty() )
                         comp.value = fc.Str( 2 );
                 }
+                else if( ftag == "model" )
+                {
+                    if( comp.model_path.empty() )
+                    {
+                        comp.model_path = fc.Str( 1 );
+                        if( const auto* off = fc.Find( "offset" ) )
+                        {
+                            if( const auto* xyz = off->Find( "xyz" ) )
+                            {
+                                comp.model_offset_mm = { xyz->Dbl( 1 ), xyz->Dbl( 2 ),
+                                                         xyz->Dbl( 3 ) };
+                            }
+                        }
+                        if( const auto* rot = fc.Find( "rotate" ) )
+                        {
+                            if( const auto* xyz = rot->Find( "xyz" ) )
+                            {
+                                comp.model_rotate_deg = { xyz->Dbl( 1 ), xyz->Dbl( 2 ),
+                                                          xyz->Dbl( 3 ) };
+                            }
+                        }
+                    }
+                }
                 else if( ftag == "pad" )
                 {
                     ++padCount;

@@ -41,8 +41,11 @@ struct MB_COMPONENT_3D
     double      width_mm = 4.0;
     double      depth_mm = 4.0;
     double      height_mm = 2.0;
-    bool        is_connector = false;
-    int         pin_count = 0;
+    bool                  is_connector = false;
+    int                   pin_count = 0;
+    std::string           model_path;
+    std::array<double, 3> model_offset_mm{ 0.0, 0.0, 0.0 };
+    std::array<double, 3> model_rotate_deg{ 0.0, 0.0, 0.0 };
 };
 
 struct MB_PCB_GEOMETRY

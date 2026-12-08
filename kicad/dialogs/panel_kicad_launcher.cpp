@@ -206,13 +206,13 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
     };
 
     addDirectLauncher( _( "Multi-Board Schematic" ),
-                       _( "Design multi-board system interconnect, Connection Manager, ERC & ECO" ),
-                       BITMAPS::icon_eeschema,
+                       _( "Design multi-board system interconnect, Connection Manager, ERC and ECO" ),
+                       BITMAPS::hierarchy_nav,
                        [this]() { m_frame->OpenMultiBoardSchematic(); } );
 
     addDirectLauncher( _( "Multi-Board 3D Assembly" ),
                        _( "Mate child PCBs in 3D, check collisions, and export unified STEP" ),
-                       BITMAPS::icon_pcbnew,
+                       BITMAPS::icon_3d,
                        [this]() { m_frame->OpenMultiBoardAssembly(); } );
 
     Layout();

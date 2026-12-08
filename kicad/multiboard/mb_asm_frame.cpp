@@ -19,12 +19,40 @@
 
 #include "mb_asm_frame.h"
 
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Quantity_Color.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <TDocStd_Document.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Shape.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <gp_Ax1.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
+
+#include <wx/bitmap.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/dcbuffer.h>
 #include <wx/filedlg.h>
 #include <wx/graphics.h>
+#include <wx/image.h>
 #include <wx/listctrl.h>
+#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
@@ -38,7 +66,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <memory>
+#include <set>
 
 namespace MULTIBOARD
 {
@@ -47,12 +78,13 @@ namespace
 {
 
 constexpr double PI = 3.14159265358979323846;
+constexpr double DEG2RAD = PI / 180.0;
 
 using V3 = std::array<double, 3>;
 
-V3 Sub( const V3& a, const V3& b ) { return { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
+V3     Sub( const V3& a, const V3& b ) { return { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
 double Dot( const V3& a, const V3& b ) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-V3 Cross( const V3& a, const V3& b )
+V3     Cross( const V3& a, const V3& b )
 {
     return { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
@@ -64,18 +96,281 @@ V3 Normalize( const V3& v )
     return { v[0] / n, v[1] / n, v[2] / n };
 }
 
-wxColour ShadeColor( const wxColour& aBase, double aIntensity, unsigned char aAlpha = 255 )
+struct TRI_3D
 {
-    auto clamp8 = []( double v ) -> unsigned char
-    { return static_cast<unsigned char>( std::clamp( v, 0.0, 255.0 ) ); };
-    return wxColour( clamp8( aBase.Red() * aIntensity ), clamp8( aBase.Green() * aIntensity ),
-                     clamp8( aBase.Blue() * aIntensity ), aAlpha );
+    V3            v0, v1, v2;
+    V3            normal;
+    unsigned char r = 120, g = 120, b = 120;
+};
+
+struct STEP_MODEL_CACHE_ENTRY
+{
+    TopoDS_Shape        shape;
+    std::vector<TRI_3D> triangles;
+    bool                valid = false;
+};
+
+// Global session cache of loaded & tessellated OCCT STEP models
+std::map<std::string, STEP_MODEL_CACHE_ENTRY>& GetStepModelCache()
+{
+    static std::map<std::string, STEP_MODEL_CACHE_ENTRY> cache;
+    return cache;
+}
+
+const STEP_MODEL_CACHE_ENTRY& LoadOrGetStepModel( const std::string& aPath )
+{
+    auto& cache = GetStepModelCache();
+    auto  it = cache.find( aPath );
+    if( it != cache.end() )
+        return it->second;
+
+    STEP_MODEL_CACHE_ENTRY entry;
+    if( !aPath.empty() && std::filesystem::exists( aPath ) )
+    {
+        Handle( TDocStd_Document ) doc = new TDocStd_Document( "StepView" );
+        STEPCAFControl_Reader reader;
+        reader.SetColorMode( true );
+        reader.SetNameMode( true );
+        if( reader.ReadFile( aPath.c_str() ) == IFSelect_RetDone && reader.Transfer( doc ) )
+        {
+            Handle( XCAFDoc_ShapeTool ) st = XCAFDoc_DocumentTool::ShapeTool( doc->Main() );
+            Handle( XCAFDoc_ColorTool ) ct = XCAFDoc_DocumentTool::ColorTool( doc->Main() );
+            TDF_LabelSequence roots;
+            st->GetFreeShapes( roots );
+            if( !roots.IsEmpty() )
+            {
+                entry.shape = st->GetShape( roots.Value( 1 ) );
+                if( !entry.shape.IsNull() )
+                {
+                    BRepMesh_IncrementalMesh mesher( entry.shape, 0.35, false, 0.5, true );
+                    mesher.Perform();
+
+                    for( TopExp_Explorer exp( entry.shape, TopAbs_FACE ); exp.More(); exp.Next() )
+                    {
+                        const TopoDS_Face& face = TopoDS::Face( exp.Current() );
+                        TopLoc_Location    loc;
+                        Handle( Poly_Triangulation ) poly = BRep_Tool::Triangulation( face, loc );
+                        if( poly.IsNull() )
+                            continue;
+
+                        unsigned char cr = 70, cg = 75, cb = 82;
+                        Quantity_Color qcol;
+                        if( ct->GetColor( face, XCAFDoc_ColorSurf, qcol )
+                            || ct->GetColor( face, XCAFDoc_ColorGen, qcol )
+                            || ct->GetColor( face, XCAFDoc_ColorCurv, qcol ) )
+                        {
+                            cr = static_cast<unsigned char>(
+                                    std::clamp( qcol.Red() * 255.0, 0.0, 255.0 ) );
+                            cg = static_cast<unsigned char>(
+                                    std::clamp( qcol.Green() * 255.0, 0.0, 255.0 ) );
+                            cb = static_cast<unsigned char>(
+                                    std::clamp( qcol.Blue() * 255.0, 0.0, 255.0 ) );
+                        }
+
+                        const gp_Trsf tr = loc.Transformation();
+                        const bool    rev = ( face.Orientation() == TopAbs_REVERSED );
+
+                        for( int ti = 1; ti <= poly->NbTriangles(); ++ti )
+                        {
+                            int n1 = 0, n2 = 0, n3 = 0;
+                            poly->Triangle( ti ).Get( n1, n2, n3 );
+                            if( rev )
+                                std::swap( n2, n3 );
+                            gp_Pnt p0 = poly->Node( n1 ).Transformed( tr );
+                            gp_Pnt p1 = poly->Node( n2 ).Transformed( tr );
+                            gp_Pnt p2 = poly->Node( n3 ).Transformed( tr );
+                            V3     a{ p0.X(), p0.Y(), p0.Z() };
+                            V3     b{ p1.X(), p1.Y(), p1.Z() };
+                            V3     c{ p2.X(), p2.Y(), p2.Z() };
+                            V3     nm = Normalize( Cross( Sub( b, a ), Sub( c, a ) ) );
+                            entry.triangles.push_back( { a, b, c, nm, cr, cg, cb } );
+                        }
+                    }
+                    entry.valid = !entry.triangles.empty();
+                }
+            }
+        }
+    }
+
+    auto [ins, ok] = cache.emplace( aPath, std::move( entry ) );
+    return ins->second;
+}
+
+gp_Trsf MakeOcctTrsf( const MB_TRANSFORM_3D& aXf )
+{
+    gp_Trsf t;
+    t.SetTranslation(
+            gp_Vec( aXf.translation_mm[0], aXf.translation_mm[1], aXf.translation_mm[2] ) );
+    gp_Trsf rz, ry, rx;
+    rz.SetRotation( gp_Ax1( gp_Pnt(), gp_Dir( 0, 0, 1 ) ), aXf.rotation_deg[2] * DEG2RAD );
+    ry.SetRotation( gp_Ax1( gp_Pnt(), gp_Dir( 0, 1, 0 ) ), aXf.rotation_deg[1] * DEG2RAD );
+    rx.SetRotation( gp_Ax1( gp_Pnt(), gp_Dir( 1, 0, 0 ) ), aXf.rotation_deg[0] * DEG2RAD );
+    return t * rz * ry * rx;
+}
+
+MB_TRANSFORM_3D ComponentLocalToBoardTransform( const MB_COMPONENT_3D& aComp, double aBoardThick )
+{
+    MB_TRANSFORM_3D xf;
+    const bool      bot = ( aComp.side == "bottom" );
+    xf.translation_mm = { aComp.x_mm + aComp.model_offset_mm[0],
+                          -aComp.y_mm + aComp.model_offset_mm[1],
+                          ( bot ? 0.0 : aBoardThick ) + aComp.model_offset_mm[2] };
+    xf.rotation_deg = { ( bot ? 180.0 : 0.0 ) + aComp.model_rotate_deg[0],
+                        aComp.model_rotate_deg[1], aComp.rot_deg + aComp.model_rotate_deg[2] };
+    return xf;
+}
+
+void AppendBoxTriangles( std::vector<TRI_3D>& aOut, const V3& aMin, const V3& aMax,
+                         const MB_TRANSFORM_3D& aXform, unsigned char aR, unsigned char aG,
+                         unsigned char aB )
+{
+    std::array<V3, 8> v;
+    for( int m = 0; m < 8; ++m )
+    {
+        V3 local{ ( m & 1 ) ? aMax[0] : aMin[0], ( m & 2 ) ? aMax[1] : aMin[1],
+                  ( m & 4 ) ? aMax[2] : aMin[2] };
+        v[m] = TransformPoint( local, aXform );
+    }
+    static const int q[6][4] = { { 4, 5, 7, 6 }, { 0, 2, 3, 1 }, { 0, 1, 5, 4 },
+                                 { 2, 6, 7, 3 }, { 0, 4, 6, 2 }, { 1, 3, 7, 5 } };
+    for( int f = 0; f < 6; ++f )
+    {
+        const V3& a = v[q[f][0]];
+        const V3& b = v[q[f][1]];
+        const V3& c = v[q[f][2]];
+        const V3& d = v[q[f][3]];
+        const V3  n = Normalize( Cross( Sub( b, a ), Sub( c, a ) ) );
+        aOut.push_back( { a, b, c, n, aR, aG, aB } );
+        aOut.push_back( { a, c, d, n, aR, aG, aB } );
+    }
+}
+
+// Real Part-Level OCCT Solid Collision Check (using loaded OCCT STEP solids + PCB substrates,
+// explicitly excluding intentionally mated connector pairs as MATED!)
+std::vector<MB_COLLISION_INFO> RunPartLevelOcctCollisions(
+        const MB_ASSEMBLY& aAssembly, const std::map<std::string, MB_PCB_GEOMETRY>& aGeoms )
+{
+    struct OCCT_PART
+    {
+        std::string  instance_id;
+        std::string  component_ref;
+        bool         is_connector = false;
+        TopoDS_Shape world_shape;
+        Bnd_Box      bbox;
+    };
+
+    std::set<std::pair<std::string, std::string>> matedPairs;
+    for( const auto& m : aAssembly.mates )
+    {
+        const std::string a = m.from_instance + ":" + m.from_connector;
+        const std::string b = m.to_instance + ":" + m.to_connector;
+        matedPairs.insert( { a, b } );
+        matedPairs.insert( { b, a } );
+    }
+
+    std::vector<OCCT_PART> parts;
+    for( const auto& inst : aAssembly.instances )
+    {
+        auto it = aGeoms.find( inst.id );
+        if( it == aGeoms.end() || !it->second.valid )
+            continue;
+        const auto&   g = it->second;
+        const gp_Trsf boardTrsf = MakeOcctTrsf( inst.transform );
+
+        // 1. Real PCB substrate solid in KiCad STEP [0, +thickness] Z-frame
+        TopoDS_Shape boardBox = BRepPrimAPI_MakeBox( gp_Pnt( g.min_x_mm, -g.max_y_mm, 0.0 ),
+                                                     gp_Pnt( g.max_x_mm, -g.min_y_mm, g.thickness_mm ) )
+                                        .Shape();
+        TopoDS_Shape wBoard = BRepBuilderAPI_Transform( boardBox, boardTrsf, true ).Shape();
+        Bnd_Box      bb;
+        BRepBndLib::Add( wBoard, bb );
+        parts.push_back( { inst.id, "BOARD", false, wBoard, bb } );
+
+        // 2. Real OCCT STEP component solids (fallback to box only if no STEP model attached)
+        for( const auto& comp : g.components )
+        {
+            const auto&   mdl = LoadOrGetStepModel( comp.model_path );
+            const gp_Trsf compTrsf =
+                    boardTrsf * MakeOcctTrsf( ComponentLocalToBoardTransform( comp, g.thickness_mm ) );
+            TopoDS_Shape wComp;
+            if( mdl.valid && !mdl.shape.IsNull() )
+            {
+                wComp = BRepBuilderAPI_Transform( mdl.shape, compTrsf, true ).Shape();
+            }
+            else
+            {
+                const double hw = comp.width_mm * 0.5, hd = comp.depth_mm * 0.5;
+                TopoDS_Shape fallback =
+                        BRepPrimAPI_MakeBox( gp_Pnt( -hw, -hd, 0.0 ), gp_Pnt( hw, hd, comp.height_mm ) )
+                                .Shape();
+                wComp = BRepBuilderAPI_Transform( fallback, compTrsf, true ).Shape();
+            }
+            Bnd_Box cbb;
+            BRepBndLib::Add( wComp, cbb );
+            parts.push_back( { inst.id, comp.reference, comp.is_connector, wComp, cbb } );
+        }
+    }
+
+    std::vector<MB_COLLISION_INFO> cols;
+    for( size_t i = 0; i < parts.size(); ++i )
+    {
+        for( size_t j = i + 1; j < parts.size(); ++j )
+        {
+            if( parts[i].instance_id == parts[j].instance_id )
+                continue;
+
+            // Skip intentionally mated connector-to-connector pair
+            if( parts[i].is_connector && parts[j].is_connector )
+            {
+                if( matedPairs.count( { parts[i].instance_id + ":" + parts[i].component_ref,
+                                        parts[j].instance_id + ":" + parts[j].component_ref } ) )
+                {
+                    continue;
+                }
+            }
+
+            // Fast OCCT bounding-box broad phase
+            if( parts[i].bbox.IsOut( parts[j].bbox ) )
+                continue;
+
+            // Exact OCCT BRepExtrema solid distance
+            BRepExtrema_DistShapeShape dist( parts[i].world_shape, parts[j].world_shape );
+            if( !dist.IsDone() )
+                continue;
+            const double d = dist.Value();
+            if( d <= 0.02 ) // Solid contact / penetration
+            {
+                double x0a, y0a, z0a, x1a, y1a, z1a;
+                double x0b, y0b, z0b, x1b, y1b, z1b;
+                parts[i].bbox.Get( x0a, y0a, z0a, x1a, y1a, z1a );
+                parts[j].bbox.Get( x0b, y0b, z0b, x1b, y1b, z1b );
+                V3 ovMin{ std::max( x0a, x0b ), std::max( y0a, y0b ), std::max( z0a, z0b ) };
+                V3 ovMax{ std::min( x1a, x1b ), std::min( y1a, y1b ), std::min( z1a, z1b ) };
+                const double pen = std::min( { ovMax[0] - ovMin[0], ovMax[1] - ovMin[1],
+                                               ovMax[2] - ovMin[2] } );
+                if( pen > 0.05 ) // Genuine solid overlap (not coplanar touch)
+                {
+                    MB_COLLISION_INFO info;
+                    info.first_instance = parts[i].instance_id;
+                    info.first_component = parts[i].component_ref;
+                    info.second_instance = parts[j].instance_id;
+                    info.second_component = parts[j].component_ref;
+                    info.clearance_mm = -pen;
+                    info.overlap_min = ovMin;
+                    info.overlap_max = ovMax;
+                    cols.push_back( std::move( info ) );
+                }
+            }
+        }
+    }
+
+    return cols;
 }
 
 } // namespace
 
 // ============================================================================
-// Interactive Shaded 3D Multi-Board Viewport (Software Z-Sorted Perspective)
+// Interactive Z-Buffered Real-STEP 3D Multi-Board Viewport
 // ============================================================================
 
 class MB_ASM_VIEWPORT : public wxPanel
@@ -101,116 +396,140 @@ public:
     }
 
 private:
-    struct FACE_3D
-    {
-        std::array<V3, 4> pts;
-        wxColour          fill;
-        wxColour          stroke;
-        double            strokeWidth = 1.0;
-        double            depth = 0.0;
-        bool              isCollision = false;
-    };
-
     V3 WorldToCam( const V3& aPt, const V3& aCenter ) const
     {
-        V3 p = Sub( aPt, aCenter );
-        const double yaw = m_yawDeg * PI / 180.0;
-        const double pitch = m_pitchDeg * PI / 180.0;
+        V3           p = Sub( aPt, aCenter );
+        const double yaw = m_yawDeg * DEG2RAD;
+        const double pitch = m_pitchDeg * DEG2RAD;
         const double cy = std::cos( yaw ), sy = std::sin( yaw );
         const double cp = std::cos( pitch ), sp = std::sin( pitch );
 
-        // Rotate around Z (yaw), then around X (pitch)
         const double x1 = cy * p[0] - sy * p[1];
         const double y1 = sy * p[0] + cy * p[1];
         const double z1 = p[2];
 
-        const double x2 = x1;
-        const double y2 = cp * y1 - sp * z1;
-        const double z2 = sp * y1 + cp * z1;
-        return { x2, y2, z2 };
+        return { x1, cp * y1 - sp * z1, sp * y1 + cp * z1 };
     }
 
-    wxPoint2DDouble Project( const V3& aCamPt, const wxSize& aSz, double aScale ) const
+    V3 ProjectCam( const V3& aCamPt, int aW, int aH, double aScale ) const
     {
-        const double fovDist = 360.0;
+        const double fovDist = 380.0;
         const double persp = fovDist / std::max( 40.0, fovDist - aCamPt[1] );
-        return { aSz.x * 0.5 + aCamPt[0] * aScale * persp,
-                 aSz.y * 0.52 - aCamPt[2] * aScale * persp };
+        return { aW * 0.5 + aCamPt[0] * aScale * persp,
+                 aH * 0.54 - aCamPt[2] * aScale * persp, aCamPt[1] };
     }
 
-    void AddBoxFaces( std::vector<FACE_3D>& aFaces, const V3& aMin, const V3& aMax,
-                      const MB_TRANSFORM_3D& aXform, const wxColour& aBaseColor,
-                      const wxColour& aEdgeColor, unsigned char aAlpha, bool aIsCollision,
-                      const V3& aCenter ) const
+    void RasterizeTriangles( wxImage& aImg, std::vector<float>& aZBuf,
+                             const std::vector<TRI_3D>& aTris, const V3& aCenter, double aScale,
+                             bool aTranslucentRed ) const
     {
-        std::array<V3, 8> v;
-        for( int m = 0; m < 8; ++m )
+        const int      W = aImg.GetWidth();
+        const int      H = aImg.GetHeight();
+        unsigned char* rgb = aImg.GetData();
+
+        const V3 light1 = Normalize( { 0.45, -0.55, 0.72 } );
+        const V3 light2 = Normalize( { -0.60, 0.35, 0.45 } );
+
+        for( const auto& t : aTris )
         {
-            V3 local{ ( m & 1 ) ? aMax[0] : aMin[0], ( m & 2 ) ? aMax[1] : aMin[1],
-                      ( m & 4 ) ? aMax[2] : aMin[2] };
-            v[m] = TransformPoint( local, aXform );
-        }
+            const V3 p0 = ProjectCam( WorldToCam( t.v0, aCenter ), W, H, aScale );
+            const V3 p1 = ProjectCam( WorldToCam( t.v1, aCenter ), W, H, aScale );
+            const V3 p2 = ProjectCam( WorldToCam( t.v2, aCenter ), W, H, aScale );
 
-        // 6 faces (CCW outward)
-        static const int idx[6][4] = {
-            { 4, 5, 7, 6 }, // +Z top
-            { 0, 2, 3, 1 }, // -Z bottom
-            { 0, 1, 5, 4 }, // -Y front
-            { 2, 6, 7, 3 }, // +Y back
-            { 0, 4, 6, 2 }, // -X left
-            { 1, 3, 7, 5 }  // +X right
-        };
+            const int minX = std::max( 0, static_cast<int>( std::floor( std::min( { p0[0], p1[0], p2[0] } ) ) ) );
+            const int maxX = std::min( W - 1, static_cast<int>( std::ceil( std::max( { p0[0], p1[0], p2[0] } ) ) ) );
+            const int minY = std::max( 0, static_cast<int>( std::floor( std::min( { p0[1], p1[1], p2[1] } ) ) ) );
+            const int maxY = std::min( H - 1, static_cast<int>( std::ceil( std::max( { p0[1], p1[1], p2[1] } ) ) ) );
+            if( minX > maxX || minY > maxY )
+                continue;
 
-        const V3 lightDir = Normalize( { 0.45, -0.55, 0.72 } );
+            const double area = ( p1[0] - p0[0] ) * ( p2[1] - p0[1] )
+                                - ( p1[1] - p0[1] ) * ( p2[0] - p0[0] );
+            if( std::abs( area ) < 1e-4 )
+                continue;
+            const double invArea = 1.0 / area;
 
-        for( int f = 0; f < 6; ++f )
-        {
-            FACE_3D face;
-            double  avgY = 0.0;
-            for( int k = 0; k < 4; ++k )
+            const double d1 = std::abs( Dot( t.normal, light1 ) );
+            const double d2 = std::abs( Dot( t.normal, light2 ) );
+            const double shade = std::clamp( 0.34 + 0.56 * d1 + 0.22 * d2, 0.28, 1.15 );
+
+            const unsigned char cr = static_cast<unsigned char>( std::clamp( t.r * shade, 0.0, 255.0 ) );
+            const unsigned char cg = static_cast<unsigned char>( std::clamp( t.g * shade, 0.0, 255.0 ) );
+            const unsigned char cb = static_cast<unsigned char>( std::clamp( t.b * shade, 0.0, 255.0 ) );
+
+            for( int y = minY; y <= maxY; ++y )
             {
-                face.pts[k] = WorldToCam( v[idx[f][k]], aCenter );
-                avgY += face.pts[k][1];
+                const double py = y + 0.5;
+                for( int x = minX; x <= maxX; ++x )
+                {
+                    const double px = x + 0.5;
+                    const double w0 = ( ( p1[0] - px ) * ( p2[1] - py )
+                                        - ( p1[1] - py ) * ( p2[0] - px ) )
+                                      * invArea;
+                    const double w1 = ( ( p2[0] - px ) * ( p0[1] - py )
+                                        - ( p2[1] - py ) * ( p0[0] - px ) )
+                                      * invArea;
+                    const double w2 = 1.0 - w0 - w1;
+                    if( w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 )
+                        continue;
+
+                    const float z = static_cast<float>( w0 * p0[2] + w1 * p1[2] + w2 * p2[2] );
+                    const size_t idx = static_cast<size_t>( y ) * W + x;
+                    if( aTranslucentRed )
+                    {
+                        if( z >= aZBuf[idx] - 2.5f )
+                        {
+                            rgb[idx * 3 + 0] = static_cast<unsigned char>(
+                                    std::min( 255.0, rgb[idx * 3 + 0] * 0.35 + 239.0 * 0.65 ) );
+                            rgb[idx * 3 + 1] = static_cast<unsigned char>( rgb[idx * 3 + 1] * 0.35
+                                                                           + 55.0 * 0.65 );
+                            rgb[idx * 3 + 2] = static_cast<unsigned char>( rgb[idx * 3 + 2] * 0.35
+                                                                           + 55.0 * 0.65 );
+                        }
+                    }
+                    else if( z > aZBuf[idx] )
+                    {
+                        aZBuf[idx] = z;
+                        rgb[idx * 3 + 0] = cr;
+                        rgb[idx * 3 + 1] = cg;
+                        rgb[idx * 3 + 2] = cb;
+                    }
+                }
             }
-            face.depth = avgY * 0.25;
-
-            V3 n = Normalize( Cross( Sub( v[idx[f][1]], v[idx[f][0]] ),
-                                     Sub( v[idx[f][2]], v[idx[f][0]] ) ) );
-            double diff = std::max( 0.0, Dot( n, lightDir ) );
-            double intensity = 0.48 + 0.58 * diff;
-            if( f == 0 )
-                intensity = std::min( 1.12, intensity + 0.08 );
-
-            face.fill = ShadeColor( aBaseColor, intensity, aAlpha );
-            face.stroke = aEdgeColor;
-            face.strokeWidth = aIsCollision ? 1.8 : 0.85;
-            face.isCollision = aIsCollision;
-            aFaces.push_back( std::move( face ) );
         }
     }
 
     void OnPaint( wxPaintEvent& )
     {
-        wxAutoBufferedPaintDC              dc( this );
-        std::unique_ptr<wxGraphicsContext> gc( wxGraphicsContext::Create( dc ) );
-        if( !gc )
+        wxAutoBufferedPaintDC dc( this );
+        const wxSize          sz = GetClientSize();
+        if( sz.x < 10 || sz.y < 10 )
             return;
 
-        const wxSize sz = GetClientSize();
-
-        // Studio dark gradient background (KiCad 3D viewer style)
-        wxGraphicsBrush bg = gc->CreateLinearGradientBrush(
-                0, 0, 0, sz.y, wxColour( 24, 32, 46 ), wxColour( 48, 60, 80 ) );
-        gc->SetBrush( bg );
-        gc->SetPen( *wxTRANSPARENT_PEN );
-        gc->DrawRectangle( 0, 0, sz.x, sz.y );
+        wxImage img( sz.x, sz.y, false );
+        unsigned char* rgb = img.GetData();
+        // Studio dark gradient background
+        for( int y = 0; y < sz.y; ++y )
+        {
+            const double t = static_cast<double>( y ) / std::max( 1, sz.y - 1 );
+            const unsigned char br = static_cast<unsigned char>( 22 + t * 24 );
+            const unsigned char bg = static_cast<unsigned char>( 30 + t * 28 );
+            const unsigned char bb = static_cast<unsigned char>( 44 + t * 34 );
+            for( int x = 0; x < sz.x; ++x )
+            {
+                const size_t i = ( static_cast<size_t>( y ) * sz.x + x ) * 3;
+                rgb[i] = br;
+                rgb[i + 1] = bg;
+                rgb[i + 2] = bb;
+            }
+        }
 
         const auto& asmb = m_owner->Assembly();
         const auto& geoms = m_owner->Geometries();
 
-        // Compute world bounding center for framing
-        V3     wMin{ 1e9, 1e9, 1e9 }, wMax{ -1e9, -1e9, -1e9 };
-        bool   hasAny = false;
+        // Compute world bounds for framing
+        V3   wMin{ 1e9, 1e9, 1e9 }, wMax{ -1e9, -1e9, -1e9 };
+        bool hasAny = false;
         for( const auto& inst : asmb.instances )
         {
             auto it = geoms.find( inst.id );
@@ -221,7 +540,7 @@ private:
             {
                 V3 pt{ ( mask & 1 ) ? g.max_x_mm : g.min_x_mm,
                        ( mask & 2 ) ? -g.min_y_mm : -g.max_y_mm,
-                       ( mask & 4 ) ? 10.0 : -g.thickness_mm - 6.0 };
+                       ( mask & 4 ) ? ( g.thickness_mm + 9.0 ) : -2.0 };
                 V3 wp = TransformPoint( pt, inst.transform );
                 for( int k = 0; k < 3; ++k )
                 {
@@ -231,45 +550,29 @@ private:
                 hasAny = true;
             }
         }
-        V3 center{ 40.0, -25.0, 4.0 };
-        double span = 90.0;
+
+        V3     center{ 65.0, -26.0, 6.0 };
+        double span = 120.0;
         if( hasAny )
         {
             center = { ( wMin[0] + wMax[0] ) * 0.5, ( wMin[1] + wMax[1] ) * 0.5,
                        ( wMin[2] + wMax[2] ) * 0.5 };
-            span = std::max( { 40.0, wMax[0] - wMin[0], wMax[1] - wMin[1],
+            span = std::max( { 45.0, wMax[0] - wMin[0], wMax[1] - wMin[1],
                                ( wMax[2] - wMin[2] ) * 1.5 } );
         }
-        const double scale = ( std::min( sz.x, sz.y ) * 0.62 / span ) * m_zoom;
+        const double scale = ( std::min( sz.x, sz.y ) * 0.66 / span ) * m_zoom;
 
-        // Subtle 3D floor grid
-        gc->SetPen( wxPen( wxColour( 100, 116, 139, 60 ), 1 ) );
-        const double floorZ = wMin[2] - 4.0;
-        for( int g = -5; g <= 5; ++g )
-        {
-            double off = g * 15.0;
-            auto   a1 = Project( WorldToCam( { center[0] - 75, center[1] + off, floorZ }, center ),
-                                 sz, scale );
-            auto   a2 = Project( WorldToCam( { center[0] + 75, center[1] + off, floorZ }, center ),
-                                 sz, scale );
-            gc->StrokeLine( a1.m_x, a1.m_y, a2.m_x, a2.m_y );
-
-            auto b1 = Project( WorldToCam( { center[0] + off, center[1] - 75, floorZ }, center ),
-                               sz, scale );
-            auto b2 = Project( WorldToCam( { center[0] + off, center[1] + 75, floorZ }, center ),
-                               sz, scale );
-            gc->StrokeLine( b1.m_x, b1.m_y, b2.m_x, b2.m_y );
-        }
-
-        // Per-board soldermask palette (classic KiCad green, royal blue mezzanine, teal, purple)
-        static const wxColour boardColors[] = {
-            wxColour( 22, 118, 66 ),  // Classic PCB emerald green
-            wxColour( 28, 88, 168 ),  // Daughterboard royal blue
-            wxColour( 14, 116, 144 ), // Teal
-            wxColour( 109, 40, 217 )  // Purple
+        // Collect all real OCCT STEP triangles + PCB substrate triangles
+        static const std::array<unsigned char, 3> boardPalette[] = {
+            { 24, 122, 68 },  // Classic KiCad emerald green
+            { 28, 92, 174 },  // Mezzanine royal blue
+            { 16, 120, 148 }, // IO board teal
+            { 109, 44, 212 }  // Purple
         };
 
-        std::vector<FACE_3D> faces;
+        std::vector<TRI_3D> sceneTris;
+        size_t              stepModelCount = 0;
+
         for( size_t i = 0; i < asmb.instances.size(); ++i )
         {
             const auto& inst = asmb.instances[i];
@@ -277,94 +580,78 @@ private:
             if( it == geoms.end() || !it->second.valid )
                 continue;
             const auto& g = it->second;
-            const bool  sel = ( static_cast<int>( i ) == m_owner->m_selectedInst );
-            wxColour    pcbCol = boardColors[i % 4];
-            wxColour    edgeCol = sel ? wxColour( 250, 204, 21 ) : wxColour( 15, 23, 42 );
+            const auto& bc = boardPalette[i % 4];
 
-            // PCB substrate solid matching KiCad STEP Z in [0, +thickness_mm]
-            AddBoxFaces( faces, { g.min_x_mm, -g.max_y_mm, 0.0 },
-                         { g.max_x_mm, -g.min_y_mm, g.thickness_mm }, inst.transform, pcbCol, edgeCol,
-                         255, false, center );
+            // PCB substrate solid
+            AppendBoxTriangles( sceneTris, { g.min_x_mm, -g.max_y_mm, 0.0 },
+                                { g.max_x_mm, -g.min_y_mm, g.thickness_mm }, inst.transform, bc[0],
+                                bc[1], bc[2] );
 
-            // Components (connectors, ICs, passives)
+            // Real OCCT STEP models for every component!
             for( const auto& comp : g.components )
             {
-                const double hw = comp.width_mm * 0.5;
-                const double hd = comp.depth_mm * 0.5;
-                const double z0 = ( comp.side == "bottom" ) ? -comp.height_mm : g.thickness_mm;
-                const double z1 = ( comp.side == "bottom" ) ? 0.0 : ( g.thickness_mm + comp.height_mm );
-
-                wxColour cCol = wxColour( 45, 55, 72 ); // Dark IC package
-                if( comp.is_connector )
-                    cCol = wxColour( 30, 34, 42 ); // Shrouded black header housing
-                else if( !comp.reference.empty() && comp.reference[0] == 'C' )
-                    cCol = wxColour( 180, 128, 70 ); // Ceramic cap tan
-                else if( !comp.reference.empty() && comp.reference[0] == 'R' )
-                    cCol = wxColour( 55, 65, 81 ); // Resistor dark slate
-
-                AddBoxFaces( faces, { comp.x_mm - hw, -comp.y_mm - hd, z0 },
-                             { comp.x_mm + hw, -comp.y_mm + hd, z1 }, inst.transform, cCol,
-                             wxColour( 15, 23, 42 ), 255, false, center );
-
-                // Gold/brass header pin tips for connectors so mating is unmistakable
-                if( comp.is_connector )
+                const auto&           mdl = LoadOrGetStepModel( comp.model_path );
+                const MB_TRANSFORM_3D compLocalXf =
+                        ComponentLocalToBoardTransform( comp, g.thickness_mm );
+                if( mdl.valid )
                 {
-                    const double pz0 = ( comp.side == "bottom" ) ? ( z0 - 1.5 ) : z1;
-                    const double pz1 = ( comp.side == "bottom" ) ? z0 : ( z1 + 1.5 );
-                    AddBoxFaces( faces, { comp.x_mm - hw * 0.65, -comp.y_mm - hd * 0.55, pz0 },
-                                 { comp.x_mm + hw * 0.65, -comp.y_mm + hd * 0.55, pz1 },
-                                 inst.transform, wxColour( 234, 179, 8 ), wxColour( 133, 77, 14 ),
-                                 255, false, center );
+                    ++stepModelCount;
+                    for( const auto& st : mdl.triangles )
+                    {
+                        V3 a = TransformPoint( TransformPoint( st.v0, compLocalXf ), inst.transform );
+                        V3 b = TransformPoint( TransformPoint( st.v1, compLocalXf ), inst.transform );
+                        V3 c = TransformPoint( TransformPoint( st.v2, compLocalXf ), inst.transform );
+                        V3 n = Normalize( Cross( Sub( b, a ), Sub( c, a ) ) );
+                        sceneTris.push_back( { a, b, c, n, st.r, st.g, st.b } );
+                    }
+                }
+                else
+                {
+                    const double hw = comp.width_mm * 0.5, hd = comp.depth_mm * 0.5;
+                    const double z0 = ( comp.side == "bottom" ) ? -comp.height_mm : g.thickness_mm;
+                    const double z1 = ( comp.side == "bottom" ) ? 0.0 : ( g.thickness_mm + comp.height_mm );
+                    AppendBoxTriangles( sceneTris, { comp.x_mm - hw, -comp.y_mm - hd, z0 },
+                                        { comp.x_mm + hw, -comp.y_mm + hd, z1 }, inst.transform, 48,
+                                        55, 68 );
                 }
             }
         }
 
-        // Collision overlap volumes (bright translucent red)
-        MB_TRANSFORM_3D identity;
-        for( const auto& col : m_owner->Collisions() )
+        // Rasterize scene into float Z-buffer
+        std::vector<float> zbuf( static_cast<size_t>( sz.x ) * sz.y,
+                                 -std::numeric_limits<float>::infinity() );
+        RasterizeTriangles( img, zbuf, sceneTris, center, scale, false );
+
+        // Rasterize translucent red 3D collision volumes on top
+        if( !m_owner->Collisions().empty() )
         {
-            V3 mn = col.overlap_min;
-            V3 mx = col.overlap_max;
-            for( int k = 0; k < 3; ++k )
+            std::vector<TRI_3D> colTris;
+            MB_TRANSFORM_3D     identity;
+            for( const auto& col : m_owner->Collisions() )
             {
-                if( mx[k] - mn[k] < 1.2 )
+                V3 mn = col.overlap_min;
+                V3 mx = col.overlap_max;
+                for( int k = 0; k < 3; ++k )
                 {
-                    double mid = ( mn[k] + mx[k] ) * 0.5;
-                    mn[k] = mid - 0.6;
-                    mx[k] = mid + 0.6;
+                    if( mx[k] - mn[k] < 1.5 )
+                    {
+                        double mid = ( mn[k] + mx[k] ) * 0.5;
+                        mn[k] = mid - 0.75;
+                        mx[k] = mid + 0.75;
+                    }
                 }
+                AppendBoxTriangles( colTris, mn, mx, identity, 239, 68, 68 );
             }
-            AddBoxFaces( faces, mn, mx, identity, wxColour( 239, 68, 68 ), wxColour( 254, 202, 202 ),
-                         170, true, center );
+            RasterizeTriangles( img, zbuf, colTris, center, scale, true );
         }
 
-        // Painter's algorithm sort: back-to-front by camera Y depth (collision overlays last)
-        std::sort( faces.begin(), faces.end(),
-                   []( const FACE_3D& a, const FACE_3D& b )
-                   {
-                       if( a.isCollision != b.isCollision )
-                           return !a.isCollision;
-                       return a.depth < b.depth;
-                   } );
+        dc.DrawBitmap( wxBitmap( img ), 0, 0, false );
 
-        // Draw all faces
-        for( const auto& f : faces )
-        {
-            wxGraphicsPath path = gc->CreatePath();
-            auto           p0 = Project( f.pts[0], sz, scale );
-            path.MoveToPoint( p0.m_x, p0.m_y );
-            for( int k = 1; k < 4; ++k )
-            {
-                auto pk = Project( f.pts[k], sz, scale );
-                path.AddLineToPoint( pk.m_x, pk.m_y );
-            }
-            path.CloseSubpath();
-            gc->SetBrush( wxBrush( f.fill ) );
-            gc->SetPen( wxPen( f.stroke, f.strokeWidth ) );
-            gc->DrawPath( path );
-        }
+        // Vector overlay: floor grid edges, board labels, collision summary callout, HUD
+        std::unique_ptr<wxGraphicsContext> gc( wxGraphicsContext::Create( dc ) );
+        if( !gc )
+            return;
 
-        // Draw board labels & mate standoff indicators
         wxFont lblFont( 9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD );
         wxFont subFont( 8, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL );
 
@@ -375,9 +662,10 @@ private:
             if( it == geoms.end() || !it->second.valid )
                 continue;
             const auto& g = it->second;
-            V3 anchorPt = TransformPoint( { g.min_x_mm + 4.0, -g.min_y_mm - 4.0, 2.5 },
+            const auto& bc = boardPalette[i % 4];
+            V3 anchorPt = TransformPoint( { g.min_x_mm + 4.0, -g.max_y_mm + 3.0, g.thickness_mm + 1.0 },
                                           inst.transform );
-            auto sp = Project( WorldToCam( anchorPt, center ), sz, scale );
+            auto sp = ProjectCam( WorldToCam( anchorPt, center ), sz.x, sz.y, scale );
 
             wxString txt = wxString::FromUTF8( inst.id );
             if( inst.fixed )
@@ -385,14 +673,12 @@ private:
             double tw = 0, th = 0;
             gc->SetFont( lblFont, *wxWHITE );
             gc->GetTextExtent( txt, &tw, &th );
-            gc->SetBrush( wxBrush( wxColour( 15, 23, 42, 200 ) ) );
-            gc->SetPen( wxPen( boardColors[i % 4], 1.5 ) );
-            gc->DrawRoundedRectangle( sp.m_x - 4, sp.m_y - th - 4, tw + 10, th + 6, 4 );
-            gc->DrawText( txt, sp.m_x + 1, sp.m_y - th - 1 );
+            gc->SetBrush( wxBrush( wxColour( 15, 23, 42, 210 ) ) );
+            gc->SetPen( wxPen( wxColour( bc[0], bc[1], bc[2] ), 1.6 ) );
+            gc->DrawRoundedRectangle( sp[0] - 4, sp[1] + 4, tw + 10, th + 6, 4 );
+            gc->DrawText( txt, sp[0] + 1, sp[1] + 7 );
         }
 
-        // Draw ONE clean collision summary callout pill pointing to worst collision
-        // (all individual red 3D overlap boxes are rendered above, and the full list is in the side panel)
         if( !m_owner->Collisions().empty() )
         {
             const auto& worst = *std::min_element(
@@ -401,9 +687,9 @@ private:
                     { return a.clearance_mm < b.clearance_mm; } );
             V3 mid{ ( worst.overlap_min[0] + worst.overlap_max[0] ) * 0.5,
                     ( worst.overlap_min[1] + worst.overlap_max[1] ) * 0.5,
-                    worst.overlap_max[2] + 5.0 };
-            auto     sp = Project( WorldToCam( mid, center ), sz, scale );
-            wxString ctxt = wxString::Format( "! %zu 3D COLLISIONS (max %.2f mm: %s:%s <-> %s:%s)",
+                    worst.overlap_max[2] + 6.0 };
+            auto     sp = ProjectCam( WorldToCam( mid, center ), sz.x, sz.y, scale );
+            wxString ctxt = wxString::Format( "! %zu OCCT COLLISIONS (max %.2f mm: %s:%s <-> %s:%s)",
                                               m_owner->Collisions().size(), worst.clearance_mm,
                                               wxString::FromUTF8( worst.first_instance ),
                                               wxString::FromUTF8( worst.first_component ),
@@ -412,17 +698,18 @@ private:
             double tw = 0, th = 0;
             gc->SetFont( lblFont, *wxWHITE );
             gc->GetTextExtent( ctxt, &tw, &th );
+            const double cx = std::clamp( sp[0] - tw * 0.5, 16.0, sz.x - tw - 24.0 );
+            const double cy = std::clamp( sp[1] - th - 6, 16.0, sz.y - th - 40.0 );
             gc->SetBrush( wxBrush( wxColour( 220, 38, 38, 240 ) ) );
             gc->SetPen( wxPen( wxColour( 254, 202, 202 ), 1.5 ) );
-            gc->DrawRoundedRectangle( sp.m_x - tw * 0.5 - 8, sp.m_y - th - 6, tw + 16, th + 8, 4 );
-            gc->DrawText( ctxt, sp.m_x - tw * 0.5, sp.m_y - th - 2 );
+            gc->DrawRoundedRectangle( cx - 6, cy - 2, tw + 12, th + 8, 4 );
+            gc->DrawText( ctxt, cx, cy + 2 );
         }
 
-        // HUD overlay (renderer & camera info)
         gc->SetFont( subFont, wxColour( 203, 213, 225 ) );
         gc->DrawText( wxString::Format(
-                              "3D Multi-Board Assembly Viewport (Shaded Z-Sorted)  |  Yaw: %.0f deg  Pitch: %.0f deg  Zoom: %.2fx  |  Drag to orbit, scroll to zoom",
-                              m_yawDeg, m_pitchDeg, m_zoom ),
+                              "OCCT STEP 3D Assembly Viewport (Z-Buffered, %zu STEP models, %zu tris)  |  Yaw %.0f  Pitch %.0f  Zoom %.2fx",
+                              stepModelCount, sceneTris.size(), m_yawDeg, m_pitchDeg, m_zoom ),
                       12, sz.y - 24 );
     }
 
@@ -453,9 +740,9 @@ private:
     }
 
     MB_ASM_FRAME* m_owner = nullptr;
-    double        m_yawDeg = -36.0;
+    double        m_yawDeg = -34.0;
     double        m_pitchDeg = -28.0;
-    double        m_zoom = 1.12;
+    double        m_zoom = 1.16;
     bool          m_dragging = false;
     wxPoint       m_lastPos;
 };
@@ -466,8 +753,28 @@ private:
 
 MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFilePath ) :
         wxFrame( aParent, wxID_ANY, _( "KiCad Multi-Board 3D Assembly Workspace" ),
-                 wxDefaultPosition, wxSize( 1380, 840 ) )
+                 wxDefaultPosition, wxSize( 1400, 850 ) )
 {
+    // Native KiCad-style menu bar
+    auto* menuBar = new wxMenuBar();
+    auto* fileMenu = new wxMenu();
+    fileMenu->Append( wxID_OPEN, _( "&Open .kicad_mbasm...\tCtrl+O" ) );
+    fileMenu->Append( wxID_SAVE, _( "&Save\tCtrl+S" ) );
+    fileMenu->AppendSeparator();
+    fileMenu->Append( wxID_EXIT, _( "&Close\tCtrl+W" ) );
+    auto* asmMenu = new wxMenu();
+    asmMenu->Append( wxID_HIGHEST + 201, _( "Check OCCT 3D &Collisions" ) );
+    asmMenu->Append( wxID_HIGHEST + 202, _( "Export Unified &STEP..." ) );
+    menuBar->Append( fileMenu, _( "&File" ) );
+    menuBar->Append( asmMenu, _( "&Assembly" ) );
+    SetMenuBar( menuBar );
+
+    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnOpen, this, wxID_OPEN );
+    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnSave, this, wxID_SAVE );
+    Bind( wxEVT_MENU, [this]( wxCommandEvent& ) { Close(); }, wxID_EXIT );
+    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnCheckCollisions, this, wxID_HIGHEST + 201 );
+    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnExportStep, this, wxID_HIGHEST + 202 );
+
     auto* root = new wxBoxSizer( wxVERTICAL );
 
     // Top toolbar
@@ -485,7 +792,7 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
 
     addBtn( _( "Open .kicad_mbasm..." ), &MB_ASM_FRAME::OnOpen );
     addBtn( _( "Save" ), &MB_ASM_FRAME::OnSave );
-    addBtn( _( "Check 3D Collisions" ), &MB_ASM_FRAME::OnCheckCollisions );
+    addBtn( _( "Check OCCT Collisions" ), &MB_ASM_FRAME::OnCheckCollisions );
     addBtn( _( "Export Unified STEP..." ), &MB_ASM_FRAME::OnExportStep );
 
     barSizer->AddStretchSpacer( 1 );
@@ -496,7 +803,7 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
         b->Bind( wxEVT_BUTTON, [this, yaw, pitch]( wxCommandEvent& ) { OnCameraPreset( yaw, pitch ); } );
         barSizer->Add( b, 0, wxALL | wxALIGN_CENTER_VERTICAL, 3 );
     };
-    addCamBtn( _( "Iso" ), -36.0, -28.0 );
+    addCamBtn( _( "Iso" ), -34.0, -28.0 );
     addCamBtn( _( "Front" ), 0.0, -8.0 );
     addCamBtn( _( "Side" ), -90.0, -10.0 );
     addCamBtn( _( "Top" ), 0.0, -86.0 );
@@ -512,13 +819,13 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
     auto* rightPanel = new wxPanel( split );
     auto* rightSizer = new wxBoxSizer( wxVERTICAL );
 
-    // 1. Board Instances & 3D Transform
+    // 1. Board Instances & 3D Transform (sized cleanly so all 3 rows & columns fit without truncation)
     auto* instBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel, _( "Board Instances & 3D Transform" ) );
-    m_instList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxSize( -1, 95 ),
+    m_instList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxSize( -1, 118 ),
                                  wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_instList->InsertColumn( 0, _( "Instance" ), wxLIST_FORMAT_LEFT, 115 );
-    m_instList->InsertColumn( 1, _( "Anchor" ), wxLIST_FORMAT_LEFT, 55 );
-    m_instList->InsertColumn( 2, _( "Translation (mm)" ), wxLIST_FORMAT_LEFT, 125 );
+    m_instList->InsertColumn( 0, _( "Instance" ), wxLIST_FORMAT_LEFT, 138 );
+    m_instList->InsertColumn( 1, _( "Anchor" ), wxLIST_FORMAT_LEFT, 60 );
+    m_instList->InsertColumn( 2, _( "Translation (mm)" ), wxLIST_FORMAT_LEFT, 132 );
     m_instList->InsertColumn( 3, _( "Rotation (deg)" ), wxLIST_FORMAT_LEFT, 110 );
     instBox->Add( m_instList, 0, wxEXPAND | wxALL, 4 );
 
@@ -529,7 +836,7 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
         s->SetRange( mn, mx );
         s->SetIncrement( inc );
         s->SetDigits( 2 );
-        s->SetMinSize( wxSize( 74, -1 ) );
+        s->SetMinSize( wxSize( 78, -1 ) );
         return s;
     };
 
@@ -564,13 +871,13 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
                                           _( "Connector-to-Connector Mating" ) );
     m_mateList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxSize( -1, 78 ),
                                  wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_mateList->InsertColumn( 0, _( "Mate" ), wxLIST_FORMAT_LEFT, 72 );
-    m_mateList->InsertColumn( 1, _( "From" ), wxLIST_FORMAT_LEFT, 120 );
-    m_mateList->InsertColumn( 2, _( "To" ), wxLIST_FORMAT_LEFT, 120 );
-    m_mateList->InsertColumn( 3, _( "Standoff" ), wxLIST_FORMAT_LEFT, 70 );
+    m_mateList->InsertColumn( 0, _( "Mate" ), wxLIST_FORMAT_LEFT, 112 );
+    m_mateList->InsertColumn( 1, _( "From" ), wxLIST_FORMAT_LEFT, 112 );
+    m_mateList->InsertColumn( 2, _( "To" ), wxLIST_FORMAT_LEFT, 145 );
+    m_mateList->InsertColumn( 3, _( "Standoff" ), wxLIST_FORMAT_RIGHT, 78 );
     mateBox->Add( m_mateList, 0, wxEXPAND | wxALL, 4 );
 
-    auto* mateGrid = new wxFlexGridSizer( 3, 4, 4, 6 );
+    auto* mateGrid = new wxFlexGridSizer( 2, 4, 4, 6 );
     m_standoff = makeSpin( -50.0, 200.0, 0.5 );
     m_offX = makeSpin( -100.0, 100.0, 0.5 );
     m_offY = makeSpin( -100.0, 100.0, 0.5 );
@@ -599,9 +906,9 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
     mateBox->Add( mateRow, 0, wxEXPAND );
     rightSizer->Add( mateBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
 
-    // 3. 3D Collision / Interference Detection
+    // 3. Real OCCT 3D Collision / Interference Detection
     auto* colBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel,
-                                         _( "3D Collision / Interference Detection" ) );
+                                         _( "OCCT 3D Collision / Interference Detection" ) );
     m_collisionBanner = new wxStaticText( rightPanel, wxID_ANY, _( "0 collisions detected" ) );
     wxFont bf = m_collisionBanner->GetFont();
     bf.SetWeight( wxFONTWEIGHT_BOLD );
@@ -610,16 +917,16 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
 
     m_collisionList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                       wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_collisionList->InsertColumn( 0, _( "Board A / Part" ), wxLIST_FORMAT_LEFT, 140 );
-    m_collisionList->InsertColumn( 1, _( "Board B / Part" ), wxLIST_FORMAT_LEFT, 140 );
-    m_collisionList->InsertColumn( 2, _( "Clearance (mm)" ), wxLIST_FORMAT_RIGHT, 110 );
+    m_collisionList->InsertColumn( 0, _( "Board A / Part" ), wxLIST_FORMAT_LEFT, 162 );
+    m_collisionList->InsertColumn( 1, _( "Board B / Part" ), wxLIST_FORMAT_LEFT, 185 );
+    m_collisionList->InsertColumn( 2, _( "Overlap" ), wxLIST_FORMAT_RIGHT, 92 );
     colBox->Add( m_collisionList, 1, wxEXPAND | wxALL, 4 );
     rightSizer->Add( colBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
 
     rightPanel->SetSizer( rightSizer );
 
-    split->SplitVertically( m_viewport, rightPanel, 900 );
-    split->SetMinimumPaneSize( 410 );
+    split->SplitVertically( m_viewport, rightPanel, 905 );
+    split->SetMinimumPaneSize( 475 );
     root->Add( split, 1, wxEXPAND );
 
     SetSizer( root );
@@ -684,31 +991,31 @@ void MB_ASM_FRAME::ResolveAndRefresh()
 {
     std::vector<std::string> errors;
     ResolveConnectorMates( m_assembly, errors );
-    m_collisions = CheckAssemblyInterferences( m_assembly, 0.0 );
+    m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
     PopulateLists();
     LoadSelectedInstanceControls();
     LoadSelectedMateControls();
 
     if( m_collisions.empty() )
     {
-        m_collisionBanner->SetLabel( _( "PASS: 0 3D collisions detected" ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 22, 101, 52 ) );
+        m_collisionBanner->SetLabel( _( "PASS: 0 OCCT 3D collisions (mated connectors engaged)" ) );
+        m_collisionBanner->SetForegroundColour( wxColour( 74, 222, 128 ) );
     }
     else
     {
         m_collisionBanner->SetLabel( wxString::Format(
-                _( "INTERFERENCE: %zu 3D collision(s) detected!" ), m_collisions.size() ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 185, 28, 28 ) );
+                _( "INTERFERENCE: %zu OCCT 3D collision(s) detected!" ), m_collisions.size() ) );
+        m_collisionBanner->SetForegroundColour( wxColour( 248, 113, 113 ) );
     }
 
-    SetStatusText( wxString::Format( _( "Boards: %zu  |  Mates: %zu  |  Collisions: %zu" ),
+    SetStatusText( wxString::Format( _( "Boards: %zu  |  Mates: %zu  |  OCCT Collisions: %zu" ),
                                      m_assembly.instances.size(), m_assembly.mates.size(),
                                      m_collisions.size() ),
                    0 );
     if( !errors.empty() )
         SetStatusText( wxString::FromUTF8( errors.front() ), 1 );
     else
-        SetStatusText( _( "Connector mates resolved" ), 1 );
+        SetStatusText( _( "Connector mates & OCCT solids resolved" ), 1 );
 
     if( m_viewport )
         m_viewport->Refresh();
@@ -822,7 +1129,7 @@ void MB_ASM_FRAME::OnApplyTransform( wxCommandEvent& )
     auto& inst = m_assembly.instances[m_selectedInst];
     inst.transform.translation_mm = { m_tx->GetValue(), m_ty->GetValue(), m_tz->GetValue() };
     inst.transform.rotation_deg = { m_rx->GetValue(), m_ry->GetValue(), m_rz->GetValue() };
-    m_collisions = CheckAssemblyInterferences( m_assembly, 0.0 );
+    m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
     PopulateLists();
     m_viewport->Refresh();
 }
@@ -840,10 +1147,7 @@ void MB_ASM_FRAME::OnApplyMate( wxCommandEvent& )
     ResolveAndRefresh();
 }
 
-void MB_ASM_FRAME::OnCheckCollisions( wxCommandEvent& )
-{
-    ResolveAndRefresh();
-}
+void MB_ASM_FRAME::OnCheckCollisions( wxCommandEvent& ) { ResolveAndRefresh(); }
 
 void MB_ASM_FRAME::OnExportStep( wxCommandEvent& )
 {

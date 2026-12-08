@@ -195,6 +195,7 @@ if( APPLE )
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 
     set_target_properties( kicad-cli PROPERTIES
@@ -218,6 +219,7 @@ else()
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 
     target_link_libraries( kicad-cli
@@ -229,6 +231,7 @@ else()
         kicommon
         core
         ${wxWidgets_LIBRARIES}
+        ${OCC_LIBRARIES}
         )
 endif()
 

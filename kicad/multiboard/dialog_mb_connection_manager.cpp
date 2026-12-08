@@ -35,6 +35,36 @@
 namespace MULTIBOARD
 {
 
+namespace
+{
+
+wxString FormatErcLabel( ERC_CODE aCode, const MB_PIN_MAPPING* aPm = nullptr )
+{
+    switch( aCode )
+    {
+    case ERC_CODE::OK:
+        return _( "OK" );
+    case ERC_CODE::PIN_COUNT_MISMATCH:
+        return _( "Pin Count Mismatch" );
+    case ERC_CODE::NET_NAME_CONFLICT:
+        if( aPm
+            && ( aPm->from_net.rfind( "Net-(", 0 ) == 0 || aPm->to_net.rfind( "Net-(", 0 ) == 0 ) )
+            return _( "Auto-Net Candidate" );
+        return _( "Net Conflict" );
+    case ERC_CODE::POWER_GROUND_SHORT:
+        return _( "Power-GND Short" );
+    case ERC_CODE::UNCONNECTED_MATING_PIN:
+        return _( "Unconnected Pin" );
+    case ERC_CODE::STALE_CHILD_BOARD:
+        return _( "Stale Child Board" );
+    case ERC_CODE::REVERSED_PINOUT:
+        return _( "Reversed Pinout" );
+    }
+    return wxString::FromUTF8( ErcCodeToString( aCode ) );
+}
+
+} // namespace
+
 // ============================================================================
 // DIALOG_MB_ECO_PREVIEW
 // ============================================================================
@@ -45,7 +75,7 @@ DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION a
                   aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD
                           ? _( "Multi-Board ECO Preview — Import Changes from Child Boards" )
                           : _( "Multi-Board ECO Preview — Update Child Boards" ),
-                  wxDefaultPosition, wxSize( 1060, 560 ),
+                  wxDefaultPosition, wxSize( 1260, 580 ),
                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_direction( aDirection ),
         m_actions( std::move( aActions ) )
@@ -82,7 +112,7 @@ DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION a
 
     const char* cols[] = { "Apply", "ID", "Category", "Board Module",
                            "Target", "Before", "After", "Description" };
-    const int   widths[] = { 54, 96, 155, 130, 140, 115, 115, 340 };
+    const int   widths[] = { 54, 96, 155, 145, 145, 115, 115, 420 };
     for( int c = 0; c < 8; ++c )
     {
         m_grid->SetColLabelValue( c, cols[c] );
@@ -181,7 +211,7 @@ void DIALOG_MB_ECO_PREVIEW::OnExecute( wxCommandEvent& )
 DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParent,
                                                             MB_SCHEMATIC& aSchematic ) :
         wxDialog( aParent, wxID_ANY, _( "Multi-Board Connection Manager" ), wxDefaultPosition,
-                  wxSize( 1240, 760 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
+                  wxSize( 1380, 820 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_schematic( aSchematic )
 {
     auto* root = new wxBoxSizer( wxVERTICAL );
@@ -249,7 +279,7 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParen
     const char* headers[] = { "Connection", "Type",      "From Board", "From Conn",  "From Pin",
                               "From Net",   "<->",       "To Board",   "To Conn",    "To Pin*",
                               "To Net",     "System Net*", "Status" };
-    const int   colWidths[] = { 82, 70, 115, 70, 62, 108, 36, 115, 70, 64, 108, 112, 182 };
+    const int   colWidths[] = { 84, 72, 138, 82, 68, 114, 38, 142, 76, 68, 114, 114, 156 };
     for( int c = 0; c < 13; ++c )
     {
         m_grid->SetColLabelValue( c, headers[c] );
@@ -259,14 +289,14 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParen
 
     // Cross-Board ERC violations panel
     auto* ercBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Cross-Board ERC Violations (click to locate)" ) );
-    m_ercList = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxSize( -1, 170 ),
+    m_ercList = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxSize( -1, 215 ),
                                 wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_HRULES );
-    m_ercList->InsertColumn( 0, _( "Severity" ), wxLIST_FORMAT_LEFT, 80 );
-    m_ercList->InsertColumn( 1, _( "Rule / Code" ), wxLIST_FORMAT_LEFT, 185 );
-    m_ercList->InsertColumn( 2, _( "Connection" ), wxLIST_FORMAT_LEFT, 95 );
-    m_ercList->InsertColumn( 3, _( "Message" ), wxLIST_FORMAT_LEFT, 820 );
+    m_ercList->InsertColumn( 0, _( "Severity" ), wxLIST_FORMAT_LEFT, 82 );
+    m_ercList->InsertColumn( 1, _( "Rule" ), wxLIST_FORMAT_LEFT, 165 );
+    m_ercList->InsertColumn( 2, _( "Connection" ), wxLIST_FORMAT_LEFT, 96 );
+    m_ercList->InsertColumn( 3, _( "Message" ), wxLIST_FORMAT_LEFT, 960 );
     ercBox->Add( m_ercList, 1, wxEXPAND | wxALL, 4 );
-    root->Add( ercBox, 1, wxEXPAND | wxALL, 8 );
+    root->Add( ercBox, 2, wxEXPAND | wxALL, 8 );
 
     // Bottom close bar
     auto* footer = new wxBoxSizer( wxHORIZONTAL );
@@ -313,7 +343,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
 
         long idx = m_ercList->InsertItem( static_cast<long>( i ),
                                           wxString::FromUTF8( ErcSeverityToString( v.severity ) ).Upper() );
-        m_ercList->SetItem( idx, 1, wxString::FromUTF8( ErcCodeToString( v.code ) ) );
+        m_ercList->SetItem( idx, 1, FormatErcLabel( v.code ) );
         m_ercList->SetItem( idx, 2, wxString::FromUTF8( v.connection_id ) );
         m_ercList->SetItem( idx, 3, wxString::FromUTF8( v.message ) );
         if( v.severity == ERC_SEVERITY::ERROR )
@@ -402,7 +432,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RebuildTable()
         m_grid->SetCellValue( row, 9, wxString::FromUTF8( pm.to_pin ) );
         m_grid->SetCellValue( row, 10, wxString::FromUTF8( pm.to_net ) );
         m_grid->SetCellValue( row, 11, wxString::FromUTF8( pm.system_net ) );
-        m_grid->SetCellValue( row, 12, wxString::FromUTF8( ErcCodeToString( pm.status ) ) );
+        m_grid->SetCellValue( row, 12, FormatErcLabel( pm.status, &pm ) );
 
         for( int c = 0; c < 13; ++c )
             m_grid->SetReadOnly( row, c, ( c != 9 && c != 11 ) );
@@ -412,6 +442,10 @@ void DIALOG_MB_CONNECTION_MANAGER::RebuildTable()
         m_grid->SetCellTextColour( row, 9, wxColour( 241, 245, 249 ) );
         m_grid->SetCellBackgroundColour( row, 11, wxColour( 37, 52, 74 ) );
         m_grid->SetCellTextColour( row, 11, wxColour( 241, 245, 249 ) );
+
+        const bool isAutoNet = ( pm.status == ERC_CODE::NET_NAME_CONFLICT
+                                 && ( pm.from_net.rfind( "Net-(", 0 ) == 0
+                                      || pm.to_net.rfind( "Net-(", 0 ) == 0 ) );
 
         if( pm.status == ERC_CODE::OK )
         {
@@ -423,6 +457,11 @@ void DIALOG_MB_CONNECTION_MANAGER::RebuildTable()
         {
             m_grid->SetCellBackgroundColour( row, 12, wxColour( 254, 226, 226 ) );
             m_grid->SetCellTextColour( row, 12, wxColour( 153, 27, 27 ) );
+        }
+        else if( isAutoNet )
+        {
+            m_grid->SetCellBackgroundColour( row, 12, wxColour( 219, 234, 254 ) );
+            m_grid->SetCellTextColour( row, 12, wxColour( 30, 64, 175 ) );
         }
         else
         {

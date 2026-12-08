@@ -30,6 +30,7 @@
 #include <wx/filedlg.h>
 #include <wx/graphics.h>
 #include <wx/listctrl.h>
+#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
@@ -79,15 +80,25 @@ public:
             minX = std::min( minX, m.sch_x_mm );
             minY = std::min( minY, m.sch_y_mm );
             maxX = std::max( maxX, m.sch_x_mm + m.sch_w_mm );
-            maxY = std::max( maxY, m.sch_y_mm + std::max( m.sch_h_mm, 24.0 + m.entries.size() * 14.0 ) );
+            maxY = std::max( maxY, m.sch_y_mm + std::max( m.sch_h_mm, 24.0 + m.entries.size() * 15.0 ) );
+        }
+
+        // Leave room on the right for same-column routed connections and their labels
+        for( const auto& c : sch.connections )
+        {
+            const auto* fMod = sch.FindModule( c.from_module );
+            const auto* tMod = sch.FindModule( c.to_module );
+            if( fMod && tMod && std::abs( fMod->sch_x_mm - tMod->sch_x_mm ) < 20.0 )
+                maxX = std::max( maxX, std::max( fMod->sch_x_mm + fMod->sch_w_mm,
+                                                 tMod->sch_x_mm + tMod->sch_w_mm ) + 48.0 );
         }
 
         const wxSize sz = GetClientSize();
-        const double cw = std::max( 200.0, static_cast<double>( sz.x ) - 80.0 );
-        const double ch = std::max( 200.0, static_cast<double>( sz.y ) - 110.0 );
+        const double cw = std::max( 200.0, static_cast<double>( sz.x ) - 110.0 );
+        const double ch = std::max( 200.0, static_cast<double>( sz.y ) - 120.0 );
         const double bw = std::max( 40.0, maxX - minX );
         const double bh = std::max( 40.0, maxY - minY );
-        m_zoom = std::clamp( std::min( cw / bw, ch / bh ), 1.5, 6.0 );
+        m_zoom = std::clamp( std::min( cw / bw, ch / bh ), 1.4, 5.5 );
         m_panX = ( sz.x - bw * m_zoom ) * 0.5 - minX * m_zoom;
         m_panY = ( sz.y - 46.0 - bh * m_zoom ) * 0.5 - minY * m_zoom;
         Refresh();
@@ -154,6 +165,29 @@ private:
                 connErrCount[v.connection_id]++;
             if( v.code == ERC_CODE::STALE_CHILD_BOARD && !v.from_module.empty() )
                 modStale[v.from_module] = true;
+        }
+
+        // Precompute which entry sides have active connections so we only draw connected ports
+        std::map<std::string, std::pair<bool, bool>> entryPortUsed; // key -> (leftUsed, rightUsed)
+        for( const auto& conn : sch.connections )
+        {
+            const auto* fMod = sch.FindModule( conn.from_module );
+            const auto* tMod = sch.FindModule( conn.to_module );
+            if( !fMod || !tMod )
+                continue;
+            const bool sameCol = std::abs( fMod->sch_x_mm - tMod->sch_x_mm ) < 20.0;
+            const bool fromRight = sameCol ? true : ( fMod->sch_x_mm <= tMod->sch_x_mm );
+            const bool toRight = sameCol ? true : !fromRight;
+            auto&      fFlags = entryPortUsed[conn.from_module + ":" + conn.from_entry];
+            if( fromRight )
+                fFlags.second = true;
+            else
+                fFlags.first = true;
+            auto& tFlags = entryPortUsed[conn.to_module + ":" + conn.to_entry];
+            if( toRight )
+                tFlags.second = true;
+            else
+                tFlags.first = true;
         }
 
         // 1. Draw child board module blocks
@@ -236,11 +270,26 @@ private:
                 gc->DrawText( wxString::FromUTF8( fpShort + " [" + entry.side + "]" ),
                               tl.m_x + 14, rowY + 16 );
 
-                // Left & right port circles
-                gc->SetBrush( wxBrush( wxColour( 16, 185, 129 ) ) );
+                // Draw port circles only on connected side(s) of each board entry
+                const auto pIt = entryPortUsed.find( mod.id + ":" + entry.reference );
+                const bool leftUsed = ( pIt != entryPortUsed.end() && pIt->second.first );
+                const bool rightUsed = ( pIt != entryPortUsed.end() && pIt->second.second );
                 gc->SetPen( wxPen( wxColour( 15, 23, 42 ), 1.2 ) );
-                gc->DrawEllipse( tl.m_x - 5, ey - 5, 10, 10 );
-                gc->DrawEllipse( tl.m_x + wPx - 5, ey - 5, 10, 10 );
+                if( leftUsed )
+                {
+                    gc->SetBrush( wxBrush( wxColour( 16, 185, 129 ) ) );
+                    gc->DrawEllipse( tl.m_x - 5, ey - 5, 10, 10 );
+                }
+                if( rightUsed )
+                {
+                    gc->SetBrush( wxBrush( wxColour( 16, 185, 129 ) ) );
+                    gc->DrawEllipse( tl.m_x + wPx - 5, ey - 5, 10, 10 );
+                }
+                if( !leftUsed && !rightUsed )
+                {
+                    gc->SetBrush( wxBrush( wxColour( 148, 163, 184 ) ) );
+                    gc->DrawEllipse( tl.m_x + wPx - 4, ey - 4, 8, 8 );
+                }
             }
         }
 
@@ -329,9 +378,7 @@ private:
             }
             }
 
-            // Connection label pill
-            const double lx = midX;
-            const double ly = ( p1.m_y + p2.m_y ) * 0.5;
+            // Connection label pill — offset off horizontal wires and clamped inside canvas
             const wxString lbl = wxString::Format(
                     "%s [%s] %zuP",
                     wxString::FromUTF8( conn.label.empty() ? conn.id : conn.label ),
@@ -343,6 +390,25 @@ private:
             gc->GetTextExtent( lbl, &tw, &th, &desc, &ext );
             const double pillW = tw + 14;
             const double pillH = th + 8;
+
+            double lx = midX;
+            double ly = ( p1.m_y + p2.m_y ) * 0.5;
+            if( sameColumn )
+            {
+                lx = midX + pillW * 0.5 + 8.0;
+            }
+            else if( std::abs( p1.m_y - p2.m_y ) < 26.0 )
+            {
+                // Place cleanly above horizontal wire instead of sitting on top of the line
+                ly = std::min( p1.m_y, p2.m_y ) - pillH * 0.5 - 8.0;
+            }
+            else
+            {
+                // Offset horizontally from vertical trunk slightly so the wire stays visible
+                ly += ( ci % 2 == 0 ? -10.0 : 10.0 );
+            }
+            lx = std::clamp( lx, pillW * 0.5 + 10.0, std::max( pillW * 0.5 + 10.0, sz.x - pillW * 0.5 - 12.0 ) );
+            ly = std::clamp( ly, pillH * 0.5 + 10.0, std::max( pillH * 0.5 + 10.0, sz.y - 46.0 - pillH * 0.5 ) );
 
             const int errs = connErrCount[conn.id];
             gc->SetBrush( wxBrush( errs > 0 ? wxColour( 254, 226, 226 ) : *wxWHITE ) );
@@ -455,6 +521,38 @@ MB_SCH_FRAME::MB_SCH_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
         wxFrame( aParent, wxID_ANY, _( "KiCad Multi-Board System Schematic Editor" ),
                  wxDefaultPosition, wxSize( 1340, 820 ) )
 {
+    auto* menuBar = new wxMenuBar();
+    auto* fileMenu = new wxMenu();
+    auto* miOpen = fileMenu->Append( wxID_OPEN, _( "&Open Multi-Board Schematic...\tCtrl+O" ) );
+    auto* miSave = fileMenu->Append( wxID_SAVE, _( "&Save\tCtrl+S" ) );
+    fileMenu->AppendSeparator();
+    auto* miClose = fileMenu->Append( wxID_CLOSE, _( "&Close\tCtrl+W" ) );
+    auto* toolsMenu = new wxMenu();
+    auto* miAddMod = toolsMenu->Append( wxID_ANY, _( "Add &Child Board Module..." ) );
+    auto* miAddConn = toolsMenu->Append( wxID_ANY, _( "Add &Connection..." ) );
+    toolsMenu->AppendSeparator();
+    auto* miConnMgr = toolsMenu->Append( wxID_ANY, _( "Connection &Manager...\tCtrl+M" ) );
+    auto* miImpEco = toolsMenu->Append( wxID_ANY, _( "&Import Changes from Child Boards (ECO)..." ) );
+    auto* miPushEco = toolsMenu->Append( wxID_ANY, _( "&Update Child Boards (ECO)..." ) );
+    auto* miErc = toolsMenu->Append( wxID_ANY, _( "Run Cross-Board &ERC\tF8" ) );
+    toolsMenu->AppendSeparator();
+    auto* miAsm = toolsMenu->Append( wxID_ANY, _( "Open &3D Assembly..." ) );
+    auto* miFit = toolsMenu->Append( wxID_ANY, _( "&Fit View\tHome" ) );
+    menuBar->Append( fileMenu, _( "&File" ) );
+    menuBar->Append( toolsMenu, _( "&Tools" ) );
+    SetMenuBar( menuBar );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnOpen, this, miOpen->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnSave, this, miSave->GetId() );
+    Bind( wxEVT_MENU, [this]( wxCommandEvent& ) { Close(); }, miClose->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnAddModule, this, miAddMod->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnAddConnection, this, miAddConn->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnConnectionManager, this, miConnMgr->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnImportEco, this, miImpEco->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnPushEco, this, miPushEco->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnRunErc, this, miErc->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnOpenAssembly3D, this, miAsm->GetId() );
+    Bind( wxEVT_MENU, &MB_SCH_FRAME::OnFitView, this, miFit->GetId() );
+
     auto* root = new wxBoxSizer( wxVERTICAL );
 
     // Top toolbar strip
