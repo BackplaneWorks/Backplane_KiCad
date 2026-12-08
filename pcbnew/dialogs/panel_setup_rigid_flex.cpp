@@ -62,7 +62,7 @@ class STACK_LAYERS_DIALOG : public wxDialog
 public:
     STACK_LAYERS_DIALOG( wxWindow* parent, const BOARD* aBoard, BOARD_STRUCTURE_STACK& stack ) :
             wxDialog( parent, wxID_ANY, wxString::Format( _( "Sub-Stack Layers: %s" ), wxString::FromUTF8( stack.name ) ),
-                      wxDefaultPosition, wxSize( 1560, 640 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
+                      wxDefaultPosition, wxSize( 1780, 640 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
             m_board( aBoard ), m_stack( stack ), m_working( stack )
     {
         m_layerNames.Add( wxS( "-" ) );
@@ -144,6 +144,9 @@ public:
         std::stable_sort( order.begin(), order.end(),
                           [&]( size_t a, size_t b ) { return m_working.layers[a].z_offset_nm > m_working.layers[b].z_offset_nm; } );
         for( size_t i : order ) AddLayer( m_working.layers[i] );
+        m_grid->AutoSizeColumns( false );
+        for( int col = 0; col < C_COUNT; ++col )
+            m_grid->SetColSize( col, std::max( m_grid->GetColSize( col ) + 14, widths[col] ) );
         RefreshSummary();
     }
 
@@ -412,6 +415,23 @@ wxString polygonText( const BOARD_STRUCTURE_POLYGON& polygon )
     return result;
 }
 
+/// Compact, human readable outline summary for the record grids.
+wxString polygonSummary( const BOARD_STRUCTURE_POLYGON& polygon, bool aWithPosition = true )
+{
+    if( polygon.outline.empty() )
+        return wxEmptyString;
+    BOX2I box( polygon.outline.front(), VECTOR2I( 0, 0 ) );
+    for( const VECTOR2I& p : polygon.outline )
+        box.Merge( p );
+    wxString text = wxString::Format( _( "%zu vertices, %.2f x %.2f mm" ), polygon.outline.size(),
+                                      box.GetWidth() / 1e6, box.GetHeight() / 1e6 );
+    if( aWithPosition )
+        text += wxString::Format( _( " at (%.2f, %.2f)" ), box.GetX() / 1e6, box.GetY() / 1e6 );
+    if( !polygon.holes.empty() )
+        text += wxString::Format( _( ", %zu holes" ), polygon.holes.size() );
+    return text;
+}
+
 bool parsePolygon( const wxString& text, BOARD_STRUCTURE_POLYGON& polygon )
 {
     wxStringTokenizer tokenizer( text, ";" );
@@ -461,7 +481,7 @@ PANEL_SETUP_RIGID_FLEX::PANEL_SETUP_RIGID_FLEX( wxWindow* aParent, PCB_EDIT_FRAM
     BuildRecordPage( m_book, _( "Stiffeners" ), m_stiffeners,
                      { _( "ID (read-only)" ), _( "Side" ), _( "Material" ), _( "Outline / region" ), _( "Adhesive, tolerance" ) } );
     BuildRecordPage( m_book, _( "Coverlay" ), m_coverlays,
-                     { _( "Name" ), _( "Side" ), _( "Material" ), _( "Coverage / openings" ), _( "Registration" ) } );
+                     { _( "ID (read-only)" ), _( "Side" ), _( "Material" ), _( "Coverage / openings" ), _( "Adhesive, thickness, registration" ) } );
     BuildRecordPage( m_book, _( "Bends" ), m_bends,
                      { _( "Name" ), _( "Region" ), _( "Angle" ), _( "Radius" ), _( "Fold order / axis" ) } );
     root->Add( m_book, 1, wxEXPAND | wxLEFT | wxRIGHT, 6 );
@@ -879,7 +899,7 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
     struct COLUMN { wxString title; wxString subtitle; std::vector<PLY> plies; };
     std::vector<COLUMN> columns;
     std::vector<BOARD_STRUCTURE_MATERIAL> extraMaterials;
-    extraMaterials.reserve( st.stiffeners.size() * 2 + st.coverlays.size() );
+    extraMaterials.reserve( st.stiffeners.size() * 2 + st.coverlays.size() * 2 + 8 );
     int64_t zMin = 0, zMax = 0;
     auto stackColumn = [&]( const BOARD_STRUCTURE_STACK& aStack, const wxString& aTitle )
     {
@@ -893,7 +913,34 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
         return column;
     };
     for( const auto& stack : st.stacks )
-        columns.push_back( stackColumn( stack, wxString::FromUTF8( stack.name ) ) );
+    {
+        COLUMN column = stackColumn( stack, wxString::FromUTF8( stack.name ) );
+        // Coverlay laminated on any region of this stack is part of its finished build.
+        int64_t lo = 0, hi = 0, added = 0;
+        for( const PLY& p : column.plies ) lo = std::min( lo, p.z ), hi = std::max( hi, p.z + p.m->thickness_nm );
+        for( bool top : { true, false } )
+        {
+            for( const auto& c : st.coverlays )
+            {
+                bool onStack = false;
+                for( const auto& r : st.regions )
+                    if( r.id == c.region_id && r.stack_id == stack.id ) onStack = true;
+                if( !onStack || c.top != top ) continue;
+                BOARD_STRUCTURE_MATERIAL film;
+                film.category = "coverlay";
+                film.material = c.material;
+                film.thickness_nm = c.thickness_nm + c.adhesive_thickness_nm;
+                extraMaterials.push_back( film );
+                column.plies.push_back( { &extraMaterials.back(), top ? hi : lo - film.thickness_nm, -1 } );
+                added += film.thickness_nm;
+                break;
+            }
+        }
+        if( added > 0 )
+            column.subtitle += wxString::Format( wxS( "\n+ coverlay = %.3f mm" ),
+                                                 BOARD_STRUCTURE::StackThicknessMm( stack ) + added * 1e-6 );
+        columns.push_back( column );
+    }
     for( const auto& s : st.stiffeners )
     {
         const BOARD_STRUCTURE_STACK* parent = nullptr;
@@ -924,8 +971,8 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
             column.plies.push_back( { a, lo - s.adhesive_thickness_nm, -1 } );
             column.plies.push_back( { b, lo - s.adhesive_thickness_nm - s.thickness_nm, -1 } );
         }
-        column.subtitle = wxString::Format( wxS( "%s %.2f + %s" ), wxString::FromUTF8( s.material ),
-                                            s.thickness_nm * 1e-6, column.subtitle );
+        column.subtitle = wxString::Format( wxS( "%s\n+ %s %.2f mm" ), column.subtitle,
+                                            wxString::FromUTF8( s.material ).BeforeFirst( ' ' ), s.thickness_nm * 1e-6 );
         columns.push_back( column );
     }
     for( const COLUMN& c : columns )
@@ -933,18 +980,19 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
             zMin = std::min( zMin, p.z ), zMax = std::max( zMax, p.z + p.m->thickness_nm );
     if( columns.empty() || zMax <= zMin ) return;
 
-    const int left = planW + 40, top = 22, bottom = size.y - 34;
-    const int colW = std::max( 40, std::min( 120, ( size.x - left - 70 ) / (int) columns.size() - 12 ) );
+    const int left = planW + 40, top = 22, bottom = size.y - 52;
+    const int colW = std::max( 40, std::min( 110, ( size.x - left - 80 ) / (int) columns.size() - 22 ) );
+    const int colStep = colW + 22;
     const double zs = ( bottom - top ) / double( zMax - zMin );
     auto yOf = [&]( int64_t z ) { return top + KiROUND( ( zMax - z ) * zs ); };
     dc.SetTextForeground( text );
     dc.DrawText( _( "Multi-zone cross-section (shared Z, to scale)" ), left, 4 );
     // Z = 0 datum: the common flex core centre.
     dc.SetPen( wxPen( wxColour( 120, 120, 120 ), 1, wxPENSTYLE_DOT ) );
-    dc.DrawLine( left - 6, yOf( 0 ), left + (int) columns.size() * ( colW + 12 ), yOf( 0 ) );
+    dc.DrawLine( left - 6, yOf( 0 ), left + (int) columns.size() * colStep, yOf( 0 ) );
     for( size_t i = 0; i < columns.size(); ++i )
     {
-        const int x = left + (int) i * ( colW + 12 );
+        const int x = left + (int) i * colStep;
         for( const PLY& p : columns[i].plies )
         {
             const int y1 = yOf( p.z + p.m->thickness_nm ), y2 = yOf( p.z );
@@ -955,11 +1003,16 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
         dc.SetTextForeground( text );
         dc.DrawText( columns[i].title, x, bottom + 3 );
         dc.SetTextForeground( wxColour( 160, 160, 160 ) );
-        dc.DrawText( columns[i].subtitle.Left( colW / 6 + 4 ), x, bottom + 16 );
+        int lineY = bottom + 16;
+        for( const wxString& captionLine : wxSplit( columns[i].subtitle, '\n', '\0' ) )
+        {
+            dc.DrawText( captionLine, x, lineY );
+            lineY += dc.GetCharHeight();
+        }
     }
     // Copper layer names at the right of the last column, aligned to their Z.
     std::set<int> named;
-    const int labelX = left + (int) columns.size() * ( colW + 12 ) - 6;
+    const int labelX = left + (int) columns.size() * colStep - 14;
     dc.SetTextForeground( wxColour( 220, 150, 90 ) );
     for( const COLUMN& c : columns )
         for( const PLY& p : c.plies )
@@ -1070,6 +1123,9 @@ bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
     {
         structure.regions[i].name = m_regionData[i].name.ToUTF8().data();
         structure.regions[i].stack_id = m_regionData[i].stack.ToUTF8().data();
+        for( const BOARD_STRUCTURE_STACK& stack : structure.stacks )
+            if( stack.name == structure.regions[i].stack_id )
+                structure.regions[i].stack_id = stack.id;
         BOARD_STRUCTURE_POLYGON polygon;
         if( parsePolygon( m_regionData[i].geometry, polygon ) ) structure.regions[i].shape.outline = polygon.outline;
     }
@@ -1113,6 +1169,9 @@ bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
     for( size_t i = 0; i < m_bendData.size() && i < structure.bends.size(); ++i )
     {
         structure.bends[i].region_id = m_bendData[i].type.ToUTF8().data();
+        for( const BOARD_STRUCTURE_REGION& region : structure.regions )
+            if( region.name == structure.bends[i].region_id )
+                structure.bends[i].region_id = region.id;
         double angle = 0, radius = 0;
         if( sscanf( m_bendData[i].stack.ToUTF8().data(), "%lf", &angle ) == 1 ) structure.bends[i].angle_degrees = angle;
         if( sscanf( m_bendData[i].geometry.ToUTF8().data(), "%lf", &radius ) == 1 ) structure.bends[i].inner_radius_mm = radius;
@@ -1198,6 +1257,55 @@ void PANEL_SETUP_RIGID_FLEX::LoadRecords( const std::vector<RIGID_FLEX_UI_RECORD
     {
         m_regions->SetReadOnly( row, 1 );
         m_regions->SetReadOnly( row, 4 );
+    }
+
+    // Present ids and raw coordinate strings in readable form.  The records
+    // keep the editable values; outlines are edited with the canvas tools.
+    wxArrayString stackNames;
+    for( const BOARD_STRUCTURE_STACK& stack : m_stagedStructure.stacks )
+        stackNames.Add( wxString::FromUTF8( stack.name ) );
+    for( int row = 0; row < m_regions->GetNumberRows() && row < (int) m_stagedStructure.regions.size(); ++row )
+    {
+        const BOARD_STRUCTURE_REGION& region = m_stagedStructure.regions[row];
+        if( const BOARD_STRUCTURE_STACK* stack = m_stagedStructure.StackForRegion( region ) )
+            m_regions->SetCellValue( row, 2, wxString::FromUTF8( stack->name ) );
+        m_regions->SetCellEditor( row, 2, new wxGridCellChoiceEditor( stackNames ) );
+        m_regions->SetCellValue( row, 3, polygonSummary( region.shape ) );
+        m_regions->SetReadOnly( row, 3 );
+    }
+    auto regionName = [&]( const std::string& aId )
+    {
+        for( const BOARD_STRUCTURE_REGION& region : m_stagedStructure.regions )
+            if( region.id == aId )
+                return wxString::FromUTF8( region.name );
+        return wxString::FromUTF8( aId );
+    };
+    for( int row = 0; row < m_stiffeners->GetNumberRows() && row < (int) m_stagedStructure.stiffeners.size(); ++row )
+    {
+        const BOARD_STRUCTURE_STIFFENER& item = m_stagedStructure.stiffeners[row];
+        m_stiffeners->SetCellValue( row, 3, regionName( item.region_id ) + wxS( " | " ) + polygonSummary( item.shape, false ) );
+        m_stiffeners->SetReadOnly( row, 3 );
+    }
+    for( int row = 0; row < m_coverlays->GetNumberRows() && row < (int) m_stagedStructure.coverlays.size(); ++row )
+    {
+        const BOARD_STRUCTURE_COVERLAY& item = m_stagedStructure.coverlays[row];
+        m_coverlays->SetCellValue( row, 0, wxString::FromUTF8( item.id ) );
+        m_coverlays->SetCellValue( row, 3, wxString::Format( _( "%s | %s, %s" ), regionName( item.region_id ),
+                                                             polygonSummary( item.coverage, false ),
+                                                             item.openings.empty()        ? _( "no openings" )
+                                                             : item.openings.size() == 1 ? _( "1 opening" )
+                                                                                         : wxString::Format( _( "%zu openings" ),
+                                                                                                             item.openings.size() ) ) );
+        m_coverlays->SetReadOnly( row, 0 );
+        m_coverlays->SetReadOnly( row, 3 );
+    }
+    for( int row = 0; row < m_bends->GetNumberRows() && row < (int) m_stagedStructure.bends.size(); ++row )
+        m_bends->SetCellValue( row, 1, regionName( m_stagedStructure.bends[row].region_id ) );
+    for( wxGrid* grid : { m_regions, m_stacks, m_stiffeners, m_coverlays, m_bends } )
+    {
+        grid->AutoSizeColumns( false );
+        for( int col = 0; col < grid->GetNumberCols(); ++col )
+            grid->SetColSize( col, std::max( grid->GetColSize( col ) + 16, 90 ) );
     }
 }
 

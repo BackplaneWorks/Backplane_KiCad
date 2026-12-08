@@ -2873,6 +2873,34 @@ static bool makeFoldedRegionSolids( std::vector<TopoDS_Shape>& aShapes,
                                RPT_SEVERITY_ERROR );
         return false;
     }
+    // Fuse the facet prisms of this section and merge coplanar faces so rigid
+    // islands and flat flex reach mechanical CAD as clean planar solids rather
+    // than triangle soups.  Any failure keeps the individually valid prisms.
+    if( generated.size() > 1 )
+    {
+        NULL_REPORTER quiet;
+        TopoDS_Shape  fused;
+
+        try
+        {
+            if( fuseShapes( generated, fused, &quiet ) && !fused.IsNull()
+                && BRepCheck_Analyzer( fused, true ).IsValid() )
+            {
+                std::vector<TopoDS_Shape> solids;
+
+                for( TopExp_Explorer exp( fused, TopAbs_SOLID ); exp.More(); exp.Next() )
+                    solids.push_back( exp.Current() );
+
+                if( !solids.empty() )
+                    generated = std::move( solids );
+            }
+        }
+        catch( const Standard_Failure& )
+        {
+            // keep the unfused prisms
+        }
+    }
+
     aShapes.insert( aShapes.end(), generated.begin(), generated.end() );
     return true;
 }
@@ -3069,6 +3097,8 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
         // Regional solids preserve local flex/rigid construction and make
         // stiffeners visible to every OCC output.  The flat electrical
         // artwork is still emitted through the normal paths below.
+        m_boardOutlineRoles.assign( m_board_outlines.size(), STRUCTURE_SOLID::RIGID );
+
         for( const BOARD_STRUCTURE_REGION& region : m_structure->regions )
         {
             SHAPE_POLY_SET poly;
@@ -3122,6 +3152,14 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                     ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, thickness, regionalBoardZ,
                                                aOrigin, foldThickness, foldDatumZ, m_reporter )
                     : MakeShapes( m_board_outlines, poly, false, thickness, regionalBoardZ, aOrigin );
+
+            {
+                const BOARD_STRUCTURE_STACK* regionStack = m_structure->StackForRegion( region );
+                m_boardOutlineRoles.resize( m_board_outlines.size(),
+                                            regionStack && regionStack->kind == BOARD_STRUCTURE_STACK_KIND::FLEX
+                                                    ? STRUCTURE_SOLID::FLEX
+                                                    : STRUCTURE_SOLID::RIGID );
+            }
 
             if( !made )
             {
@@ -3192,6 +3230,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                                                   aOrigin, foldThickness, foldDatumZ, m_reporter )
                         : MakeShapes( m_board_outlines, poly, false, adhesive,
                                       adhesiveZ, aOrigin );
+                m_boardOutlineRoles.resize( m_board_outlines.size(), STRUCTURE_SOLID::ADHESIVE );
                 if( !adhesiveMade )
                 {
                     structureGeometryValid = false;
@@ -3203,6 +3242,8 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                     : m_folded
                     ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, t, foldedZ, aOrigin, foldThickness, foldDatumZ, m_reporter )
                     : MakeShapes( m_board_outlines, poly, false, signedThickness, z, aOrigin );
+
+            m_boardOutlineRoles.resize( m_board_outlines.size(), STRUCTURE_SOLID::STIFFENER );
 
             if( !made )
             {
@@ -3294,6 +3335,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                         ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, adhesive,
                                                   adhesiveZ, aOrigin, foldThickness, foldDatumZ, m_reporter )
                         : MakeShapes( m_board_outlines, poly, false, adhesive, adhesiveZ, aOrigin );
+                m_boardOutlineRoles.resize( m_board_outlines.size(), STRUCTURE_SOLID::ADHESIVE );
                 if( !made )
                 {
                     structureGeometryValid = false;
@@ -3313,6 +3355,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                         : MakeShapes( m_board_outlines, poly, false, coverlay.top ? coverlayThickness
                                                                                     : -coverlayThickness,
                                       coverlay.top ? coverlayZ : coverlayZ + coverlayThickness, aOrigin );
+                m_boardOutlineRoles.resize( m_board_outlines.size(), STRUCTURE_SOLID::COVERLAY );
                 if( !made )
                 {
                     structureGeometryValid = false;
@@ -3810,7 +3853,54 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
     pushToAssembly( m_board_back_mask, back_mask_mat, "soldermask", true, "Bottom Soldermask" );
 
     if( aPushBoardBody )
-        pushToAssembly( m_board_outlines, board_mat, "PCB", false, "Body" );
+    {
+        const bool structured = m_boardOutlineRoles.size() == m_board_outlines.size()
+                                && std::any_of( m_boardOutlineRoles.begin(), m_boardOutlineRoles.end(),
+                                                []( STRUCTURE_SOLID r ) { return r != STRUCTURE_SOLID::RIGID; } );
+
+        if( !structured )
+        {
+            pushToAssembly( m_board_outlines, board_mat, "PCB", false, "Body" );
+        }
+        else
+        {
+            // Rigid-flex construction: one coloured part per role so mechanical
+            // CAD can tell the polyimide flex from rigid laminate and stiffeners.
+            struct ROLE_PART
+            {
+                STRUCTURE_SOLID    role;
+                const char*        name;
+                const char*        nice;
+                Quantity_ColorRGBA color;
+            };
+            const ROLE_PART parts[] = {
+                { STRUCTURE_SOLID::RIGID, "PCB", "Rigid laminate", board_color },
+                { STRUCTURE_SOLID::FLEX, "Flex", "Flex polyimide", Quantity_ColorRGBA( 0.85f, 0.55f, 0.15f, 1.0f ) },
+                { STRUCTURE_SOLID::STIFFENER, "Stiffener", "Stiffener", Quantity_ColorRGBA( 0.62f, 0.64f, 0.68f, 1.0f ) },
+                { STRUCTURE_SOLID::ADHESIVE, "Adhesive", "Adhesive", Quantity_ColorRGBA( 0.95f, 0.90f, 0.60f, 1.0f ) },
+                { STRUCTURE_SOLID::COVERLAY, "Coverlay", "Coverlay", Quantity_ColorRGBA( 0.95f, 0.70f, 0.10f, 1.0f ) },
+            };
+
+            for( const ROLE_PART& part : parts )
+            {
+                std::vector<TopoDS_Shape> shapes;
+
+                for( size_t i = 0; i < m_board_outlines.size(); ++i )
+                {
+                    if( m_boardOutlineRoles[i] == part.role )
+                        shapes.push_back( m_board_outlines[i] );
+                }
+
+                if( shapes.empty() )
+                    continue;
+
+                TDF_Label mat = part.role == STRUCTURE_SOLID::RIGID
+                                        ? board_mat
+                                        : makeMaterial( part.name, part.color, 0.0, 0.7 );
+                pushToAssembly( shapes, mat, part.name, false, part.nice );
+            }
+        }
+    }
 
     Quantity_ColorRGBA pinClr( Quantity_Color( 0.75, 0.75, 0.75, Quantity_TOC_RGB ), 1.0 );
     TDF_Label          pin_mat = makeMaterial( "extruded_pin", pinClr, 0.6, 0.3 );

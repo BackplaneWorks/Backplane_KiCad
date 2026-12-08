@@ -961,6 +961,12 @@ void APPEARANCE_CONTROLS_3D::updateFoldControls()
     const bool enabled = m_cbFoldedView->IsEnabled() && m_cbFoldedView->GetValue();
     m_foldSlider->Enable( enabled );
     m_foldLabel->Enable( enabled );
+
+    // The scene rebuild that follows blocks the event loop; repaint the
+    // scrubber now so its thumb always matches the label.
+    m_foldSlider->Refresh();
+    m_foldSlider->Update();
+    m_foldLabel->Refresh();
 }
 
 

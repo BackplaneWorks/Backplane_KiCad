@@ -342,6 +342,52 @@ BOOST_AUTO_TEST_CASE( CoverlayWithoutOpeningFlagsPads )
 }
 
 
+BOOST_AUTO_TEST_CASE( CoverlayCheckUsesRegionCopperLayer )
+{
+    // Inner-layer flex core: the top coverlay faces In1.Cu, not F.Cu.
+    BOARD board;
+    board.SetCopperLayerCount( 4 );
+    BOARD_STRUCTURE s = simpleFlex();
+    s.stacks[0].copper_layers = { In1_Cu, In2_Cu };
+    s.stacks[0].layers = { { "cu-top", In1_Cu, 50000 }, { "pi", -1, -50000 }, { "cu-bot", In2_Cu, -68000 } };
+    BOARD_STRUCTURE_COVERLAY coverlay;
+    coverlay.id = "cvl";
+    coverlay.region_id = "r";
+    coverlay.top = true;
+    coverlay.material = "Polyimide";
+    coverlay.thickness_nm = 25000;
+    coverlay.coverage = s.regions[0].shape;
+    s.coverlays.push_back( coverlay );
+    BOOST_REQUIRE( s.Validate().IsValid() );
+    board.GetBoardStructure() = s;
+
+    const VECTOR2I corners[] = { { 0, 0 }, { 50000000, 0 }, { 50000000, 10000000 }, { 0, 10000000 } };
+    for( int i = 0; i < 4; ++i )
+    {
+        PCB_SHAPE* edge = new PCB_SHAPE( &board, SHAPE_T::SEGMENT );
+        edge->SetStart( corners[i] );
+        edge->SetEnd( corners[( i + 1 ) % 4] );
+        edge->SetLayer( Edge_Cuts );
+        edge->SetWidth( 50000 );
+        board.Add( edge );
+    }
+
+    FOOTPRINT* fp = new FOOTPRINT( &board );
+    fp->SetReference( "J10" );
+    PAD* pad = new PAD( fp );
+    pad->SetAttribute( PAD_ATTRIB::SMD );
+    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( 1000000, 1000000 ) );
+    pad->SetLayerSet( LSET( { In1_Cu } ) );
+    pad->SetNumber( "1" );
+    fp->Add( pad );
+    fp->SetPosition( VECTOR2I( 25000000, 5000000 ) );
+    board.Add( fp );
+
+    BOOST_CHECK_GE( runFlexDrc( board )[DRCE_FLEX_COVERLAY_OPENING], 1 );
+}
+
+
 BOOST_AUTO_TEST_CASE( RigidBoardHasNoFlexViolations )
 {
     // A plain rigid board without a companion is untouched by the provider.
@@ -359,9 +405,23 @@ BOOST_AUTO_TEST_CASE( GerberX2ConstructionLayers )
     std::unique_ptr<BOARD> board = loadWithCompanion( FIXTURE );
     KI_TEST::SCOPED_TEMP_DIR dir( wxS( "flex_gbr" ) );
     NULL_REPORTER reporter;
+    const std::string base = "rigid_flex_fixture";
+    {
+        // A Gerber job file from the copper plot of the same export.
+        std::ofstream job( dir.Path() / ( base + "-job.gbrjob" ) );
+        job << R"({"Header":{"GenerationSoftware":{"Vendor":"KiCad"}},"FilesAttributes":)"
+            << R"([{"Path":"rigid_flex_fixture-F_Cu.gtl","FileFunction":"Copper,L1,Top","FilePolarity":"Positive"}]})";
+    }
     BOOST_REQUIRE( ExportBoardStructureFabrication( *board, wxString( dir.Path().string() ), { 0, 0 }, reporter ) );
 
-    const std::string base = "rigid_flex_fixture";
+    nlohmann::json job = nlohmann::json::parse( readFile( dir.Path() / ( base + "-job.gbrjob" ) ) );
+    std::map<std::string, std::string> jobFunctions;
+    for( const auto& entry : job["FilesAttributes"] )
+        jobFunctions[entry["Path"].get<std::string>()] = entry["FileFunction"].get<std::string>();
+    BOOST_CHECK_EQUAL( jobFunctions["rigid_flex_fixture-F_Cu.gtl"], "Copper,L1,Top" );
+    BOOST_CHECK_EQUAL( jobFunctions["rigid_flex_fixture-Flex_Coverlay_Top.gbr"], "Other,Coverlay-Top" );
+    BOOST_CHECK_EQUAL( jobFunctions["rigid_flex_fixture-Flex_Fab_Notes.gbr"], "FabricationDrawing" );
+    BOOST_CHECK_EQUAL( job["FilesAttributes"].size(), 15u );
     const std::map<std::string, std::string> expected = {
         { "-Flex_Coverlay_Top.gbr", "%TF.FileFunction,Other,Coverlay-Top*%" },
         { "-Flex_Coverlay_Bot.gbr", "%TF.FileFunction,Other,Coverlay-Bot*%" },

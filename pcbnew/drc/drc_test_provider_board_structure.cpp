@@ -386,7 +386,30 @@ bool DRC_TEST_PROVIDER_BOARD_STRUCTURE::Run()
         SHAPE_POLY_SET film = polygon( coverlay.coverage );
         for( const auto& opening : coverlay.openings )
             film.BooleanSubtract( polygon( opening ) );
-        const PCB_LAYER_ID copper = coverlay.top ? F_Cu : B_Cu;
+        // The coverlay faces the outermost copper of its region's sub-stack on
+        // that side (In1.Cu on an inner-layer flex core, F.Cu on a flex-only board).
+        PCB_LAYER_ID copper = coverlay.top ? F_Cu : B_Cu;
+        for( const auto& region : structure.regions )
+        {
+            if( region.id != coverlay.region_id )
+                continue;
+            if( const BOARD_STRUCTURE_STACK* stack = structure.StackForRegion( region ) )
+            {
+                int64_t best = 0;
+                bool    found = false;
+                for( const auto& layer : stack->layers )
+                {
+                    if( layer.global_copper_layer < 0 )
+                        continue;
+                    if( !found || ( coverlay.top ? layer.z_offset_nm > best : layer.z_offset_nm < best ) )
+                    {
+                        best = layer.z_offset_nm;
+                        copper = static_cast<PCB_LAYER_ID>( layer.global_copper_layer );
+                        found = true;
+                    }
+                }
+            }
+        }
         for( FOOTPRINT* fp : board->Footprints() )
         {
             for( PAD* pad : fp->Pads() )

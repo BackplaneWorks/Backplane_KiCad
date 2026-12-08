@@ -106,7 +106,7 @@ BENDS = [
      "inner_radius_mm": 1.0, "neutral_axis_offset_mm": -1, "moving_side_left": True, "sequence": 2},
 ]
 
-FINGERS_Y = [12.5, 13.5, 14.5, 15.5, 16.5, 17.5]
+FINGERS_Y = [14.5, 15.5, 16.5, 17.5]
 
 COVERLAYS = [
     {"id": "CVL-bridge-top", "region_id": "bridge", "coverage": rect(30, 10, 60, 20), "openings": [],
@@ -116,7 +116,7 @@ COVERLAYS = [
      "material": "Polyimide coverlay Pyralux LF0110 1 mil", "adhesive": "Acrylic", "thickness_nm": 25000,
      "adhesive_thickness_nm": 25000, "top": False, "registration_tolerance_nm": 75000},
     {"id": "CVL-tail-top", "region_id": "tail", "coverage": rect(90, 11, 125, 19),
-     "openings": [rect(118.5, 12.0, 125, 18.0)],
+     "openings": [rect(118.5, 13.5, 125, 18.5)],
      "material": "Polyimide coverlay Pyralux LF0110 1 mil", "adhesive": "Acrylic", "thickness_nm": 25000,
      "adhesive_thickness_nm": 25000, "top": True, "registration_tolerance_nm": 75000},
     {"id": "CVL-tail-bot", "region_id": "tail", "coverage": rect(90, 11, 125, 19), "openings": [],
@@ -132,14 +132,14 @@ STIFFENERS = [
      "support_targets": []},
     # DRC TEST 5: polyimide label stiffener placed too close to bend B1.
     {"id": "STF-PI-LABEL", "region_id": "bridge", "shape": rect(35.0, 11, 42, 19),
-     "material": "Polyimide 0.125 mm", "adhesive": "Acrylic", "thickness_nm": 125000,
+     "material": "Polyimide (Kapton HN)", "adhesive": "Acrylic", "thickness_nm": 125000,
      "min_thickness_nm": 115000, "max_thickness_nm": 135000, "adhesive_thickness_nm": 25000, "top": True,
      "role": "Marking label", "support_targets": []},
 ]
 
 FILMS = [
     {"id": "PSA-B", "region_id": "rigid_b", "kind": "psa", "shape": rect(62, 2, 88, 28),
-     "material": "3M 467MP 200MP", "thickness_nm": 50000, "top": False},
+     "material": "3M 467MP", "thickness_nm": 50000, "top": False},
     {"id": "EMI-bridge", "region_id": "bridge", "kind": "emi_shield", "shape": rect(43, 10.5, 48, 19.5),
      "material": "Tatsuta SF-PC5600", "thickness_nm": 18000, "top": True, "ground_net": "GND"},
 ]
@@ -225,7 +225,6 @@ def make(out: Path):
     j1 = place(board, "Connector_PinHeader_2.54mm", "PinHeader_1x04_P2.54mm_Vertical", "J1", "PWR_I2C",
                5, 11.2)
     u1 = place(board, "Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm", "U1", "PCA9306", 18, 15)
-    c1 = place(board, "Capacitor_SMD", "C_0603_1608Metric", "C1", "100n", 18, 8.5)
     # Rigid B: sensor + decoupling + transition test pad
     u2 = place(board, "Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm", "U2", "TMP117", 74, 15)
     c2 = place(board, "Capacitor_SMD", "C_0603_1608Metric", "C2", "100n", 74, 8.5)
@@ -234,7 +233,6 @@ def make(out: Path):
     for fp, mapping in ((j1, {"1": "VCC", "2": "GND", "3": "SDA_A", "4": "SCL_A"}),
                         (u1, {"4": "GND", "8": "SDA", "7": "SCL", "6": "IRQ", "5": "VCC", "1": "RST", "2": "SDA_A",
                                "3": "SCL_A"}),
-                        (c1, {"1": "VCC", "2": "GND"}),
                         (u2, {"1": "SDA", "2": "SCL", "3": "IRQ", "4": "VCC", "8": "D0", "7": "D1",
                               "6": "D2", "5": "D3"}),
                         (c2, {"1": "VCC", "2": "GND"}), (tp1, {"1": "TP"})):
@@ -269,10 +267,23 @@ def make(out: Path):
     fanout(u2, [("1", 12.0), ("2", 13.5), ("3", 15.0), ("4", 16.5)], 69.5, 63.0, -1)
     fanout(u2, [("8", 14.5), ("7", 15.5), ("6", 16.5), ("5", 17.5)], 78.5, 87.0, 1)
 
-    # Tail: ZIF fingers on In1 exposed by the top coverlay opening, 1.0 mm pitch.
-    for name, y in zip(["VCC", "GND", "D0", "D1", "D2", "D3"], FINGERS_Y):
+    # Power and ground on B.Cu of the rigid islands, joined through the bridge.
+    track(board, nets["VCC"], B_CU, [(5, 11.2), (6.5, 9.7), (24, 9.7), (24, 16.5), (27.5, 16.5)], 0.3)
+    via(board, nets["GND"], 15.525, 18.4)
+    track(board, nets["GND"], B_CU, [(5, 13.74), (7.5, 13.74), (12.16, 18.4), (15.525, 18.4)], 0.3)
+    track(board, nets["GND"], B_CU, [(15.525, 18.4), (27.1, 18.4), (27.5, 18.0)], 0.3)
+    track(board, nets["GND"], F_CU, [(15.525, 18.4), (15.525, 16.905)], 0.3)
+    via(board, nets["GND"], 75.8, 10.0)
+    track(board, nets["GND"], B_CU, [(63, 18), (64, 19), (80, 19), (80, 10), (75.8, 10)], 0.3)
+    track(board, nets["GND"], F_CU, [(75.8, 10), (75.8, 8.5), (74.775, 8.5)], 0.3)
+    via(board, nets["VCC"], 72.3, 7.3)
+    track(board, nets["VCC"], F_CU, [(73.225, 8.5), (73.225, 7.3), (72.3, 7.3)], 0.3)
+    track(board, nets["VCC"], B_CU, [(72.3, 7.3), (66.5, 7.3), (66.5, 16.5), (63, 16.5)], 0.3)
+
+    # Tail: ZIF fingers on In1 exposed by the top coverlay window, 1.0 mm pitch.
+    for name, y in zip(["D0", "D1", "D2", "D3"], FINGERS_Y):
         via(board, nets[name], 87.0, y)
-        track(board, nets[name], IN1_CU, [(87.0, y), (124.3, y)], 0.25)
+        track(board, nets[name], IN1_CU, [(87.0, y), (119.0, y)], 0.25)
         track(board, nets[name], IN1_CU, [(119.0, y), (124.3, y)], 0.6)
 
     # DRC TEST 1: buried In1-In2 via inside bend B2's keepout, with a stub (also no teardrop).

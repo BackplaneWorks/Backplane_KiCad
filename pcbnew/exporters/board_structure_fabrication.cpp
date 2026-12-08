@@ -34,6 +34,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <set>
 
 namespace
 {
@@ -474,7 +475,16 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
                            if( stack )
                                label += wxString::Format( wxS( " [%s %s mm]" ), wxString::FromUTF8( stack->name ),
                                                           Mm( BOARD_STRUCTURE::StackThicknessMm( *stack ) ) );
-                           PlotLabel( p, Centroid( region.shape.outline ), label, 1.0, GR_TEXT_H_ALIGN_CENTER );
+                           // Narrow flex regions are labelled just outside their
+                           // upper edge so the text never overprints bend lines.
+                           BOX2I box( region.shape.outline.front(), VECTOR2I( 0, 0 ) );
+                           for( const VECTOR2I& pt : region.shape.outline )
+                               box.Merge( pt );
+                           const bool flexRegion = stack && stack->kind == BOARD_STRUCTURE_STACK_KIND::FLEX;
+                           PlotLabel( p,
+                                      flexRegion ? VECTOR2I( box.Centre().x, box.GetTop() - pcbIUScale.mmToIU( 1.0 ) )
+                                                 : Centroid( region.shape.outline ),
+                                      label, 1.0, GR_TEXT_H_ALIGN_CENTER );
                        }
                        for( const auto& bend : structure.bends )
                        {
@@ -499,8 +509,8 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
                            const VECTOR2D outward = axisLength > 0 ? -axis / axisLength : VECTOR2D( 0, 1 );
                            const VECTOR2I anchor = bend.start + VECTOR2I( outward * pcbIUScale.mmToIU( 1.5 ) );
                            PlotLabel( p, anchor,
-                                      wxString::Format( wxS( "B%d %s: %s deg R%s" ), bend.sequence,
-                                                        wxString::FromUTF8( bend.id ),
+                                      wxString::Format( wxS( "%s (#%d): %s deg R%s" ), wxString::FromUTF8( bend.id ),
+                                                        bend.sequence,
                                                         wxString::FromCDouble( bend.angle_degrees, 1 ),
                                                         Mm( bend.inner_radius_mm, 2 ) ),
                                       0.8, GR_TEXT_H_ALIGN_CENTER );
@@ -556,11 +566,14 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
     {
         line( _( "COVERLAY" ), true );
         for( const auto& c : structure.coverlays )
-            line( wxString::Format( wxS( "  %s %s: %s %s mm + %s %s mm, %zu openings, registration +/-%s mm" ),
+            line( wxString::Format( wxS( "  %s %s: %s %s mm + %s %s mm, %s, registration +/-%s mm" ),
                                     wxString::FromUTF8( c.id ), c.top ? wxS( "TOP" ) : wxS( "BOT" ),
                                     wxString::FromUTF8( c.material ), Mm( c.thickness_nm ),
                                     wxString::FromUTF8( c.adhesive ), Mm( c.adhesive_thickness_nm ),
-                                    c.openings.size(), Mm( c.registration_tolerance_nm ) ) );
+                                    c.openings.empty()        ? wxString( wxS( "no openings" ) )
+                                    : c.openings.size() == 1 ? wxString( wxS( "1 opening" ) )
+                                                             : wxString::Format( wxS( "%zu openings" ), c.openings.size() ),
+                                    Mm( c.registration_tolerance_nm ) ) );
         line( wxEmptyString );
     }
     if( !structure.stiffeners.empty() )
@@ -637,8 +650,54 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
                            PlotLabel( p, Centroid( region.shape.outline ),
                                       wxString::Format( wxS( "Z%zu" ), i + 1 ), 1.5, GR_TEXT_H_ALIGN_CENTER );
                        }
-                       for( const auto& bend : structure.bends )
+                       // Construction key: stiffeners (dashed), coverlay windows
+                       // (hatched outline) and bend lines dimensioned from the
+                       // board's left datum.
+                       for( const auto& stiffener : structure.stiffeners )
+                       {
+                           const auto& ring = stiffener.shape.outline;
+                           for( size_t k = 0; k < ring.size(); ++k )
+                               PlotDashed( p, ring[k], ring[( k + 1 ) % ring.size()], thin );
+                           PlotLabel( p, Centroid( ring ) + VECTOR2I( 0, pcbIUScale.mmToIU( 1.6 ) ),
+                                      wxString::FromUTF8( stiffener.id ), 0.8, GR_TEXT_H_ALIGN_CENTER );
+                       }
+                       for( const auto& coverlay : structure.coverlays )
+                       {
+                           for( const auto& opening : coverlay.openings )
+                           {
+                               PlotOutline( p, opening.outline, thin );
+                               BOX2I box( opening.outline.front(), VECTOR2I( 0, 0 ) );
+                               for( const VECTOR2I& pt : opening.outline )
+                                   box.Merge( pt );
+                               for( int x = box.GetLeft(); x < box.GetRight(); x += pcbIUScale.mmToIU( 0.8 ) )
+                                   p.ThickSegment( VECTOR2I( x, box.GetTop() ), VECTOR2I( x, box.GetBottom() ),
+                                                   pcbIUScale.mmToIU( 0.05 ), nullptr );
+                               PlotLabel( p, VECTOR2I( box.Centre().x, box.GetTop() - pcbIUScale.mmToIU( 1.0 ) ),
+                                          wxString::Format( wxS( "CVL WINDOW %s" ), coverlay.top ? wxS( "TOP" ) : wxS( "BOT" ) ),
+                                          0.8, GR_TEXT_H_ALIGN_CENTER );
+                           }
+                       }
+                       const int datumX = bbox.GetLeft();
+                       for( size_t i = 0; i < structure.bends.size(); ++i )
+                       {
+                           const auto& bend = structure.bends[i];
                            PlotDashed( p, bend.start, bend.end, thin );
+                           const VECTOR2I low( bend.start.x, std::max( bend.start.y, bend.end.y ) );
+                           const int      dimY = bbox.GetBottom() + pcbIUScale.mmToIU( 3.0 + 2.5 * i );
+                           // Extension line and dimension from the left datum.
+                           p.ThickSegment( low, VECTOR2I( low.x, dimY + pcbIUScale.mmToIU( 0.5 ) ), thin, nullptr );
+                           p.ThickSegment( VECTOR2I( datumX, dimY ), VECTOR2I( low.x, dimY ), thin, nullptr );
+                           PlotLabel( p, VECTOR2I( ( datumX + low.x ) / 2, dimY - pcbIUScale.mmToIU( 0.8 ) ),
+                                      wxString::Format( wxS( "%s: %s mm, %s deg, R%s" ), wxString::FromUTF8( bend.id ),
+                                                        Mm( ( low.x - datumX ) * 1e-6 ),
+                                                        wxString::FromCDouble( bend.angle_degrees, 1 ),
+                                                        Mm( bend.inner_radius_mm, 2 ) ),
+                                      0.9, GR_TEXT_H_ALIGN_CENTER );
+                       }
+                       if( !structure.bends.empty() )
+                           p.ThickSegment( VECTOR2I( datumX, bbox.GetBottom() ),
+                                           VECTOR2I( datumX, bbox.GetBottom() + pcbIUScale.mmToIU( 3.5 + 2.5 * structure.bends.size() ) ),
+                                           thin, nullptr );
                        int y = tableOrigin.y;
                        int maxWidthChars = 0;
                        for( const auto& text : lines )
@@ -696,6 +755,46 @@ bool ExportBoardStructureFabrication( BOARD& board, const wxString& directory,
     if( !WriteText( wxFileName( directory, "board-construction.json" ).GetFullPath(),
                     manifest.dump( 2 ) + "\n" ) )
         return false;
+
+    // Register the construction layers in the Gerber job file written by the
+    // same export, so job-file driven CAM imports them with their functions.
+    const wxString jobPath = wxFileName( directory, base + wxS( "-job.gbrjob" ) ).GetFullPath();
+    if( wxFileName::FileExists( jobPath ) )
+    {
+        try
+        {
+            wxFile in( jobPath );
+            wxString text;
+            if( in.IsOpened() && in.ReadAll( &text ) )
+            {
+                nlohmann::ordered_json job = nlohmann::ordered_json::parse( text.ToStdString() );
+                nlohmann::ordered_json& attrs = job["FilesAttributes"];
+                if( !attrs.is_array() )
+                    attrs = nlohmann::ordered_json::array();
+                std::set<std::string> known;
+                for( const auto& entry : attrs )
+                    known.insert( entry.value( "Path", "" ) );
+                for( const auto& file : manifest["files"] )
+                {
+                    const std::string path = file["path"].get<std::string>();
+                    if( known.count( path ) )
+                        continue;
+                    attrs.push_back( { { "Path", path },
+                                       { "FileFunction", file["file_function"].get<std::string>() },
+                                       { "FilePolarity", "Positive" } } );
+                }
+                in.Close();
+                if( !WriteText( jobPath, job.dump( 2 ) + "\n" ) )
+                    return false;
+            }
+        }
+        catch( const std::exception& error )
+        {
+            reporter.Report( wxString::Format( _( "Gerber job file %s not updated: %s" ), jobPath,
+                                               wxString::FromUTF8( error.what() ) ),
+                             RPT_SEVERITY_WARNING );
+        }
+    }
     reporter.Report( wxString::Format( _( "Exported %zu rigid-flex construction Gerber X2 files and manifest" ),
                                        manifest["files"].size() ),
                      RPT_SEVERITY_INFO );

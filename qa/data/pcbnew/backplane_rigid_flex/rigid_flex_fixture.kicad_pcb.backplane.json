@@ -383,7 +383,7 @@
               ],
               "holes": []
             },
-            "material": "Polyimide 0.125 mm",
+            "material": "Polyimide (Kapton HN)",
             "adhesive": "Acrylic",
             "thickness_nm": 125000,
             "min_thickness_nm": 115000,
@@ -488,19 +488,19 @@
                 "outline": [
                   [
                     178500000,
-                    82000000
+                    83500000
                   ],
                   [
                     185000000,
-                    82000000
+                    83500000
                   ],
                   [
                     185000000,
-                    88000000
+                    88500000
                   ],
                   [
                     178500000,
-                    88000000
+                    88500000
                   ]
                 ],
                 "holes": []
@@ -608,7 +608,7 @@
               ],
               "holes": []
             },
-            "material": "3M 467MP 200MP",
+            "material": "3M 467MP",
             "thickness_nm": 50000,
             "top": false
           },

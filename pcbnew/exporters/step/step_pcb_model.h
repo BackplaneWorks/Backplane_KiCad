@@ -451,6 +451,11 @@ private:
     // Main outlines (more than one board)
     std::vector<TopoDS_Shape> m_board_outlines;
 
+    /// Construction role of each m_board_outlines entry when a rigid-flex
+    /// structure is exported, so each role gets its own STEP part and colour.
+    enum class STRUCTURE_SOLID { RIGID, FLEX, STIFFENER, ADHESIVE, COVERLAY };
+    std::vector<STRUCTURE_SOLID> m_boardOutlineRoles;
+
     // Copper items. Key is netname.
     std::map<wxString, std::vector<TopoDS_Shape>> m_board_copper;
     std::map<wxString, std::vector<TopoDS_Shape>> m_board_copper_pads;
