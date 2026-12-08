@@ -81,6 +81,11 @@ struct ODB_LAYER_NAME
     std::optional<DRILL_SPAN>         m_drillSpan;
     // F_Cu or B_Cu for a component row, which has no board layer of its own
     PCB_LAYER_ID                      m_componentSide = PCB_LAYER_ID::UNDEFINED_LAYER;
+    // Rigid-flex construction layer key ("coverlay:top", "stiffener:bottom",
+    // "area:flex", ...) for ODB_LAYER_ROLE::STRUCTURE rows
+    std::string                       m_structureKey;
+    // Matrix layer UID, used to reference the layer from the zones file
+    uint32_t                          m_uid = 0;
 };
 
 class ODB_MATRIX_ENTITY : public ODB_ENTITY_BASE
@@ -132,6 +137,8 @@ public:
     void AddRoutMatrixLayer();
     void AddAuxilliaryMatrixLayer();
     void AddCOMPMatrixLayer( PCB_LAYER_ID aCompSide );
+    void AddStructureMatrixLayers( bool aTop );
+    void AddStructureAreaLayers();
 
     void EnsureUniqueLayerNames();
 
@@ -193,6 +200,7 @@ public:
     void         GenerateEdaFiles( ODB_TREE_WRITER& writer );
     void         GenerateNetlistsFiles( ODB_TREE_WRITER& writer );
     void         GenerateProfileFile( ODB_TREE_WRITER& writer );
+    void         GenerateZonesFile( ODB_TREE_WRITER& writer );
     void         GenerateStepHeaderFile( ODB_TREE_WRITER& writer );
     void         GenerateAttrListFile( ODB_TREE_WRITER& writer );
 
@@ -224,6 +232,7 @@ public:
     void                       InitDrillData();
     void                       InitRoutData();
     void                       InitAuxilliaryData();
+    void                       InitStructureData();
 
     ODB_COMPONENT& InitComponentData( const FOOTPRINT* aFp, const EDA_DATA::PACKAGE& aPkg );
 

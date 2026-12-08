@@ -32,6 +32,8 @@
 
 
 class BITMAP_TOGGLE;
+class wxSlider;
+class wxStaticText;
 class COLOR_SWATCH;
 class EDA_3D_VIEWER_FRAME;
 class ROW_ICON_PROVIDER;
@@ -161,6 +163,9 @@ private:
 
     void syncLayerPresetSelection();
 
+    /// Refresh the fold percentage label and enable state of the fold scrubber.
+    void updateFoldControls();
+
     void rebuildViewportsWidget();
 
     void onColorSwatchChanged( COLOR_SWATCH* aSwatch );
@@ -202,6 +207,8 @@ private:
     wxCheckBox*                    m_cbUseBoardEditorCopperColors;
     wxCheckBox*                    m_cbConstructionView;
     wxCheckBox*                    m_cbFoldedView;
+    wxStaticText*                  m_foldLabel = nullptr;
+    wxSlider*                      m_foldSlider = nullptr;
     /// A timer used to rate-limit redraws when UI controls change.
     wxTimer m_redrawTriggerTimer;
 };

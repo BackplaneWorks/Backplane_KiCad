@@ -234,6 +234,9 @@ public:
     void SetExtraPadThickness( bool aValue );
     void SetBoardStructure( const BOARD_STRUCTURE* aStructure ) { m_structure = aStructure; }
     void SetFolded( bool aFolded ) { m_folded = aFolded; }
+
+    /// Fraction (0..1) of every bend's target angle applied in a folded export.
+    void SetFoldFraction( double aFraction ) { m_foldFraction = aFraction; }
     void SetFoldOrigin( const VECTOR2D& aOrigin ) { m_foldOrigin = aOrigin; }
 
     // Set the max distance (in mm) to consider 2 points have the same coordinates
@@ -415,6 +418,7 @@ private:
     bool                            m_hasPCB;           // set true if CreatePCB() has been invoked
     const BOARD_STRUCTURE*          m_structure = nullptr;
     bool                            m_folded = false;
+    double                          m_foldFraction = 1.0;
     VECTOR2D                        m_foldOrigin;
     bool                            m_simplifyShapes;   // convert parts of outlines to arcs where possible
     bool                            m_fuseShapes;       // fuse geometry together
@@ -446,6 +450,11 @@ private:
 
     // Main outlines (more than one board)
     std::vector<TopoDS_Shape> m_board_outlines;
+
+    /// Construction role of each m_board_outlines entry when a rigid-flex
+    /// structure is exported, so each role gets its own STEP part and colour.
+    enum class STRUCTURE_SOLID { RIGID, FLEX, STIFFENER, ADHESIVE, COVERLAY };
+    std::vector<STRUCTURE_SOLID> m_boardOutlineRoles;
 
     // Copper items. Key is netname.
     std::map<wxString, std::vector<TopoDS_Shape>> m_board_copper;

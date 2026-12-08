@@ -1977,8 +1977,14 @@ wxXmlNode* PCB_IO_IPC2581::generateEcadSection()
     if( included( IPC2581::SECTION::MISC_FAB ) )
         generateAuxilliaryLayers( cadDataNode );
 
+    if( structureIncluded() )
+        generateStructureLayers( cadDataNode );
+
     if( included( IPC2581::SECTION::STACKUP ) )
         generateStackup( cadDataNode );
+
+    if( structureIncluded() )
+        generateStructureStackups( cadDataNode );
 
     generateStepSection( cadDataNode );
 
@@ -2135,6 +2141,9 @@ void PCB_IO_IPC2581::addCadHeader( wxXmlNode* aEcadNode )
 
     if( included( IPC2581::SECTION::STACKUP ) || included( IPC2581::SECTION::DIELECTRIC ) )
         generateCadSpecs( cadHeaderNode );
+
+    if( structureIncluded() )
+        generateStructureSpecs( cadHeaderNode );
 }
 
 
@@ -2597,6 +2606,12 @@ void PCB_IO_IPC2581::generateStepSection( wxXmlNode* aCadNode )
     generateLayerFeatures( stepNode );
     generateLayerSetDrill( stepNode );
     generateLayerSetAuxilliary( stepNode );
+
+    if( structureIncluded() )
+    {
+        generateStructureFeatures( stepNode );
+        generateStructureZones( stepNode );
+    }
 }
 
 
@@ -4661,6 +4676,8 @@ void PCB_IO_IPC2581::SaveBoard( const wxString& aFileName, BOARD& aBoard,
     m_post_machining_specs.clear();
     m_cad_header_node = nullptr;
     m_layer_name_map.clear();
+    m_structure_layer_names.clear();
+    m_structure_spec_names.clear();
 
     // Clear all internal dictionaries and caches
     m_user_shape_dict.clear();

@@ -1226,7 +1226,8 @@ VECTOR3D BOARD_ADAPTER::GetFoldedPoint( const VECTOR3D& aFlatPoint, double aThic
 
     if( !bends.empty() )
         point = BOARD_STRUCTURE::FoldPointMm( bends, point, aThicknessMm,
-                                             m_board->GetBoardStructure().BendDatumZMm() );
+                                             m_board->GetBoardStructure().BendDatumZMm(),
+                                             m_foldFraction );
 
     return point;
 }

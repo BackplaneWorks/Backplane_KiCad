@@ -9,6 +9,7 @@ set( IPC2581_SRCS
     ipc2581_export_job.cpp
     ipc2581_function_mode.cpp
     pcb_io_ipc2581.cpp
+    ipc2581_structure.cpp
     )
 
 add_library( ipc2581 STATIC ${IPC2581_SRCS} )

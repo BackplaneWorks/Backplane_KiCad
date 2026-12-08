@@ -214,6 +214,15 @@ private:
 
     void generateLayerSetAuxilliary( wxXmlNode* aStepNode );
 
+    /// Rigid-flex construction (BOARD_STRUCTURE) export, IPC-2581C only.
+    /// Implemented in ipc2581_structure.cpp.
+    bool structureIncluded() const;
+    void generateStructureSpecs( wxXmlNode* aCadHeaderNode );
+    void generateStructureLayers( wxXmlNode* aCadDataNode );
+    void generateStructureStackups( wxXmlNode* aCadDataNode );
+    void generateStructureFeatures( wxXmlNode* aStepNode );
+    void generateStructureZones( wxXmlNode* aStepNode );
+
     wxXmlNode* generateContentStackup( wxXmlNode* aContentNode );
 
     void generateContentLayerRefs( wxXmlNode* aCadDataNode );
@@ -442,6 +451,11 @@ private:
 
     std::map<PCB_LAYER_ID, wxString>
             m_layer_name_map; //<! Mapping layer name in 2581 to the internal layer id
+
+    /// Rigid-flex structure: material key ("stack/material") to CAD layer
+    /// name, and per-side construction layer names.
+    std::map<std::string, wxString> m_structure_layer_names;
+    std::map<std::string, wxString> m_structure_spec_names;
 
     std::map<DRILL_SPAN, std::vector<BOARD_ITEM*>> m_drill_layers; //<! Drill sets are output as layers, one per span
     const FAB_DRILL_MODEL* m_fabDrillModel = nullptr;

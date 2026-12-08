@@ -132,6 +132,9 @@ enum class ODB_SUBTYPE
     SILVER_MASK,
     CARBON_MASK,
     BACKDRILL,
+    SIGNAL_FLEX,
+    PG_FLEX,
+    MIXED_FLEX,
 };
 
 enum class ODB_FID_TYPE
@@ -159,7 +162,8 @@ enum class ODB_LAYER_ROLE
     BACKDRILL,
     VIA_PROTECTION,
     ROUT,
-    COMPONENT
+    COMPONENT,
+    STRUCTURE ///< Rigid-flex construction layer (coverlay, stiffener, PSA, areas)
 };
 
 class PCB_VIA;
@@ -252,6 +256,9 @@ public:
                 result[ODB_SUBTYPE::SILVER_MASK] = "SILVER_MASK";
                 result[ODB_SUBTYPE::CARBON_MASK] = "CARBON_MASK";
                 result[ODB_SUBTYPE::BACKDRILL] = "BACKDRILL";
+                result[ODB_SUBTYPE::SIGNAL_FLEX] = "SIGNAL_FLEX";
+                result[ODB_SUBTYPE::PG_FLEX] = "PG_FLEX";
+                result[ODB_SUBTYPE::MIXED_FLEX] = "MIXED_FLEX";
             }
 
             if constexpr( std::is_same_v<T, ODB_DIELECTRIC_TYPE> )

@@ -22,7 +22,9 @@
 #ifndef BOARD_ADAPTER_H
 #define BOARD_ADAPTER_H
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <limits>
 #include <utility>
@@ -122,6 +124,13 @@ public:
     /** Transient 3D-viewer-only rigid-flex presentation mode. */
     void SetFoldedView( bool aFolded ) noexcept { m_foldedView = aFolded; }
     bool GetFoldedView() const noexcept { return m_foldedView; }
+
+    /// Fraction (0..1) of every bend's target angle shown by the folded view.
+    void SetFoldFraction( double aFraction ) noexcept
+    {
+        m_foldFraction = std::clamp( std::isfinite( aFraction ) ? aFraction : 1.0, 0.0, 1.0 );
+    }
+    double GetFoldFraction() const noexcept { return m_foldFraction; }
     /** Transient construction-solid presentation mode for structured boards. */
     void SetConstructionView( bool aConstruction ) noexcept { m_constructionView = aConstruction; }
     bool GetConstructionView() const noexcept { return m_constructionView; }
@@ -614,6 +623,7 @@ private:
 
     std::optional<std::bitset<LAYER_3D_END>> m_visibilityOverride;
     bool m_foldedView;
+    double m_foldFraction = 1.0;
     bool m_constructionView;
 
     VECTOR2I                m_boardPos;             ///< Board center position in board internal units.

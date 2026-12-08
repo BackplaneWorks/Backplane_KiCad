@@ -46,6 +46,8 @@
 #include <wx/sizer.h>
 #include <wx/textdlg.h>
 #include <wx/checkbox.h>
+#include <wx/slider.h>
+#include <wx/stattext.h>
 #include <wx/menu.h>
 
 #include <algorithm>
@@ -247,6 +249,7 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                 m_cbFoldedView->Enable( construction
                                          && m_frame->GetAdapter().m_Cfg->m_Render.engine
                                                 == RENDER_ENGINE::OPENGL );
+                updateFoldControls();
                 m_frame->NewDisplay( true );
             } );
 
@@ -259,6 +262,22 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                 const bool folded = aEvent.IsChecked();
                 m_frame->GetAdapter().SetFoldedView( folded );
                 m_cbFoldedView->SetLabel( _( "Fold rigid-flex board" ) );
+                updateFoldControls();
+                m_frame->NewDisplay( true );
+            } );
+
+    // Fold state scrubber: 0% is the flat developed board, 100% the target
+    // angles.  Each bend keeps its developed strip length while folding.
+    m_foldLabel = new wxStaticText( m_panelLayers, wxID_ANY, wxEmptyString );
+    m_foldLabel->SetFont( infoFont );
+    m_foldSlider = new wxSlider( m_panelLayers, wxID_ANY,
+                                 KiROUND( m_frame->GetAdapter().GetFoldFraction() * 100.0 ), 0, 100 );
+    m_foldSlider->SetToolTip( _( "Fold state of all rigid-flex bends, from flat (0%) to fully folded (100%)" ) );
+    m_foldSlider->Bind( wxEVT_SLIDER,
+            [this]( wxCommandEvent& aEvent )
+            {
+                m_frame->GetAdapter().SetFoldFraction( m_foldSlider->GetValue() / 100.0 );
+                updateFoldControls();
                 m_frame->NewDisplay( true );
             } );
 
@@ -267,6 +286,9 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                              wxEXPAND | wxALL, 5 );
     m_panelLayersSizer->Add( m_cbConstructionView, 0, wxEXPAND | wxALL, 5 );
     m_panelLayersSizer->Add( m_cbFoldedView, 0, wxEXPAND | wxALL, 5 );
+    m_panelLayersSizer->Add( m_foldLabel, 0, wxEXPAND | wxLEFT | wxRIGHT, 5 );
+    m_panelLayersSizer->Add( m_foldSlider, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5 );
+    updateFoldControls();
 
     m_cbLayerPresets->SetToolTip( wxString::Format( _( "Save and restore color and visibility combinations.\n"
                                                        "Use %s+Tab to activate selector.\n"
@@ -919,7 +941,32 @@ void APPEARANCE_CONTROLS_3D::UpdateLayerCtls()
         m_cbFoldedView->SetValue( folded );
         m_cbFoldedView->SetLabel( _( "Fold rigid-flex board" ) );
         m_cbFoldedView->Enable( construction && cfg->m_Render.engine == RENDER_ENGINE::OPENGL );
+        updateFoldControls();
     }
+}
+
+
+void APPEARANCE_CONTROLS_3D::updateFoldControls()
+{
+    if( !m_foldSlider || !m_foldLabel )
+        return;
+
+    const int percent = KiROUND( m_frame->GetAdapter().GetFoldFraction() * 100.0 );
+
+    if( m_foldSlider->GetValue() != percent )
+        m_foldSlider->SetValue( percent );
+
+    m_foldLabel->SetLabel( wxString::Format( _( "Fold state: %d%%" ), percent ) );
+
+    const bool enabled = m_cbFoldedView->IsEnabled() && m_cbFoldedView->GetValue();
+    m_foldSlider->Enable( enabled );
+    m_foldLabel->Enable( enabled );
+
+    // The scene rebuild that follows blocks the event loop; repaint the
+    // scrubber now so its thumb always matches the label.
+    m_foldSlider->Refresh();
+    m_foldSlider->Update();
+    m_foldLabel->Refresh();
 }
 
 

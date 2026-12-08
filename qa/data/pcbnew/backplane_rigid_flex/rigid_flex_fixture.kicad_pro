@@ -1,0 +1,17 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_copper_edge_clearance": 0.3
+      },
+      "rule_severities": {
+        "track_dangling": "ignore",
+        "via_dangling": "ignore"
+      }
+    }
+  },
+  "meta": {
+    "filename": "rigid_flex_fixture.kicad_pro",
+    "version": 3
+  }
+}

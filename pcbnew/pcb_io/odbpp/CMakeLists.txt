@@ -31,6 +31,7 @@ set( ODBPP_SRCS
     odb_eda_data.cpp
     odb_fonts.cpp
     odb_entity.cpp
+    odb_structure.cpp
     pcb_io_odbpp.cpp
     )
 
