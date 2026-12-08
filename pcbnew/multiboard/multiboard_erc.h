@@ -142,6 +142,7 @@ struct MB_ECO_ACTION
     std::string before;
     std::string after;
     bool        enabled = true;
+    std::string affects;   ///< Connections (and for board writes, the file) the action touches
 
     std::string Describe() const;
     bool        IsImport() const { return kind == MB_ECO_KIND::ADD_ENTRY

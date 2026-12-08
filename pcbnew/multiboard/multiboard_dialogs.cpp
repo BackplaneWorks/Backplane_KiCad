@@ -470,7 +470,7 @@ void DIALOG_MB_CONNECTION_MANAGER::onExport( wxCommandEvent& )
 DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const wxString& aHeading,
                               std::vector<MB_ECO_ACTION> aActions,
                               std::function<wxString( const std::vector<MB_ECO_ACTION>& )> aExecute ) :
-        DIALOG_SHIM( aParent, wxID_ANY, aTitle, wxDefaultPosition, wxSize( 1060, 620 ),
+        DIALOG_SHIM( aParent, wxID_ANY, aTitle, wxDefaultPosition, wxSize( 1400, 640 ),
                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_actions( std::move( aActions ) ),
         m_execute( std::move( aExecute ) )
@@ -486,8 +486,9 @@ DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const w
     m_list->AppendTextColumn( _( "Action" ), wxDATAVIEW_CELL_INERT, 130 );
     m_list->AppendTextColumn( _( "Board" ), wxDATAVIEW_CELL_INERT, 90 );
     m_list->AppendTextColumn( _( "Connector / Pin" ), wxDATAVIEW_CELL_INERT, 120 );
-    m_list->AppendTextColumn( _( "Before" ), wxDATAVIEW_CELL_INERT, 300 );
-    m_list->AppendTextColumn( _( "After" ), wxDATAVIEW_CELL_INERT, 300 );
+    m_list->AppendTextColumn( _( "Before" ), wxDATAVIEW_CELL_INERT, 230 );
+    m_list->AppendTextColumn( _( "After" ), wxDATAVIEW_CELL_INERT, 230 );
+    m_list->AppendTextColumn( _( "Affects" ), wxDATAVIEW_CELL_INERT, 380 );
 
     for( const MB_ECO_ACTION& a : m_actions )
     {
@@ -512,6 +513,7 @@ DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const w
                                                    : wxString::FromUTF8( a.before ) ) );
         row.push_back( wxVariant( a.after.empty() ? wxString( wxT( "—" ) )
                                                   : wxString::FromUTF8( a.after ) ) );
+        row.push_back( wxVariant( wxString::FromUTF8( a.affects ) ) );
         m_list->AppendItem( row );
     }
 
@@ -532,7 +534,8 @@ DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const w
     auto* buttons = new wxBoxSizer( wxHORIZONTAL );
     auto* all = new wxButton( this, wxID_ANY, _( "Select All" ) );
     auto* none = new wxButton( this, wxID_ANY, _( "Select None" ) );
-    m_executeButton = new wxButton( this, wxID_ANY, _( "Execute Changes" ) );
+    m_executeButton = new wxButton( this, wxID_ANY,
+                                    wxString::Format( _( "Apply %zu Changes" ), m_actions.size() ) );
     m_executeButton->Enable( !m_actions.empty() );
     buttons->Add( all, 0, wxRIGHT, 6 );
     buttons->Add( none, 0 );
@@ -546,8 +549,14 @@ DIALOG_MB_ECO::DIALOG_MB_ECO( wxWindow* aParent, const wxString& aTitle, const w
     none->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& ) { onSelectAll( false ); } );
     m_executeButton->Bind( wxEVT_BUTTON, &DIALOG_MB_ECO::onExecute, this );
 
+    if( !m_actions.empty() )
+    {
+        m_executeButton->SetDefault();
+        SetInitialFocus( m_executeButton );
+    }
+
     finishDialogSettings();
-    SetSize( FromDIP( wxSize( 1060, 620 ) ) );
+    SetSize( FromDIP( wxSize( 1400, 640 ) ) );
 }
 
 

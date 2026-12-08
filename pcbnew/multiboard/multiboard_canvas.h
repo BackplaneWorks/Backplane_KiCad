@@ -62,6 +62,7 @@ private:
         const MB_MODULE* module = nullptr;
         const MB_ENTRY*  entry = nullptr;
         bool             right = true;   ///< Port on the right edge of the block
+        bool             connected = false;
         double           x = 0, y = 0;   ///< Sheet mm, at the block edge
     };
 

@@ -483,7 +483,21 @@ void MB_ASSEMBLY_PANEL::Rebuild( bool aCheckInterference )
 
 void MB_ASSEMBLY_PANEL::fillBoards()
 {
-    const std::string keep = selectedBoard();
+    std::string keep = selectedBoard();
+
+    // First time round, select the first mated board so its mate controls are shown.
+    if( keep.empty() )
+    {
+        for( const MB_RESOLVED_BOARD& b : m_resolved.boards )
+        {
+            if( b.mate )
+            {
+                keep = b.module;
+                break;
+            }
+        }
+    }
+
     m_boards->DeleteAllItems();
     long row = 0;
 

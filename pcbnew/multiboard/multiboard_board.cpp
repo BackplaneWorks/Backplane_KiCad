@@ -31,6 +31,9 @@
 #include <pgm_base.h>
 #include <project.h>
 #include <reporter.h>
+#include <lockfile.h>
+#include <deque>
+#include <tuple>
 #include <settings/settings_manager.h>
 #include <wx/filename.h>
 
@@ -294,8 +297,26 @@ int MbApplyUpdateChildren( MB_SYSTEM& aSystem, const std::vector<MB_ECO_ACTION>&
             continue;
 
         const std::filesystem::path pcb = module->PcbPath( aSystem.base_directory );
-        std::shared_ptr<BOARD>      board = MbLoadChildBoard( pcb );
-        int                         changed = 0;
+
+        // Refuse to write a board somebody has open: their editor would overwrite us (or we them).
+        LOCKFILE lock( wxString::FromUTF8( pcb.string() ) );
+
+        if( !lock.Valid() )
+        {
+            if( aReporter )
+            {
+                aReporter->Report( wxString::Format( _( "Skipped %s: it is open in another editor (%s). "
+                                                        "Close it and run Update Child Boards again." ),
+                                                     wxString::FromUTF8( pcb.string() ), lock.GetUsername() ),
+                                   RPT_SEVERITY_ERROR );
+            }
+
+            continue;
+        }
+
+        std::shared_ptr<BOARD> board = MbLoadChildBoard( pcb );
+        int                    changed = 0;
+        std::vector<std::tuple<std::string, std::string, wxString>> expected;   // ref, pin, net
 
         for( const MB_ECO_ACTION* action : actions )
         {
@@ -327,6 +348,30 @@ int MbApplyUpdateChildren( MB_SYSTEM& aSystem, const std::vector<MB_ECO_ACTION>&
             }
 
             const wxString target = wxString::FromUTF8( action->after );
+
+            // The preview was planned against an older board if the pad no longer carries the
+            // net it showed; skip rather than overwrite a newer edit.
+            const wxString current = pad->GetNetname();
+            const bool     currentOpen = current.IsEmpty() || current.AfterLast( '/' ).StartsWith( wxT( "unconnected-(" ) );
+            const bool     stale = action->kind == MB_ECO_KIND::RENAME_NET
+                                       ? utf8( current ) != action->before
+                                       : !currentOpen;
+
+            if( stale )
+            {
+                if( aReporter )
+                {
+                    aReporter->Report( wxString::Format( _( "Skipped: %s (the board changed since the preview: "
+                                                            "pad now on %s)" ),
+                                                         wxString::FromUTF8( action->Describe() ),
+                                                         current.IsEmpty() ? _( "no net" ) : current ),
+                                       RPT_SEVERITY_WARNING );
+                }
+
+                continue;
+            }
+
+            expected.emplace_back( action->entry, action->pin, target );
 
             if( action->kind == MB_ECO_KIND::RENAME_NET && pad->GetNet()
                 && pad->GetNetCode() > 0 && !board->FindNet( target ) )
@@ -364,7 +409,41 @@ int MbApplyUpdateChildren( MB_SYSTEM& aSystem, const std::vector<MB_ECO_ACTION>&
 
         if( changed )
         {
-            PCB_IO_MGR::Save( PCB_IO_MGR::KICAD_SEXP, wxString::FromUTF8( pcb.string() ), *board );
+            // Write a staged copy, read it back and check every changed pad, keep the previous
+            // board as <name>.kicad_pcb-bak, then move the staged copy into place.
+            const std::filesystem::path staged = pcb.string() + ".mb-staged";
+            PCB_IO_MGR::Save( PCB_IO_MGR::KICAD_SEXP, wxString::FromUTF8( staged.string() ), *board );
+
+            std::unique_ptr<BOARD> check = PCB_IO_MGR::Load( PCB_IO_MGR::KICAD_SEXP,
+                                                             wxString::FromUTF8( staged.string() ) );
+            bool verified = check != nullptr;
+
+            for( const auto& [ref, pin, net] : expected )
+            {
+                FOOTPRINT* fp = check ? check->FindFootprintByReference( wxString::FromUTF8( ref ) ) : nullptr;
+                bool       found = false;
+
+                for( PAD* p : fp ? fp->Pads() : std::deque<PAD*>() )
+                    found |= utf8( p->GetNumber() ) == pin && p->GetNetname() == net;
+
+                verified &= found;
+            }
+
+            std::error_code ec;
+
+            if( !verified )
+            {
+                std::filesystem::remove( staged, ec );
+                throw std::runtime_error( "verification of the staged " + pcb.string()
+                                          + " failed; the board was not changed" );
+            }
+
+            std::filesystem::copy_file( pcb, pcb.string() + "-bak",
+                                        std::filesystem::copy_options::overwrite_existing, ec );
+            std::filesystem::rename( staged, pcb, ec );
+
+            if( ec )
+                throw std::runtime_error( "cannot replace " + pcb.string() + ": " + ec.message() );
 
             // Refresh the snapshot from what was really written.
             std::shared_ptr<BOARD> saved = MbLoadChildBoard( pcb );

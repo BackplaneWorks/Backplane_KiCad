@@ -21,7 +21,9 @@
 #ifndef MULTIBOARD_FRAME_H
 #define MULTIBOARD_FRAME_H
 
-#include "multiboard_assembly.h"
+// No OpenCASCADE headers here: this is included by pcbnew.cpp, where OCCT's Handle() macro
+// would clash with the API handler declarations.
+#include "multiboard_erc.h"
 
 #include <wx/frame.h>
 
@@ -29,6 +31,7 @@
 #include <optional>
 
 class KIWAY;
+class MB_GEOMETRY_CACHE;
 class MB_ASSEMBLY_PANEL;
 class MB_SCHEMATIC_CANVAS;
 class wxListCtrl;

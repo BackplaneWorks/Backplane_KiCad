@@ -1,0 +1,11 @@
+RandomPlacement
+UsePPosition "on"
+NoGrabServer
+DecorateTransients
+TitleFont "-misc-fixed-bold-r-normal--13-*-*-*-*-*-*-*"
+Color
+{
+    BorderColor "gray40"
+    TitleBackground "gray85"
+    TitleForeground "black"
+}

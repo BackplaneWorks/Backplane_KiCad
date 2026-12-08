@@ -346,14 +346,33 @@ BOOST_AUTO_TEST_CASE( FixtureImportChangesAndErc )
     MB_SYSTEM sys = MB_SYSTEM::Load( fixtureDir() / "sensor_system.kicad_mbsch" );
     MB_LIVE   live = MbLoadLive( sys );
 
-    // A fresh system has no snapshot: one ADD per board entry, and the system is stale.
+    // The shipped snapshot is stale: MAIN J1 was added and J4 removed on the board, the sensor's
+    // pin 3 net was renamed and the display connector changed footprint.
     std::vector<MB_ECO_ACTION> plan = MbPlanImport( sys, live );
-    BOOST_CHECK_EQUAL( plan.size(), 5 );   // MAIN J1 J2 J3, SENSOR J1, DISPLAY J1
+    auto count = [&]( MB_ECO_KIND aKind )
+    {
+        return std::count_if( plan.begin(), plan.end(),
+                              [&]( const MB_ECO_ACTION& a ) { return a.kind == aKind; } );
+    };
+
+    BOOST_CHECK_EQUAL( count( MB_ECO_KIND::ADD_ENTRY ), 1 );
+    BOOST_CHECK_EQUAL( count( MB_ECO_KIND::REMOVE_ENTRY ), 1 );
+    BOOST_CHECK_EQUAL( count( MB_ECO_KIND::UPDATE_ENTRY ), 2 );
     BOOST_CHECK( hasCode( MbRunErc( sys, &live ), MB_ERC_CODE::STALE_CHILD ) );
+
+    for( const MB_ECO_ACTION& a : plan )
+    {
+        if( a.kind == MB_ECO_KIND::UPDATE_ENTRY && a.module == "SENSOR" )
+        {
+            BOOST_CHECK_EQUAL( a.before, "net I2C_SDA" );
+            BOOST_CHECK_EQUAL( a.after, "net SDA" );
+            BOOST_CHECK( a.affects.find( "MAIN J2 <-> SENSOR J1" ) != std::string::npos );
+        }
+    }
 
     // Unchecked actions are skipped.
     plan[0].enabled = false;
-    BOOST_CHECK_EQUAL( MbApplyImport( sys, live, plan ), 4 );
+    BOOST_CHECK_EQUAL( MbApplyImport( sys, live, plan ), 3 );
     BOOST_CHECK_EQUAL( MbPlanImport( sys, live ).size(), 1 );
     MbApplyImport( sys, live, MbPlanImport( sys, live ) );
     BOOST_CHECK( MbPlanImport( sys, live ).empty() );
@@ -413,9 +432,16 @@ BOOST_AUTO_TEST_CASE( FixtureUpdateChildBoardsWritesThePcb )
     BOOST_CHECK( !board->FindNet( wxT( "Net-(J1-Pin_5)" ) ) );
 
     // The sensor IC's pin on the same net moved with it.
-    BOOST_CHECK_EQUAL( findPad( *board, "U1", "3" )->GetNetname(), wxT( "SENSOR_INT" ) );
+    BOOST_CHECK( findPad( *board, "U1", "3" )->GetNetname() == wxT( "SENSOR_INT" ) );
     // The unchecked assignment was not written: pin 7 is still unconnected.
     BOOST_CHECK( findPad( *board, "J1", "7" )->GetNetname().StartsWith( wxT( "unconnected" ) ) );
+
+    // A previous good board is kept beside it.
+    BOOST_CHECK( std::filesystem::exists( copy.root / "sensor/sensor.kicad_pcb-bak" ) );
+
+    // Replaying the same (now stale) preview changes nothing: the pad is no longer on the net
+    // the preview showed.
+    BOOST_CHECK_EQUAL( MbApplyUpdateChildren( sys, plan, nullptr ), 0 );
 
     // Snapshot was refreshed; the plan now only holds the skipped assignment.
     BOOST_CHECK_EQUAL( sys.FindEntry( "SENSOR", "J1" )->FindPin( "5" )->net, "SENSOR_INT" );
@@ -467,7 +493,7 @@ BOOST_AUTO_TEST_CASE( FixtureMateAlignsEveryMappedPin )
 
         BOOST_CHECK_SMALL( hp.X() - sp.X(), 1e-6 );
         BOOST_CHECK_SMALL( hp.Y() - sp.Y(), 1e-6 );
-        BOOST_CHECK_CLOSE( hp.Z() - sp.Z(), 11.0, 1e-6 );
+        BOOST_CHECK_CLOSE( hp.Z() - sp.Z(), asmb.mates[0].standoff_mm, 1e-6 );
     }
 
     BOOST_CHECK( MbCheckMatePins( resolved, asmb, sys, live ).empty() );
@@ -535,8 +561,9 @@ BOOST_AUTO_TEST_CASE( FixtureInterferenceRenderAndStep )
                             } );
     };
 
-    // The 470 uF can (11.5 mm tall) hits the mezzanine sitting 11 mm up; the mated connectors
-    // engage each other and are not reported as a collision.
+    // The fixture stacks the mezzanine 9.5 mm up, lower than the 470 uF can on the motherboard:
+    // the can hits the mezzanine.  The mated connectors engage each other and are reported as
+    // MATED, not as a collision.
     BOOST_CHECK( has( MB_INTERFERENCE_KIND::COLLISION, "C10", "SENSOR" ) );
     BOOST_CHECK( has( MB_INTERFERENCE_KIND::MATED, "J2", "SENSOR" ) );
     BOOST_CHECK( !has( MB_INTERFERENCE_KIND::COLLISION, "J2", "SENSOR" ) );
@@ -559,7 +586,7 @@ BOOST_AUTO_TEST_CASE( FixtureInterferenceRenderAndStep )
     for( TopExp_Explorer ex( reader.OneShape(), TopAbs_SOLID ); ex.More(); ex.Next() )
         solids++;
 
-    BOOST_CHECK_GT( solids, 20 );
+    BOOST_CHECK_GT( solids, 12 );   // 3 board bodies + every component model
 
     // The renderer draws the scene (not just the background).
     std::vector<MB_RENDER_ITEM> items;

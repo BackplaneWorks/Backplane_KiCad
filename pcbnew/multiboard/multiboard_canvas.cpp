@@ -145,9 +145,33 @@ void MB_SCHEMATIC_CANVAS::ZoomToFit()
     if( size.x < 10 || size.y < 10 )
         return;
 
-    m_scale = std::min( ( size.x - 20.0 ) / SHEET_W, ( size.y - 20.0 ) / SHEET_H );
-    m_offsetX = ( size.x - SHEET_W * m_scale ) / 2.0;
-    m_offsetY = ( size.y - SHEET_H * m_scale ) / 2.0;
+    // Fit the drawn blocks (and the gap the connection labels use), not the whole page, so a
+    // small system opens at a readable zoom; an empty sheet shows the page.
+    double x0 = 0, y0 = 0, x1 = SHEET_W, y1 = SHEET_H;
+
+    if( m_system && !m_system->modules.empty() )
+    {
+        x0 = y0 = 1e9;
+        x1 = y1 = -1e9;
+
+        for( const MB_MODULE& m : m_system->modules )
+        {
+            x0 = std::min( x0, m.x_mm );
+            y0 = std::min( y0, m.y_mm );
+            x1 = std::max( x1, m.x_mm + m.width_mm );
+            y1 = std::max( y1, m.y_mm + m.HeightMm() );
+        }
+
+        const double margin = 25.0;
+        x0 = std::max( 0.0, x0 - margin );
+        y0 = std::max( 0.0, y0 - margin );
+        x1 = std::min( SHEET_W, x1 + margin );
+        y1 = std::min( SHEET_H, y1 + margin );
+    }
+
+    m_scale = std::min( ( size.x - 20.0 ) / ( x1 - x0 ), ( size.y - 20.0 ) / ( y1 - y0 ) );
+    m_offsetX = ( size.x - ( x1 - x0 ) * m_scale ) / 2.0 - x0 * m_scale;
+    m_offsetY = ( size.y - ( y1 - y0 ) * m_scale ) / 2.0 - y0 * m_scale;
     m_fitPending = false;
     Refresh();
 }
@@ -200,6 +224,7 @@ void MB_SCHEMATIC_CANVAS::layoutPorts()
                 if( const MB_MODULE* o = m_system->FindModule( other ) )
                 {
                     port.right = o->x_mm + o->width_mm / 2.0 >= centre;
+                    port.connected = true;
                     break;
                 }
             }
@@ -386,20 +411,25 @@ void MB_SCHEMATIC_CANVAS::drawModule( wxGraphicsContext* aGc, const MB_MODULE& a
         path.AddLineToPoint( px + d * 2.5 * m_scale, py + s );
         path.AddLineToPoint( px, py + s );
         path.CloseSubpath();
-        aGc->SetPen( wxPen( PORT_COLOUR, std::max( 1.0, 0.25 * m_scale ) ) );
-        aGc->SetBrush( wxBrush( wxColour( 255, 220, 200 ) ) );
+        // Entries no connection uses are drawn grey, so they do not read as dangling pins.
+        const wxColour portColour = port.connected ? PORT_COLOUR : wxColour( 150, 150, 150 );
+        aGc->SetPen( wxPen( portColour, std::max( 1.0, 0.25 * m_scale ) ) );
+        aGc->SetBrush( wxBrush( port.connected ? wxColour( 255, 220, 200 ) : wxColour( 235, 235, 235 ) ) );
         aGc->FillPath( path );
         aGc->StrokePath( path );
 
         // Label inside the block: "J2  MEZZANINE" over "PinSocket_2x05 · 10 pins"
         const wxString top = wxString::FromUTF8( port.entry->ref ) + wxT( "  " )
                              + wxString::FromUTF8( port.entry->value );
-        const wxString bottom = wxString::Format( wxT( "%s · %d pins%s" ),
-                                                  shortFootprint( port.entry->footprint ),
-                                                  port.entry->PinCount(),
-                                                  port.entry->bottom ? wxString( wxT( " · " ) ) + _( "bottom" ) : wxString() );
+        wxString bottom = wxString::Format( wxT( "%s · %d pins%s" ),
+                                            shortFootprint( port.entry->footprint ),
+                                            port.entry->PinCount(),
+                                            port.entry->bottom ? wxString( wxT( " · " ) ) + _( "bottom" ) : wxString() );
+
+        if( !port.connected )
+            bottom += wxString( wxT( " · " ) ) + _( "not connected" );
         double tw, th, bw, bh;
-        aGc->SetFont( portFont, PORT_COLOUR );
+        aGc->SetFont( portFont, portColour );
         aGc->GetTextExtent( top, &tw, &th );
         aGc->SetFont( portSmall, wxColour( 80, 80, 80 ) );
         aGc->GetTextExtent( bottom, &bw, &bh );
@@ -408,7 +438,7 @@ void MB_SCHEMATIC_CANVAS::drawModule( wxGraphicsContext* aGc, const MB_MODULE& a
         const double tx = port.right ? px - inset - tw : px + inset;
         const double bx = port.right ? px - inset - bw : px + inset;
 
-        aGc->SetFont( portFont, PORT_COLOUR );
+        aGc->SetFont( portFont, portColour );
         aGc->DrawText( top, tx, py - th + 0.2 * m_scale );
         aGc->SetFont( portSmall, wxColour( 80, 80, 80 ) );
         aGc->DrawText( bottom, bx, py + 0.4 * m_scale );

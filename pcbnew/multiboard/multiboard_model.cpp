@@ -38,7 +38,7 @@
 
 namespace
 {
-using SEXPR::SEXPR;
+using SX = SEXPR::SEXPR;
 
 std::string quote( const std::string& aText )
 {
@@ -82,13 +82,32 @@ std::string num( double aValue )
 }
 
 
-std::string atomText( const SEXPR* aNode )
+std::string atomText( const SX* aNode )
 {
     if( !aNode )
         return {};
 
     if( aNode->IsString() )
-        return aNode->GetString();
+    {
+        // SEXPR keeps escapes verbatim; undo the ones quote() writes.
+        const std::string& raw = aNode->GetString();
+        std::string        out;
+
+        for( size_t i = 0; i < raw.size(); ++i )
+        {
+            if( raw[i] == '\\' && i + 1 < raw.size() )
+            {
+                ++i;
+                out += raw[i] == 'n' ? '\n' : raw[i];
+            }
+            else
+            {
+                out += raw[i];
+            }
+        }
+
+        return out;
+    }
 
     if( aNode->IsSymbol() )
         return aNode->GetSymbol();
@@ -103,7 +122,7 @@ std::string atomText( const SEXPR* aNode )
 }
 
 
-double atomNumber( const SEXPR* aNode )
+double atomNumber( const SX* aNode )
 {
     if( aNode && aNode->IsInteger() )
         return static_cast<double>( aNode->GetLongInteger() );
@@ -117,7 +136,7 @@ double atomNumber( const SEXPR* aNode )
 }
 
 
-bool atomBool( const SEXPR* aNode )
+bool atomBool( const SX* aNode )
 {
     const std::string t = atomText( aNode );
 
@@ -132,17 +151,17 @@ bool atomBool( const SEXPR* aNode )
 
 
 /// Head symbol of a list node, or "" for atoms and empty lists.
-std::string head( const SEXPR* aNode )
+std::string head( const SX* aNode )
 {
     if( !aNode || !aNode->IsList() || aNode->GetNumberOfChildren() == 0 )
         return {};
 
-    const SEXPR* first = aNode->GetChild( 0 );
+    const SX* first = aNode->GetChild( 0 );
     return first->IsSymbol() ? first->GetSymbol() : std::string();
 }
 
 
-const SEXPR* arg( const SEXPR* aList, size_t aIndex )
+const SX* arg( const SX* aList, size_t aIndex )
 {
     if( aIndex >= aList->GetNumberOfChildren() )
     {
@@ -154,10 +173,42 @@ const SEXPR* arg( const SEXPR* aList, size_t aIndex )
 }
 
 
-std::unique_ptr<SEXPR> parseRoot( const std::string& aText, const std::string& aRootToken )
+std::unique_ptr<SX> parseRoot( const std::string& aText, const std::string& aRootToken )
 {
+    // SEXPR::PARSER accepts a truncated file; refuse unbalanced parentheses first.
+    int  depth = 0;
+    bool inString = false;
+
+    for( size_t i = 0; i < aText.size(); ++i )
+    {
+        const char c = aText[i];
+
+        if( inString )
+        {
+            if( c == '\\' )
+                ++i;
+            else if( c == '"' )
+                inString = false;
+        }
+        else if( c == '"' )
+        {
+            inString = true;
+        }
+        else if( c == '(' )
+        {
+            depth++;
+        }
+        else if( c == ')' && --depth < 0 )
+        {
+            break;
+        }
+    }
+
+    if( depth != 0 || inString )
+        throw MULTIBOARD_PARSE_ERROR( "unbalanced parentheses or unterminated string" );
+
     SEXPR::PARSER          parser;
-    std::unique_ptr<SEXPR> root;
+    std::unique_ptr<SX> root;
 
     try
     {
@@ -592,13 +643,13 @@ std::string MB_SYSTEM::Format() const
 
 MB_SYSTEM MB_SYSTEM::Parse( const std::string& aText )
 {
-    std::unique_ptr<SEXPR> root = parseRoot( aText, "kicad_mbsch" );
+    std::unique_ptr<SX> root = parseRoot( aText, "kicad_mbsch" );
     MB_SYSTEM              sys;
     std::set<std::string>  moduleNames;
 
     for( size_t i = 1; i < root->GetNumberOfChildren(); ++i )
     {
-        const SEXPR*      node = root->GetChild( i );
+        const SX*      node = root->GetChild( i );
         const std::string token = head( node );
 
         if( token == "version" )
@@ -619,7 +670,7 @@ MB_SYSTEM MB_SYSTEM::Parse( const std::string& aText )
 
             for( size_t k = 1; k < node->GetNumberOfChildren(); ++k )
             {
-                const SEXPR*      f = node->GetChild( k );
+                const SX*      f = node->GetChild( k );
                 const std::string ft = head( f );
 
                 if( ft == "uuid" )
@@ -641,7 +692,7 @@ MB_SYSTEM MB_SYSTEM::Parse( const std::string& aText )
 
                     for( size_t q = 1; q < f->GetNumberOfChildren(); ++q )
                     {
-                        const SEXPR*      g = f->GetChild( q );
+                        const SX*      g = f->GetChild( q );
                         const std::string gt = head( g );
 
                         if( gt == "ref" )
@@ -693,7 +744,7 @@ MB_SYSTEM MB_SYSTEM::Parse( const std::string& aText )
 
             for( size_t k = 1; k < node->GetNumberOfChildren(); ++k )
             {
-                const SEXPR*      f = node->GetChild( k );
+                const SX*      f = node->GetChild( k );
                 const std::string ft = head( f );
 
                 if( ft == "uuid" )
@@ -965,12 +1016,12 @@ std::string MB_ASSEMBLY::Format() const
 
 MB_ASSEMBLY MB_ASSEMBLY::Parse( const std::string& aText )
 {
-    std::unique_ptr<SEXPR> root = parseRoot( aText, "kicad_mbasm" );
+    std::unique_ptr<SX> root = parseRoot( aText, "kicad_mbasm" );
     MB_ASSEMBLY            a;
 
     for( size_t i = 1; i < root->GetNumberOfChildren(); ++i )
     {
-        const SEXPR*      node = root->GetChild( i );
+        const SX*      node = root->GetChild( i );
         const std::string token = head( node );
 
         if( token == "version" )
@@ -992,7 +1043,7 @@ MB_ASSEMBLY MB_ASSEMBLY::Parse( const std::string& aText )
 
             for( size_t k = 1; k < node->GetNumberOfChildren(); ++k )
             {
-                const SEXPR*      f = node->GetChild( k );
+                const SX*      f = node->GetChild( k );
                 const std::string ft = head( f );
 
                 if( ft == "module" )
@@ -1018,7 +1069,7 @@ MB_ASSEMBLY MB_ASSEMBLY::Parse( const std::string& aText )
 
             for( size_t k = 1; k < node->GetNumberOfChildren(); ++k )
             {
-                const SEXPR*      f = node->GetChild( k );
+                const SX*      f = node->GetChild( k );
                 const std::string ft = head( f );
 
                 if( ft == "uuid" )

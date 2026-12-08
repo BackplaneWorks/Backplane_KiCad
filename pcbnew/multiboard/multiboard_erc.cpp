@@ -496,6 +496,61 @@ std::string entrySummary( const MB_ENTRY& aEntry )
 } // namespace
 
 
+namespace
+{
+/// Fill MB_ECO_ACTION::affects: every connection that uses the action's connector.
+void describeImpact( const MB_SYSTEM& aSystem, std::vector<MB_ECO_ACTION>& aActions )
+{
+    for( MB_ECO_ACTION& a : aActions )
+    {
+        std::string text;
+
+        for( const MB_CONNECTION& c : aSystem.connections )
+        {
+            const bool fromSide = c.from_module == a.module && c.from_entry == a.entry;
+            const bool toSide = c.to_module == a.module && c.to_entry == a.entry;
+
+            if( !fromSide && !toSide )
+                continue;
+
+            std::string pinNote;
+
+            if( !a.pin.empty() )
+            {
+                const MB_ENTRY* from = aSystem.FindEntry( c.from_module, c.from_entry );
+
+                for( const MB_PIN_LINK& link : c.EffectivePins( from ) )
+                {
+                    if( fromSide && link.from_pin == a.pin )
+                        pinNote = " pin " + link.from_pin + "->" + link.to_pin;
+                    else if( toSide && link.to_pin == a.pin )
+                        pinNote = " pin " + link.from_pin + "->" + link.to_pin;
+                }
+            }
+
+            text += ( text.empty() ? "" : "; " ) + c.from_module + " " + c.from_entry + " <-> "
+                    + c.to_module + " " + c.to_entry + " (" + MbConnectionTypeToken( c.type )
+                    + pinNote + ")";
+        }
+
+        if( !a.IsImport() )
+        {
+            const MB_MODULE* m = aSystem.FindModule( a.module );
+
+            if( m )
+            {
+                std::filesystem::path pcb( m->project );
+                text += ( text.empty() ? "" : "; " ) + std::string( "writes " )
+                        + pcb.replace_extension( ".kicad_pcb" ).generic_string();
+            }
+        }
+
+        a.affects = text.empty() ? std::string( "no connection" ) : text;
+    }
+}
+} // namespace
+
+
 std::vector<MB_ECO_ACTION> MbPlanImport( const MB_SYSTEM& aSystem, const MB_LIVE& aLive )
 {
     std::vector<MB_ECO_ACTION> actions;
@@ -571,6 +626,7 @@ std::vector<MB_ECO_ACTION> MbPlanImport( const MB_SYSTEM& aSystem, const MB_LIVE
         }
     }
 
+    describeImpact( aSystem, actions );
     return actions;
 }
 
@@ -704,5 +760,6 @@ std::vector<MB_ECO_ACTION> MbPlanUpdateChildren( const MB_SYSTEM& aSystem )
         }
     }
 
+    describeImpact( aSystem, actions );
     return actions;
 }

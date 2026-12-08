@@ -38,7 +38,7 @@ namespace
 {
 using V3 = std::array<double, 3>;
 
-constexpr double DEG = M_PI / 180.0;
+constexpr double MB_DEG = M_PI / 180.0;
 
 V3     sub( const V3& a, const V3& b ) { return { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
 double dot( const V3& a, const V3& b ) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -61,7 +61,7 @@ struct VIEW
 
     VIEW( const MB_CAMERA& aCam, int aWidth, int aHeight )
     {
-        const double y = aCam.yaw_deg * DEG, p = aCam.pitch_deg * DEG;
+        const double y = aCam.yaw_deg * MB_DEG, p = aCam.pitch_deg * MB_DEG;
         const V3     dir{ std::cos( p ) * std::cos( y ), std::cos( p ) * std::sin( y ), std::sin( p ) };
         eye = { aCam.target[0] + dir[0] * aCam.distance, aCam.target[1] + dir[1] * aCam.distance,
                 aCam.target[2] + dir[2] * aCam.distance };
@@ -73,7 +73,7 @@ struct VIEW
 
         right = norm( right );
         up = cross( right, forward );
-        focal = ( aHeight / 2.0 ) / std::tan( aCam.fov_deg * DEG / 2.0 );
+        focal = ( aHeight / 2.0 ) / std::tan( aCam.fov_deg * MB_DEG / 2.0 );
         cx = aWidth / 2.0;
         cy = aHeight / 2.0;
     }
@@ -231,7 +231,7 @@ void MB_CAMERA::Fit( const std::array<double, 3>& aMin, const std::array<double,
     const double radius = 0.5 * std::sqrt( ( aMax[0] - aMin[0] ) * ( aMax[0] - aMin[0] )
                                            + ( aMax[1] - aMin[1] ) * ( aMax[1] - aMin[1] )
                                            + ( aMax[2] - aMin[2] ) * ( aMax[2] - aMin[2] ) );
-    distance = std::max( 10.0, radius / std::sin( fov_deg * DEG / 2.0 ) * 1.05 );
+    distance = std::max( 10.0, radius / std::sin( fov_deg * MB_DEG / 2.0 ) * 0.82 );
 }
 
 

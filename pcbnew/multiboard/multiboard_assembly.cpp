@@ -24,7 +24,9 @@
 #include <assembly/assembly_exporter.h>
 #include <board.h>
 #include <exporters/step/exporter_step.h>
+#include <project.h>
 #include <reporter.h>
+#include <wx/utils.h>
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
@@ -69,13 +71,13 @@
 
 namespace
 {
-constexpr double DEG2RAD = M_PI / 180.0;
+constexpr double MB_DEG2RAD = M_PI / 180.0;
 
 
 gp_Trsf rotation( const gp_Dir& aAxis, double aDegrees )
 {
     gp_Trsf t;
-    t.SetRotation( gp_Ax1( gp_Pnt( 0, 0, 0 ), aAxis ), aDegrees * DEG2RAD );
+    t.SetRotation( gp_Ax1( gp_Pnt( 0, 0, 0 ), aAxis ), aDegrees * MB_DEG2RAD );
     return t;
 }
 
@@ -174,7 +176,7 @@ void MbDecomposeTransform( const gp_Trsf& aTransform, std::array<double, 3>& aTr
         c = std::atan2( -m.Value( 1, 2 ), m.Value( 2, 2 ) );
     }
 
-    aRotationDeg = { a / DEG2RAD, b / DEG2RAD, c / DEG2RAD };
+    aRotationDeg = { a / MB_DEG2RAD, b / MB_DEG2RAD, c / MB_DEG2RAD };
 
     for( double& v : aRotationDeg )
     {
@@ -533,10 +535,24 @@ bool MbExportBoardStep( const std::filesystem::path& aPcb, const std::filesystem
     params.m_IncludeUnspecified = true;
     params.m_OptimizeStep = false;
 
+    // A passively loaded child project does not publish ${KIPRJMOD}; the board editor gets it
+    // from the active project.  Point it at the child's folder for the export so footprint 3D
+    // models written as ${KIPRJMOD}/... resolve exactly as they do when the child is opened.
+    wxString   previous;
+    const bool hadPrevious = wxGetEnv( PROJECT_VAR_NAME, &previous );
+    wxSetEnv( PROJECT_VAR_NAME, wxString::FromUTF8( std::filesystem::absolute( aPcb ).parent_path().string() ) );
+
     EXPORTER_STEP exporter( board.get(), params,
                             aReporter ? aReporter : &NULL_REPORTER::GetInstance() );
     exporter.m_outputFile = wxString::FromUTF8( aStep.string() );
-    return exporter.Export() && std::filesystem::exists( aStep );
+    const bool ok = exporter.Export() && std::filesystem::exists( aStep );
+
+    if( hadPrevious )
+        wxSetEnv( PROJECT_VAR_NAME, previous );
+    else
+        wxUnsetEnv( PROJECT_VAR_NAME );
+
+    return ok;
 }
 
 
