@@ -813,21 +813,46 @@ void PANEL_SETUP_RIGID_FLEX::OnDelete( wxCommandEvent& )
 
 void PANEL_SETUP_RIGID_FLEX::OnCellChanged( wxGridEvent& aEvent )
 {
-    auto& record = CurrentRecords().at( aEvent.GetRow() );
+    // Resolve the page from the grid that raised the event, not the visible
+    // tab: a pending edit can be committed from TransferDataFromWindow after
+    // the book has moved on.
+    wxGrid* eventGrid = dynamic_cast<wxGrid*>( aEvent.GetEventObject() );
+    int     page = m_book->GetSelection();
+
+    if( eventGrid == m_regions )         page = 0;
+    else if( eventGrid == m_stacks )     page = 1;
+    else if( eventGrid == m_stiffeners ) page = 2;
+    else if( eventGrid == m_coverlays )  page = 3;
+    else if( eventGrid == m_bends )      page = 4;
+
+    wxGrid* grid = page == 0 ? m_regions : page == 1 ? m_stacks : page == 2 ? m_stiffeners
+                 : page == 3 ? m_coverlays : m_bends;
+    std::vector<RIGID_FLEX_UI_RECORD>& records = page == 0 ? m_regionData : page == 1 ? m_stackData
+                                               : page == 2 ? m_stiffenerData
+                                               : page == 3 ? m_coverlayData : m_bendData;
+
+    if( aEvent.GetRow() < 0 || aEvent.GetRow() >= (int) records.size() )
+    {
+        aEvent.Skip();
+        return;
+    }
+
+    auto& record = records.at( aEvent.GetRow() );
     wxString* fields[] = { &record.name, &record.type, &record.stack, &record.geometry, &record.details, &record.extra };
-    if( aEvent.GetCol() < 6 ) *fields[aEvent.GetCol()] = CurrentGrid()->GetCellValue( aEvent.GetRow(), aEvent.GetCol() );
+    // Bend columns 4.. are split views of record.details; handled below.
+    if( aEvent.GetCol() < 6 && !( page == 4 && aEvent.GetCol() >= 4 ) )
+        *fields[aEvent.GetCol()] = grid->GetCellValue( aEvent.GetRow(), aEvent.GetCol() );
     // Keep the noncommitting preview synchronized with geometry edits.
-    if( m_book->GetSelection() == 0 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.regions.size() )
+    if( page == 0 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.regions.size() )
     { BOARD_STRUCTURE_POLYGON p; if( parsePolygon( record.geometry, p ) ) m_stagedStructure.regions[aEvent.GetRow()].shape.outline = p.outline; }
-    if( m_book->GetSelection() == 2 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.stiffeners.size() )
+    if( page == 2 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.stiffeners.size() )
     { BOARD_STRUCTURE_POLYGON p; if( parsePolygon( record.geometry.AfterFirst( '|' ), p ) ) m_stagedStructure.stiffeners[aEvent.GetRow()].shape.outline = p.outline; }
-    if( m_book->GetSelection() == 3 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.coverlays.size() )
+    if( page == 3 && aEvent.GetCol() == 3 && aEvent.GetRow() < (int) m_stagedStructure.coverlays.size() )
     { BOARD_STRUCTURE_POLYGON p; if( parsePolygon( record.geometry.AfterFirst( '|' ), p ) ) m_stagedStructure.coverlays[aEvent.GetRow()].coverage.outline = p.outline; }
-    if( m_book->GetSelection() == 4 && aEvent.GetCol() >= 4 )
+    if( page == 4 && aEvent.GetCol() >= 4 )
     {
         // Fold order, axis, moving side and neutral axis are edited in their
         // own columns and kept in the record's compact details form.
-        wxGrid*        grid = CurrentGrid();
         const int      row = aEvent.GetRow();
         const wxString neutral = grid->GetCellValue( row, 7 ).Lower().StartsWith( wxS( "auto" ) )
                                          ? wxString( wxS( "-1" ) )
@@ -837,7 +862,7 @@ void PANEL_SETUP_RIGID_FLEX::OnCellChanged( wxGridEvent& aEvent )
                                            grid->GetCellValue( row, 6 ).Lower(), neutral );
         record.extra.clear();
     }
-    if( m_book->GetSelection() == 4 && aEvent.GetCol() >= 4 && aEvent.GetRow() < (int) m_stagedStructure.bends.size() )
+    if( page == 4 && aEvent.GetCol() >= 4 && aEvent.GetRow() < (int) m_stagedStructure.bends.size() )
     { double x1=0,y1=0,x2=0,y2=0; if( sscanf( record.details.ToUTF8().data(), "sequence %*d; axis %lf,%lf -> %lf,%lf", &x1,&y1,&x2,&y2 ) == 4 ) { m_stagedStructure.bends[aEvent.GetRow()].start = VECTOR2I( KiROUND(x1*1e6),KiROUND(y1*1e6) ); m_stagedStructure.bends[aEvent.GetRow()].end = VECTOR2I( KiROUND(x2*1e6),KiROUND(y2*1e6) ); } }
     MarkChanged();
     aEvent.Skip();
@@ -1091,25 +1116,21 @@ bool PANEL_SETUP_RIGID_FLEX::Validate( wxString* aError ) const
 
 bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
 {
-    auto syncGrid = []( wxGrid* grid, std::vector<RIGID_FLEX_UI_RECORD>& records )
+    // The records are the editable model: every cell edit, Add and the stack
+    // layer editor update them as they happen (OnCellChanged and friends).
+    // Several columns only *display* a summary of the record (polygon sizes,
+    // stack/region names, split bend fields), so copying cells back here would
+    // overwrite real data with display text.  This runs on every page change
+    // of Board Setup as well as on OK, so it must be idempotent: just commit
+    // a cell editor that is still open, which raises EVT_GRID_CELL_CHANGED.
+    for( wxGrid* grid : { m_regions, m_stacks, m_stiffeners, m_coverlays, m_bends } )
     {
         if( grid->IsCellEditControlShown() )
-            grid->SaveEditControlValue();
-
-        for( int row = 0; row < grid->GetNumberRows() && row < (int) records.size(); ++row )
         {
-            wxString* fields[] = { &records[row].name, &records[row].type, &records[row].stack,
-                                   &records[row].geometry, &records[row].details, &records[row].extra };
-            for( int col = 0; col < grid->GetNumberCols() && col < 6; ++col )
-                *fields[col] = grid->GetCellValue( row, col );
+            grid->SaveEditControlValue();
+            grid->HideCellEditControl();
         }
-    };
-
-    syncGrid( m_regions, m_regionData );
-    syncGrid( m_stacks, m_stackData );
-    syncGrid( m_stiffeners, m_stiffenerData );
-    syncGrid( m_coverlays, m_coverlayData );
-    syncGrid( m_bends, m_bendData );
+    }
 
     wxString error;
     if( !Validate( &error ) ) { m_validation->SetValue( error ); return false; }
@@ -1199,11 +1220,16 @@ bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
         if( sscanf( m_bendData[i].geometry.ToUTF8().data(), "%lf", &radius ) == 1 ) structure.bends[i].inner_radius_mm = radius;
         double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
         int sequence = 0; char side[16] = {}; double neutral = -1;
-        if( sscanf( m_bendData[i].details.ToUTF8().data(), "sequence %d; axis %lf,%lf -> %lf,%lf; side %15[^;]; neutral %lf", &sequence, &x1, &y1, &x2, &y2, side, &neutral ) >= 5 )
+        const int parsed = sscanf( m_bendData[i].details.ToUTF8().data(),
+                                   "sequence %d; axis %lf,%lf -> %lf,%lf; side %15[^;]; neutral %lf", &sequence,
+                                   &x1, &y1, &x2, &y2, side, &neutral );
+        if( parsed >= 5 )
         {
             structure.bends[i].sequence = sequence;
             if( side[0] ) structure.bends[i].moving_side_left = strcmp( side, "right" ) != 0;
-            if( neutral >= 0 ) structure.bends[i].neutral_axis_offset_mm = neutral;
+            // An explicit neutral field applies both ways: >= 0 is an offset,
+            // < 0 returns the bend to the automatic t/2 neutral axis.
+            if( parsed == 7 ) structure.bends[i].neutral_axis_offset_mm = neutral < 0 ? -1.0 : neutral;
             structure.bends[i].start = VECTOR2I( KiROUND( x1 * 1e6 ), KiROUND( y1 * 1e6 ) );
             structure.bends[i].end = VECTOR2I( KiROUND( x2 * 1e6 ), KiROUND( y2 * 1e6 ) );
         }
