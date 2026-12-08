@@ -377,6 +377,25 @@ MB_ASSEMBLY_PANEL::MB_ASSEMBLY_PANEL( wxWindow* aParent ) :
     mateBox->Add( mateButtons, 0, wxTOP, 8 );
     col->Add( mateBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
 
+    // Interference
+    auto* hitBox = new wxStaticBoxSizer( wxVERTICAL, side, _( "3D Interference" ) );
+    wxWindow* hb = hitBox->GetStaticBox();
+    m_hitSummary = new wxStaticText( hb, wxID_ANY, wxEmptyString );
+    hitBox->Add( m_hitSummary, 0, wxBOTTOM, 4 );
+    m_hitList = new wxListCtrl( hb, wxID_ANY, wxDefaultPosition, wxSize( -1, 96 ),
+                                wxLC_REPORT | wxLC_SINGLE_SEL );
+    m_hitList->AppendColumn( _( "Kind" ), wxLIST_FORMAT_LEFT, 80 );
+    m_hitList->AppendColumn( _( "Between" ), wxLIST_FORMAT_LEFT, 180 );
+    m_hitList->AppendColumn( _( "Amount" ), wxLIST_FORMAT_LEFT, 80 );
+    hitBox->Add( m_hitList, 1, wxEXPAND );
+    auto* hitButtons = new wxBoxSizer( wxHORIZONTAL );
+    auto* check = new wxButton( hb, wxID_ANY, _( "Check Interference" ) );
+    auto* step = new wxButton( hb, wxID_ANY, _( "Export STEP..." ) );
+    hitButtons->Add( check, 0, wxRIGHT, 6 );
+    hitButtons->Add( step, 0 );
+    hitBox->Add( hitButtons, 0, wxTOP, 6 );
+    col->Add( hitBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
+
     // Placement
     auto* placeBox = new wxStaticBoxSizer( wxVERTICAL, side, _( "Placement (unmated boards)" ) );
     wxWindow* pb = placeBox->GetStaticBox();
@@ -395,25 +414,6 @@ MB_ASSEMBLY_PANEL::MB_ASSEMBLY_PANEL( wxWindow* aParent ) :
     auto* applyPlace = new wxButton( pb, wxID_ANY, _( "Apply Placement" ) );
     placeBox->Add( applyPlace, 0, wxTOP, 6 );
     col->Add( placeBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
-
-    // Interference
-    auto* hitBox = new wxStaticBoxSizer( wxVERTICAL, side, _( "3D Interference" ) );
-    wxWindow* hb = hitBox->GetStaticBox();
-    m_hitSummary = new wxStaticText( hb, wxID_ANY, wxEmptyString );
-    hitBox->Add( m_hitSummary, 0, wxBOTTOM, 4 );
-    m_hitList = new wxListCtrl( hb, wxID_ANY, wxDefaultPosition, wxSize( -1, 150 ),
-                                wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_hitList->AppendColumn( _( "Kind" ), wxLIST_FORMAT_LEFT, 80 );
-    m_hitList->AppendColumn( _( "Between" ), wxLIST_FORMAT_LEFT, 180 );
-    m_hitList->AppendColumn( _( "Amount" ), wxLIST_FORMAT_LEFT, 80 );
-    hitBox->Add( m_hitList, 1, wxEXPAND );
-    auto* hitButtons = new wxBoxSizer( wxHORIZONTAL );
-    auto* check = new wxButton( hb, wxID_ANY, _( "Check Interference" ) );
-    auto* step = new wxButton( hb, wxID_ANY, _( "Export STEP..." ) );
-    hitButtons->Add( check, 0, wxRIGHT, 6 );
-    hitButtons->Add( step, 0 );
-    hitBox->Add( hitButtons, 0, wxTOP, 6 );
-    col->Add( hitBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
 
     side->SetSizer( col );
     main->Add( side, 0, wxEXPAND );

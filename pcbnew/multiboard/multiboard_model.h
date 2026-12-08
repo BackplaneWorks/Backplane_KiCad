@@ -96,7 +96,7 @@ struct MB_MODULE
     std::string           project;      ///< Child .kicad_pro, relative to the system file
     double                x_mm = 0.0;   ///< Sheet position of the block's top-left corner
     double                y_mm = 0.0;
-    double                width_mm = 60.0;
+    double                width_mm = 76.2;
     std::vector<MB_ENTRY> entries;
 
     const MB_ENTRY* FindEntry( const std::string& aRef ) const;

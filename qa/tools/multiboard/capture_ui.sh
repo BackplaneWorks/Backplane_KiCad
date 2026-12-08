@@ -77,7 +77,8 @@ shot 06-connection-manager
 closedlg "$CM" "Connection Manager" || { shot debug-cm-not-closed; xdotool getwindowgeometry "$CM"; }
 
 # Update Child Boards: the reverse ECO, previewed then written into the child .kicad_pcb
-focus "$MB"; key ctrl+shift+u
+
+focus "$MB"; key ctrl+shift+p
 UP=$(waitwin "Update Child Boards" 60) || exit 1
 place "$UP" 90 120
 shot 07-eco-update-child-boards-preview

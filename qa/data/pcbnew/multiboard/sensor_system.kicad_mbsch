@@ -7,7 +7,7 @@
 		(name "MAIN")
 		(project "main/main.kicad_pro")
 		(at 45.72 71.12)
-		(width 62)
+		(width 76.2)
 		(entry
 			(ref "J4")
 			(footprint "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
@@ -51,7 +51,7 @@
 		(name "SENSOR")
 		(project "sensor/sensor.kicad_pro")
 		(at 165.1 40.64)
-		(width 62)
+		(width 76.2)
 		(entry
 			(ref "J1")
 			(footprint "Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical")
@@ -75,7 +75,7 @@
 		(name "DISPLAY")
 		(project "display/display.kicad_pro")
 		(at 165.1 129.54)
-		(width 62)
+		(width 76.2)
 		(entry
 			(ref "J1")
 			(footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical")

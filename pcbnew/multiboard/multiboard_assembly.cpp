@@ -827,6 +827,12 @@ MB_BOARD_GEOMETRY MbLoadBoardGeometry( const std::string& aModule, const std::fi
         geometry.parts.push_back( std::move( part ) );
     }
 
+    // XCAF gives unnamed instances an entry tag ("=>[0:1:1:8]"); name the board body plainly.
+    auto unnamed = []( const std::string& aName )
+    {
+        return aName.empty() || aName.rfind( "=>", 0 ) == 0;
+    };
+
     if( geometry.parts.empty() )
         throw std::runtime_error( "board geometry is empty: " + aStep.string() );
 
@@ -842,6 +848,12 @@ MB_BOARD_GEOMETRY MbLoadBoardGeometry( const std::string& aModule, const std::fi
         std::max_element( geometry.parts.begin(), geometry.parts.end(),
                           [&]( const MB_PART& a, const MB_PART& b ) { return area( a ) < area( b ); } )
                 ->board_body = true;
+    }
+
+    for( MB_PART& part : geometry.parts )
+    {
+        if( part.board_body && unnamed( part.name ) )
+            part.name = "board";
     }
 
     return geometry;

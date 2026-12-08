@@ -186,7 +186,7 @@ void MULTIBOARD_FRAME::buildMenus()
 
     auto* design = new wxMenu;
     design->Append( ID_MB_IMPORT, _( "&Import Changes from Child Boards...\tCtrl+Shift+I" ) );
-    design->Append( ID_MB_UPDATE, _( "&Update Child Boards...\tCtrl+Shift+U" ) );
+    design->Append( ID_MB_UPDATE, _( "&Update Child Boards...\tCtrl+Shift+P" ) );
     design->AppendSeparator();
     design->Append( ID_MB_CONNMGR, _( "Connection &Manager...\tCtrl+Shift+M" ) );
     design->Append( ID_MB_ERC, _( "Run Cross-Board &ERC\tCtrl+Shift+E" ) );

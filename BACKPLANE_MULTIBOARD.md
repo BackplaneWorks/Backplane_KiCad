@@ -122,7 +122,7 @@ The Multi-Board Design window has the **System Schematic** (drag blocks, wheel z
 connection for the Connection Manager) and the **3D Assembly** (orbit/pan/zoom view, board list
 with visibility, connector mate controls, placement, interference list, STEP export) tabs, and the
 ERC message list below them.  Shortcuts: Ctrl+Shift+M Connection Manager, Ctrl+Shift+E ERC,
-Ctrl+Shift+I Import Changes, Ctrl+Shift+U Update Child Boards, Alt+1 / Alt+3 tabs,
+Ctrl+Shift+I Import Changes, Ctrl+Shift+P Update Child Boards, Alt+1 / Alt+3 tabs,
 Ctrl+Shift+K interference check, Ctrl+Shift+X STEP export.
 
 The 3D view tessellates the solids of KiCad's own STEP export of each child board (with their
