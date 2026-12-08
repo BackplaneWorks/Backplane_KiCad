@@ -1,0 +1,13 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_copper_edge_clearance": 0.3
+      }
+    }
+  },
+  "meta": {
+    "filename": "rigid_flex_fixture.kicad_pro",
+    "version": 3
+  }
+}

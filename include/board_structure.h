@@ -32,6 +32,10 @@ struct BOARD_STRUCTURE_MATERIAL
     int64_t thickness_nm = 0;
     int64_t min_thickness_nm = 0;
     int64_t max_thickness_nm = 0;
+    // Optional dielectric properties at the fabricator's reference frequency.
+    // Zero means "not specified" and is omitted from the companion file.
+    double dielectric_constant = 0.0;
+    double loss_tangent = 0.0;
 };
 
 struct BOARD_STRUCTURE_STACK
@@ -109,6 +113,27 @@ struct BOARD_STRUCTURE_COVERLAY
     int64_t registration_tolerance_nm = 0;
 };
 
+/// Side-attached laminate film that is neither coverlay nor stiffener:
+/// pressure-sensitive adhesive (e.g. 3M 467MP/468MP) and EMI shielding film.
+enum class BOARD_STRUCTURE_FILM_KIND
+{
+    PSA,
+    EMI_SHIELD
+};
+
+struct BOARD_STRUCTURE_FILM
+{
+    std::string id;
+    std::string region_id;
+    BOARD_STRUCTURE_FILM_KIND kind = BOARD_STRUCTURE_FILM_KIND::PSA;
+    BOARD_STRUCTURE_POLYGON shape;
+    std::string material;
+    int64_t thickness_nm = 0;
+    bool top = true;
+    // EMI film only: net the conductive layer is grounded to (informational).
+    std::string ground_net;
+};
+
 struct BOARD_STRUCTURE_BEND
 {
     std::string id;
@@ -120,6 +145,22 @@ struct BOARD_STRUCTURE_BEND
     double neutral_axis_offset_mm = -1.0;
     bool moving_side_left = true;
     int sequence = 0;
+};
+
+/// Fabricator-specific flex DRC limits.  Defaults follow common flex design
+/// guides (IPC-2223 and fabricator capability sheets) and are persisted in
+/// the companion only when changed.
+struct BOARD_STRUCTURE_RULES
+{
+    double bend_keepout_mm = 0.5;              ///< pads/vias/courtyards away from bend strips
+    double transition_keepout_mm = 0.75;       ///< pads/vias away from rigid-flex boundary
+    double min_bend_crossing_angle_deg = 80.0; ///< track-to-bend-line angle (90 = perpendicular)
+    double stiffener_bend_clearance_mm = 0.5;  ///< stiffener edge to bend strip
+    double coverlay_opening_margin_mm = 0.05;  ///< pad to coverlay opening edge
+    bool   check_stacked_copper = true;        ///< I-beam check on adjacent flex layers
+    bool   require_teardrops = false;          ///< teardrops at track-pad junctions on flex (opt-in)
+
+    bool operator==( const BOARD_STRUCTURE_RULES& ) const = default;
 };
 
 struct BOARD_STRUCTURE_VALIDATION
@@ -143,6 +184,8 @@ public:
     std::vector<BOARD_STRUCTURE_STIFFENER> stiffeners;
     std::vector<BOARD_STRUCTURE_COVERLAY> coverlays;
     std::vector<BOARD_STRUCTURE_BEND> bends;
+    std::vector<BOARD_STRUCTURE_FILM> films;
+    BOARD_STRUCTURE_RULES rules;
 
     // Unknown top-level fields survive a load/save cycle for forward compatibility.
     nlohmann::json unknown = nlohmann::json::object();
@@ -167,6 +210,18 @@ public:
 
     static double BendStripLengthMm( const BOARD_STRUCTURE_BEND& aBend, double aThicknessMm = 0.0 );
 
+    /// Nominal laminate thickness of the stack assigned to a bend's region (mm).
+    double BendStackThicknessMm( const BOARD_STRUCTURE_BEND& aBend ) const;
+
+    /// Developed bend strip (flat state) as a closed quadrilateral.  Returns
+    /// false for a degenerate bend axis.
+    bool BendStrip( const BOARD_STRUCTURE_BEND& aBend, BOARD_STRUCTURE_POLYGON& aStrip ) const;
+
+    /// Nominal total thickness of a stack (mm), sum of all materials.
+    static double StackThicknessMm( const BOARD_STRUCTURE_STACK& aStack );
+
+    static const char* FilmKindName( BOARD_STRUCTURE_FILM_KIND aKind );
+
     // Fold a flat board point into the bend's local cylindrical frame.  The
     // returned coordinates are millimetres in the board mechanical frame;
     // electrical artwork remains in its original flat coordinates.
@@ -176,9 +231,13 @@ public:
     // Apply all bends in developed sequence order.  Hinge side tests use the
     // original board coordinates while each later hinge frame is transported
     // through the preceding folds.
+    //
+    // aFoldFraction (0..1) animates every bend toward its target angle while
+    // keeping the developed strip length, so a partial fold has a larger
+    // radius rather than a shorter strip.
     static VECTOR3D FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& aBends,
                                  const VECTOR3D& aFlatPoint, double aThicknessMm = 0.0,
-                                 double aBendDatumZ = 0.0 );
+                                 double aBendDatumZ = 0.0, double aFoldFraction = 1.0 );
 
     // Test the complete base/adhesive/reinforcement tolerance interval against
     // a connector's required mating interval.

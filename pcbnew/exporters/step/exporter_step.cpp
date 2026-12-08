@@ -20,6 +20,7 @@
  */
 
 #include "exporter_step.h"
+#include <algorithm>
 #include <advanced_config.h>
 #include <board.h>
 #include <board_design_settings.h>
@@ -1335,6 +1336,7 @@ bool EXPORTER_STEP::buildBoard3DShapes()
     if( !m_board->GetBoardStructure().Empty() )
         m_pcbModel->SetBoardStructure( &m_board->GetBoardStructure() );
     m_pcbModel->SetFolded( m_params.m_Folded );
+    m_pcbModel->SetFoldFraction( std::clamp( m_params.m_FoldPercent, 0.0, 100.0 ) / 100.0 );
     m_pcbModel->SetFoldOrigin( origin );
     m_pcbModel->SetEnabledLayers( m_layersToExport );
     m_pcbModel->SetFuseShapes( m_params.m_FuseShapes );

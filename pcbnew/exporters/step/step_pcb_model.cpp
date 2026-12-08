@@ -2049,7 +2049,8 @@ bool STEP_PCB_MODEL::AddComponent( const wxString& aBaseName, const wxString& aF
             {
                 const VECTOR3D folded = BOARD_STRUCTURE::FoldPointMm( m_structure->bends, point,
                                                                        thicknessForBend( m_structure->bends.front() ),
-                                                                       m_structure->BendDatumZMm() );
+                                                                       m_structure->BendDatumZMm(),
+                                                                       m_foldFraction );
                 return gp_Pnt( folded.x - originX, -( folded.y - originY ), folded.z );
             };
             const gp_Pnt flat = gp_Pnt( absX - originX, -( absY - originY ), 0.0 );
@@ -2775,7 +2776,7 @@ static bool makeFoldedRegionSolids( std::vector<TopoDS_Shape>& aShapes,
                                     const std::vector<BOARD_STRUCTURE_BEND>* aBends,
                                     double aThickness, double aZ, const VECTOR2D& aOrigin,
                                     double aFoldThickness, double aFoldDatumZ,
-                                    REPORTER* aReporter )
+                                    REPORTER* aReporter, double aFoldFraction = 1.0 )
 {
     if( aThickness <= 0.0 )
         return false;
@@ -2788,7 +2789,7 @@ static bool makeFoldedRegionSolids( std::vector<TopoDS_Shape>& aShapes,
     {
         VECTOR3D flat( pcbIUScale.IUTomm( p.x ), pcbIUScale.IUTomm( p.y ), z );
         VECTOR3D folded = aBends ? BOARD_STRUCTURE::FoldPointMm( *aBends, flat, aFoldThickness,
-                                                                   aFoldDatumZ ) : flat;
+                                                                   aFoldDatumZ, aFoldFraction ) : flat;
         return gp_Pnt( folded.x - pcbIUScale.IUTomm( aOrigin.x ),
                        -( folded.y - pcbIUScale.IUTomm( aOrigin.y ) ), folded.z );
     };
@@ -2884,11 +2885,12 @@ static bool makeFoldedRegionPartitioned( std::vector<TopoDS_Shape>& aShapes,
                                           const std::vector<BOARD_STRUCTURE_BEND>& aBends,
                                           double aThickness, double aZ,
                                           const VECTOR2D& aOrigin, REPORTER* aReporter,
-                                          double aFoldThickness, double aFoldDatumZ )
+                                          double aFoldThickness, double aFoldDatumZ,
+                                          double aFoldFraction = 1.0 )
 {
     if( aBends.empty() )
         return makeFoldedRegionSolids( aShapes, aPoly, nullptr, aThickness, aZ, aOrigin,
-                                       aFoldThickness, aFoldDatumZ, aReporter );
+                                       aFoldThickness, aFoldDatumZ, aReporter, aFoldFraction );
 
     // Every bend is described in developed coordinates.  Partitioning at all
     // hinge boundaries and arc samples lets the facet mapper compose the
@@ -2987,7 +2989,7 @@ static bool makeFoldedRegionPartitioned( std::vector<TopoDS_Shape>& aShapes,
     {
         made = true;
         if( !makeFoldedRegionSolids( aShapes, section, &aBends, aThickness, aZ, aOrigin,
-                                     aFoldThickness, aFoldDatumZ, aReporter ) )
+                                     aFoldThickness, aFoldDatumZ, aReporter, aFoldFraction ) )
             failed = true;
     }
     return made && !failed;
@@ -3115,7 +3117,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
 
             bool made = m_folded && bends
                     ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, thickness,
-                                                    regionalBoardZ, aOrigin, m_reporter, foldThickness, foldDatumZ )
+                                                    regionalBoardZ, aOrigin, m_reporter, foldThickness, foldDatumZ, m_foldFraction )
                     : m_folded
                     ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, thickness, regionalBoardZ,
                                                aOrigin, foldThickness, foldDatumZ, m_reporter )
@@ -3184,7 +3186,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                 const double adhesiveZ = stiffener.top ? parentZ + parentThickness : parentZ - adhesive;
                 bool adhesiveMade = m_folded && bends
                         ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, adhesive, adhesiveZ,
-                                                       aOrigin, m_reporter, foldThickness, foldDatumZ )
+                                                       aOrigin, m_reporter, foldThickness, foldDatumZ, m_foldFraction )
                         : m_folded
                         ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, adhesive, adhesiveZ,
                                                   aOrigin, foldThickness, foldDatumZ, m_reporter )
@@ -3197,7 +3199,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
                 }
             }
             bool made = m_folded && bends
-                    ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, t, foldedZ, aOrigin, m_reporter, foldThickness, foldDatumZ )
+                    ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, t, foldedZ, aOrigin, m_reporter, foldThickness, foldDatumZ, m_foldFraction )
                     : m_folded
                     ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, t, foldedZ, aOrigin, foldThickness, foldDatumZ, m_reporter )
                     : MakeShapes( m_board_outlines, poly, false, signedThickness, z, aOrigin );
@@ -3287,7 +3289,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
             {
                 const bool made = m_folded && bends
                         ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, adhesive,
-                                                       adhesiveZ, aOrigin, m_reporter, foldThickness, foldDatumZ )
+                                                       adhesiveZ, aOrigin, m_reporter, foldThickness, foldDatumZ, m_foldFraction )
                         : m_folded
                         ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, adhesive,
                                                   adhesiveZ, aOrigin, foldThickness, foldDatumZ, m_reporter )
@@ -3304,7 +3306,7 @@ bool STEP_PCB_MODEL::CreatePCB( SHAPE_POLY_SET& aOutline, const VECTOR2D& aOrigi
             {
                 const bool made = m_folded && bends
                         ? makeFoldedRegionPartitioned( m_board_outlines, poly, *bends, coverlayThickness,
-                                                       coverlayZ, aOrigin, m_reporter, foldThickness, foldDatumZ )
+                                                       coverlayZ, aOrigin, m_reporter, foldThickness, foldDatumZ, m_foldFraction )
                         : m_folded
                         ? makeFoldedRegionSolids( m_board_outlines, poly, nullptr, coverlayThickness,
                                                   coverlayZ, aOrigin, foldThickness, foldDatumZ, m_reporter )

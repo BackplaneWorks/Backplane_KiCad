@@ -17,6 +17,8 @@
 #include <wx/grid.h>
 #include <wx/notebook.h>
 #include <wx/dcbuffer.h>
+#include <wx/panel.h>
+#include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -33,60 +35,294 @@ enum
     , ID_RF_LAYERS
 };
 
+/// Colour used for a ply in the cross-section views (category + material).
+wxColour plyColour( const BOARD_STRUCTURE_MATERIAL& aMaterial )
+{
+    const wxString category = wxString::FromUTF8( aMaterial.category ).Lower();
+    const wxString material = wxString::FromUTF8( aMaterial.material ).Lower();
+    if( category == wxS( "copper" ) ) return wxColour( 200, 117, 51 );
+    if( category.Contains( wxS( "coverlay" ) ) ) return wxColour( 214, 160, 20 );
+    if( category.Contains( wxS( "stiffener" ) ) ) return wxColour( 150, 155, 160 );
+    if( category.Contains( wxS( "adhesive" ) ) || category == wxS( "psa" ) ) return wxColour( 240, 228, 160 );
+    if( category.Contains( wxS( "emi" ) ) ) return wxColour( 190, 195, 205 );
+    if( material.Contains( wxS( "polyimide" ) ) || material.Contains( wxS( "kapton" ) ) || material.Contains( wxS( "pyralux" ) ) )
+        return wxColour( 230, 170, 40 );
+    return wxColour( 120, 150, 95 ); // FR4 / prepreg
+}
+
+/**
+ * Editor for one regional sub-stack: ordered plies with category, material,
+ * copper layer (by board layer name), thickness with tolerances, Dk/Df and
+ * physical Z offset, plus a live, to-scale cross-section.
+ */
 class STACK_LAYERS_DIALOG : public wxDialog
 {
+    enum COL { C_ID, C_CATEGORY, C_MATERIAL, C_LAYER, C_THK, C_MIN, C_MAX, C_DK, C_DF, C_Z, C_COUNT };
+
 public:
-    STACK_LAYERS_DIALOG( wxWindow* parent, BOARD_STRUCTURE_STACK& stack ) : wxDialog( parent, wxID_ANY, _( "Edit Stack Layers" ), wxDefaultPosition, wxSize( 1250, 450 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ), m_stack( stack ), m_working( stack )
+    STACK_LAYERS_DIALOG( wxWindow* parent, const BOARD* aBoard, BOARD_STRUCTURE_STACK& stack ) :
+            wxDialog( parent, wxID_ANY, wxString::Format( _( "Sub-Stack Layers: %s" ), wxString::FromUTF8( stack.name ) ),
+                      wxDefaultPosition, wxSize( 1560, 640 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
+            m_board( aBoard ), m_stack( stack ), m_working( stack )
     {
+        m_layerNames.Add( wxS( "-" ) );
+        for( PCB_LAYER_ID layer : LSET::AllCuMask().Seq() )
+        {
+            if( !aBoard || aBoard->IsLayerEnabled( layer ) )
+            {
+                m_layerNames.Add( aBoard ? aBoard->GetLayerName( layer ) : LayerName( layer ) );
+                m_layerIds.push_back( layer );
+            }
+        }
+
         auto* root = new wxBoxSizer( wxVERTICAL );
+        root->Add( new wxStaticText( this, wxID_ANY,
+                                     _( "Plies are listed top to bottom. Copper plies reference the board copper layer "
+                                        "they carry; shared layers must keep the same Z offset in every sub-stack." ) ),
+                   0, wxALL, 6 );
         m_grid = new wxGrid( this, wxID_ANY );
-        m_grid->CreateGrid( 0, 7 );
-        const wxString labels[] = { _( "Material ID" ), _( "Category / material" ), _( "Global copper ID (-1 none)" ), _( "Thickness (mm)" ), _( "Min (mm)" ), _( "Max (mm)" ), _( "Z offset (mm)" ) };
-        const int widths[] = { 130, 250, 210, 130, 120, 120, 140 };
-        m_grid->SetRowLabelSize( 40 );
-        for( int i = 0; i < 7; ++i )
+        m_grid->CreateGrid( 0, C_COUNT );
+        const wxString labels[] = { _( "ID" ), _( "Category" ), _( "Material" ), _( "Copper layer" ),
+                                    _( "Thickness (mm)" ), _( "Min (mm)" ), _( "Max (mm)" ), _( "Dk" ), _( "Df" ),
+                                    _( "Z bottom (mm)" ) };
+        const int widths[] = { 90, 100, 245, 115, 120, 85, 85, 60, 70, 115 };
+        m_grid->SetRowLabelSize( 34 );
+        for( int i = 0; i < C_COUNT; ++i )
         {
             m_grid->SetColLabelValue( i, labels[i] );
             m_grid->SetColSize( i, widths[i] );
         }
-        root->Add( m_grid, 1, wxEXPAND | wxALL, 6 );
+        wxArrayString categories;
+        for( const char* c : { "copper", "dielectric", "prepreg", "adhesive", "coverlay", "stiffener", "psa", "emi_shield" } )
+            categories.Add( c );
+        wxGridCellAttr* categoryAttr = new wxGridCellAttr;
+        categoryAttr->SetEditor( new wxGridCellChoiceEditor( categories, true ) );
+        m_grid->SetColAttr( C_CATEGORY, categoryAttr );
+        wxGridCellAttr* layerAttr = new wxGridCellAttr;
+        layerAttr->SetEditor( new wxGridCellChoiceEditor( m_layerNames ) );
+        m_grid->SetColAttr( C_LAYER, layerAttr );
+        for( int col : { C_THK, C_MIN, C_MAX, C_DK, C_DF, C_Z } )
+        {
+            wxGridCellAttr* attr = new wxGridCellAttr;
+            attr->SetAlignment( wxALIGN_RIGHT, wxALIGN_CENTER );
+            m_grid->SetColAttr( col, attr );
+        }
+        m_grid->Bind( wxEVT_GRID_CELL_CHANGED, [this]( wxGridEvent& e ) { RefreshSummary(); e.Skip(); } );
+
+        auto* body = new wxBoxSizer( wxHORIZONTAL );
+        body->Add( m_grid, 1, wxEXPAND | wxRIGHT, 6 );
+        m_section = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxSize( 260, -1 ) );
+        m_section->SetBackgroundStyle( wxBG_STYLE_PAINT );
+        m_section->Bind( wxEVT_PAINT, &STACK_LAYERS_DIALOG::OnPaintSection, this );
+        body->Add( m_section, 0, wxEXPAND );
+        root->Add( body, 1, wxEXPAND | wxLEFT | wxRIGHT, 6 );
+
+        m_summary = new wxStaticText( this, wxID_ANY, wxEmptyString );
+        root->Add( m_summary, 0, wxEXPAND | wxALL, 6 );
+
         auto* row = new wxBoxSizer( wxHORIZONTAL );
-        auto add = [&]( const wxString& label, int id ) { auto* b = new wxButton( this, id, label ); row->Add( b, 0, wxRIGHT, 4 ); Bind( wxEVT_BUTTON, &STACK_LAYERS_DIALOG::OnButton, this, id ); };
-        add( _( "Add" ), wxID_ADD ); add( _( "Delete" ), wxID_REMOVE ); add( _( "Move up" ), wxID_UP ); add( _( "Move down" ), wxID_DOWN );
-        row->AddStretchSpacer(); row->Add( new wxButton( this, wxID_CANCEL, _( "Cancel" ) ), 0, wxRIGHT, 4 ); row->Add( new wxButton( this, wxID_OK, _( "OK" ) ), 0 );
-        root->Add( row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 ); SetSizer( root );
-        for( size_t i = 0; i < m_working.layers.size(); ++i ) AddLayer( i );
+        auto add = [&]( const wxString& label, int id )
+        {
+            auto* b = new wxButton( this, id, label );
+            row->Add( b, 0, wxRIGHT, 4 );
+            Bind( wxEVT_BUTTON, &STACK_LAYERS_DIALOG::OnButton, this, id );
+        };
+        add( _( "Add Ply" ), wxID_ADD );
+        add( _( "Delete" ), wxID_REMOVE );
+        add( _( "Move Up" ), wxID_UP );
+        add( _( "Move Down" ), wxID_DOWN );
+        add( _( "Restack Z" ), wxID_REFRESH );
+        row->AddStretchSpacer();
+        row->Add( new wxButton( this, wxID_CANCEL, _( "Cancel" ) ), 0, wxRIGHT, 4 );
+        row->Add( new wxButton( this, wxID_OK, _( "OK" ) ), 0 );
+        root->Add( row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
+        SetSizer( root );
+
+        // Display top ply first (largest Z).
+        std::vector<size_t> order( m_working.layers.size() );
+        for( size_t i = 0; i < order.size(); ++i ) order[i] = i;
+        std::stable_sort( order.begin(), order.end(),
+                          [&]( size_t a, size_t b ) { return m_working.layers[a].z_offset_nm > m_working.layers[b].z_offset_nm; } );
+        for( size_t i : order ) AddLayer( m_working.layers[i] );
+        RefreshSummary();
     }
+
 private:
-    void AddLayer( size_t row )
+    wxString layerName( int aLayer ) const
     {
-        m_grid->AppendRows(); const auto& layer = m_working.layers[row];
-        const BOARD_STRUCTURE_MATERIAL* material = nullptr;
-        for( const auto& candidate : m_working.materials ) if( candidate.id == layer.material_id ) { material = &candidate; break; }
-        m_grid->SetCellValue( row, 0, wxString::FromUTF8( layer.material_id ) );
-        m_grid->SetCellValue( row, 1, material ? wxString::Format( "%s / %s", wxString::FromUTF8( material->category ), wxString::FromUTF8( material->material ) ) : wxString() );
-        m_grid->SetCellValue( row, 2, wxString::Format( "%d", layer.global_copper_layer ) );
-        m_grid->SetCellValue( row, 3, material ? wxString::Format( "%.4f", material->thickness_nm / 1e6 ) : wxString() );
-        m_grid->SetCellValue( row, 4, material ? wxString::Format( "%.4f", material->min_thickness_nm / 1e6 ) : wxString() );
-        m_grid->SetCellValue( row, 5, material ? wxString::Format( "%.4f", material->max_thickness_nm / 1e6 ) : wxString() );
-        m_grid->SetCellValue( row, 6, wxString::Format( "%.4f", layer.z_offset_nm / 1e6 ) );
+        for( size_t i = 0; i < m_layerIds.size(); ++i )
+            if( m_layerIds[i] == aLayer ) return m_layerNames[i + 1];
+        return wxS( "-" );
     }
+
+    int layerId( const wxString& aName ) const
+    {
+        for( size_t i = 0; i < m_layerIds.size(); ++i )
+            if( m_layerNames[i + 1] == aName ) return m_layerIds[i];
+        return -1;
+    }
+
+    static wxString num( double v, int digits = 4 ) { return wxString::FromCDouble( v, digits ); }
+
+    void AddLayer( const BOARD_STRUCTURE_STACK::LAYER_INSTANCE& layer )
+    {
+        m_grid->AppendRows();
+        const int row = m_grid->GetNumberRows() - 1;
+        const BOARD_STRUCTURE_MATERIAL* material = nullptr;
+        for( const auto& candidate : m_working.materials )
+            if( candidate.id == layer.material_id ) { material = &candidate; break; }
+        m_grid->SetCellValue( row, C_ID, wxString::FromUTF8( layer.material_id ) );
+        m_grid->SetCellValue( row, C_LAYER, layerName( layer.global_copper_layer ) );
+        m_grid->SetCellValue( row, C_Z, num( layer.z_offset_nm / 1e6 ) );
+        if( !material ) return;
+        m_grid->SetCellValue( row, C_CATEGORY, wxString::FromUTF8( material->category ) );
+        m_grid->SetCellValue( row, C_MATERIAL, wxString::FromUTF8( material->material ) );
+        m_grid->SetCellValue( row, C_THK, num( material->thickness_nm / 1e6 ) );
+        m_grid->SetCellValue( row, C_MIN, num( material->min_thickness_nm / 1e6 ) );
+        m_grid->SetCellValue( row, C_MAX, num( material->max_thickness_nm / 1e6 ) );
+        m_grid->SetCellValue( row, C_DK, material->dielectric_constant > 0 ? num( material->dielectric_constant, 2 ) : wxString() );
+        m_grid->SetCellValue( row, C_DF, material->loss_tangent > 0 ? num( material->loss_tangent, 4 ) : wxString() );
+    }
+
+    void SwapRows( int a, int b )
+    {
+        for( int col = 0; col < C_COUNT; ++col )
+        {
+            wxString value = m_grid->GetCellValue( a, col );
+            m_grid->SetCellValue( a, col, m_grid->GetCellValue( b, col ) );
+            m_grid->SetCellValue( b, col, value );
+        }
+    }
+
     void OnButton( wxCommandEvent& event )
     {
+        m_grid->SaveEditControlValue();
         const int row = m_grid->GetGridCursorRow();
-        if( event.GetId() == wxID_ADD ) { m_grid->AppendRows(); return; }
-        if( row < 0 || row >= m_grid->GetNumberRows() ) return;
-        if( event.GetId() == wxID_REMOVE ) { m_grid->DeleteRows( row ); return; }
-        int other = event.GetId() == wxID_UP ? row - 1 : row + 1;
-        if( other < 0 || other >= m_grid->GetNumberRows() ) return;
-        for( int col = 0; col < 7; ++col ) { wxString value = m_grid->GetCellValue( row, col ); m_grid->SetCellValue( row, col, m_grid->GetCellValue( other, col ) ); m_grid->SetCellValue( other, col, value ); }
-        m_grid->SetGridCursor( other, 0 );
+        if( event.GetId() == wxID_ADD )
+        {
+            m_grid->AppendRows();
+            const int r = m_grid->GetNumberRows() - 1;
+            m_grid->SetCellValue( r, C_ID, wxString::Format( wxS( "%s-%d" ), wxString::FromUTF8( m_working.id ), r + 1 ) );
+            m_grid->SetCellValue( r, C_CATEGORY, wxS( "dielectric" ) );
+            m_grid->SetCellValue( r, C_MATERIAL, wxS( "Polyimide" ) );
+            m_grid->SetCellValue( r, C_LAYER, wxS( "-" ) );
+            for( int col : { C_THK, C_MIN, C_MAX } ) m_grid->SetCellValue( r, col, num( 0.025 ) );
+            m_grid->SetCellValue( r, C_Z, num( 0.0 ) );
+        }
+        else if( event.GetId() == wxID_REFRESH )
+        {
+            Restack();
+        }
+        else if( row >= 0 && row < m_grid->GetNumberRows() )
+        {
+            if( event.GetId() == wxID_REMOVE ) m_grid->DeleteRows( row );
+            else
+            {
+                const int other = event.GetId() == wxID_UP ? row - 1 : row + 1;
+                if( other >= 0 && other < m_grid->GetNumberRows() )
+                {
+                    SwapRows( row, other );
+                    m_grid->SetGridCursor( other, 0 );
+                }
+            }
+        }
+        RefreshSummary();
     }
+
+    /// Recompute Z offsets from the row order, keeping the first dielectric
+    /// core centred on Z = 0 (the common flex datum).
+    void Restack()
+    {
+        const int rows = m_grid->GetNumberRows();
+        std::vector<double> t( rows, 0.0 );
+        double total = 0.0;
+        int core = -1;
+        for( int r = 0; r < rows; ++r )
+        {
+            m_grid->GetCellValue( r, C_THK ).ToCDouble( &t[r] );
+            const wxString cat = m_grid->GetCellValue( r, C_CATEGORY ).Lower();
+            if( core < 0 && cat == wxS( "dielectric" ) && m_grid->GetCellValue( r, C_MATERIAL ).Lower().Contains( wxS( "polyimide" ) ) )
+                core = r;
+            total += t[r];
+        }
+        double z = 0.0;
+        if( core >= 0 )
+        {
+            for( int r = 0; r < core; ++r ) z += t[r];
+            z += t[core] / 2.0;
+        }
+        else
+        {
+            z = total / 2.0;
+        }
+        for( int r = 0; r < rows; ++r )
+        {
+            z -= t[r];
+            m_grid->SetCellValue( r, C_Z, num( z ) );
+        }
+    }
+
+    void RefreshSummary()
+    {
+        double total = 0.0;
+        int copper = 0;
+        for( int r = 0; r < m_grid->GetNumberRows(); ++r )
+        {
+            double t = 0.0;
+            m_grid->GetCellValue( r, C_THK ).ToCDouble( &t );
+            total += t;
+            copper += m_grid->GetCellValue( r, C_CATEGORY ).Lower() == wxS( "copper" );
+        }
+        m_summary->SetLabel( wxString::Format( _( "%s sub-stack: %d plies, %d copper layers, finished thickness %s mm" ),
+                                               m_working.kind == BOARD_STRUCTURE_STACK_KIND::FLEX ? _( "Flex" ) : _( "Rigid" ),
+                                               m_grid->GetNumberRows(), copper, num( total, 3 ) ) );
+        m_section->Refresh();
+    }
+
+    void OnPaintSection( wxPaintEvent& )
+    {
+        wxAutoBufferedPaintDC dc( m_section );
+        const wxSize size = m_section->GetClientSize();
+        dc.SetBackground( wxBrush( m_section->GetBackgroundColour() ) );
+        dc.Clear();
+        const int rows = m_grid->GetNumberRows();
+        if( rows == 0 ) return;
+        std::vector<double> t( rows, 0.0 );
+        double total = 0.0;
+        for( int r = 0; r < rows; ++r )
+        {
+            m_grid->GetCellValue( r, C_THK ).ToCDouble( &t[r] );
+            total += std::max( 0.0, t[r] );
+        }
+        // Each ply gets at least 14 px so thin copper and coverlay stay legible.
+        const int minBand = 14;
+        const int available = std::max( rows * minBand, size.y - 20 );
+        const double scale = total > 0 ? ( available - rows * minBand ) / total : 0.0;
+        int y = 10;
+        dc.SetFont( wxFont( wxFontInfo( 8 ) ) );
+        for( int r = 0; r < rows; ++r )
+        {
+            BOARD_STRUCTURE_MATERIAL m;
+            m.category = m_grid->GetCellValue( r, C_CATEGORY ).ToUTF8().data();
+            m.material = m_grid->GetCellValue( r, C_MATERIAL ).ToUTF8().data();
+            const int h = minBand + KiROUND( std::max( 0.0, t[r] ) * scale );
+            dc.SetPen( wxPen( wxColour( 80, 80, 80 ) ) );
+            dc.SetBrush( wxBrush( plyColour( m ) ) );
+            dc.DrawRectangle( 8, y, 90, h );
+            wxString label = m_grid->GetCellValue( r, C_LAYER );
+            if( label == wxS( "-" ) ) label = m_grid->GetCellValue( r, C_CATEGORY );
+            dc.SetTextForeground( wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOWTEXT ) );
+            dc.DrawText( wxString::Format( wxS( "%s  %s mm" ), label, m_grid->GetCellValue( r, C_THK ) ), 104,
+                         y + h / 2 - dc.GetCharHeight() / 2 );
+            y += h;
+        }
+    }
+
     bool Transfer()
     {
         m_error.clear();
-        std::vector<BOARD_STRUCTURE_STACK::LAYER_INSTANCE> layers;
         m_grid->SaveEditControlValue();
+        std::vector<BOARD_STRUCTURE_STACK::LAYER_INSTANCE> layers;
         std::vector<BOARD_STRUCTURE_MATERIAL> materials;
         std::set<int> copperLayerSet;
         std::vector<std::pair<int64_t, int>> copperByHeight;
@@ -98,43 +334,71 @@ private:
                 m_error = wxString::Format( _( "Row %d: %s" ), row + 1, message );
                 return false;
             };
-            wxString id = m_grid->GetCellValue( row, 0 ).Trim(); wxString materialText = m_grid->GetCellValue( row, 1 );
-            if( id.empty() || materialText.empty() ) return invalid( _( "material ID and category/material are required." ) );
-            long copper = -1; double thickness = 0, minThickness = 0, maxThickness = 0, z = 0;
-            if( !m_grid->GetCellValue( row, 2 ).ToLong( &copper ) || !m_grid->GetCellValue( row, 3 ).ToDouble( &thickness ) || !m_grid->GetCellValue( row, 4 ).ToDouble( &minThickness ) || !m_grid->GetCellValue( row, 5 ).ToDouble( &maxThickness ) || !m_grid->GetCellValue( row, 6 ).ToDouble( &z ) || !std::isfinite( thickness ) || !std::isfinite( minThickness ) || !std::isfinite( maxThickness ) || !std::isfinite( z ) || thickness <= 0 || minThickness < 0 || maxThickness < minThickness || ( maxThickness > 0 && ( minThickness > thickness || thickness > maxThickness ) ) ) return invalid( _( "thickness, min/max tolerances, and Z offset must be numeric and ordered." ) );
-            if( copper != -1 && ( copper < 0 || copper >= PCB_LAYER_ID_COUNT || !IsCopperLayer( copper ) ) ) return invalid( _( "global copper ID must be -1 or a valid copper layer." ) );
-            if( copper >= 0 && !copperLayerSet.insert( static_cast<int>( copper ) ).second ) return invalid( _( "global copper ID is duplicated." ) );
+            const wxString id = m_grid->GetCellValue( row, C_ID ).Trim();
+            const wxString category = m_grid->GetCellValue( row, C_CATEGORY ).Trim().Lower();
+            if( id.empty() || category.empty() ) return invalid( _( "ID and category are required." ) );
+            double thickness = 0, minThickness = 0, maxThickness = 0, z = 0, dk = 0, df = 0;
+            const wxString dkText = m_grid->GetCellValue( row, C_DK ).Trim();
+            const wxString dfText = m_grid->GetCellValue( row, C_DF ).Trim();
+            if( !m_grid->GetCellValue( row, C_THK ).ToCDouble( &thickness )
+                || !m_grid->GetCellValue( row, C_MIN ).ToCDouble( &minThickness )
+                || !m_grid->GetCellValue( row, C_MAX ).ToCDouble( &maxThickness )
+                || !m_grid->GetCellValue( row, C_Z ).ToCDouble( &z )
+                || ( !dkText.empty() && !dkText.ToCDouble( &dk ) ) || ( !dfText.empty() && !dfText.ToCDouble( &df ) )
+                || !std::isfinite( thickness ) || !std::isfinite( z ) || thickness <= 0 || minThickness < 0
+                || maxThickness < minThickness
+                || ( maxThickness > 0 && ( minThickness > thickness || thickness > maxThickness ) ) )
+                return invalid( _( "thickness, tolerances, Dk/Df and Z must be numeric; min <= nominal <= max." ) );
+            if( ( dk != 0 && dk < 1.0 ) || df < 0 || df >= 1.0 )
+                return invalid( _( "Dk must be at least 1 and Df between 0 and 1." ) );
+            const int copper = layerId( m_grid->GetCellValue( row, C_LAYER ) );
+            if( ( category == wxS( "copper" ) ) != ( copper >= 0 ) )
+                return invalid( _( "copper plies, and only copper plies, need a copper layer." ) );
+            if( copper >= 0 && !copperLayerSet.insert( copper ).second ) return invalid( _( "copper layer is used twice." ) );
             BOARD_STRUCTURE_MATERIAL material;
             material.id = id.ToUTF8().data();
-            if( !materialIds.insert( material.id ).second ) return invalid( _( "material ID is duplicated." ) );
-            for( const auto& old : m_working.materials )
-                if( old.id == material.id ) material = old;
-            const wxString category = materialText.BeforeFirst( '/' ).Trim();
+            if( !materialIds.insert( material.id ).second ) return invalid( _( "ID is duplicated." ) );
             material.category = category.ToUTF8().data();
-            material.material = materialText.AfterFirst( '/' ).Trim().ToUTF8().data();
+            material.material = m_grid->GetCellValue( row, C_MATERIAL ).Trim().ToUTF8().data();
             if( material.material.empty() ) material.material = material.category;
             material.thickness_nm = static_cast<int64_t>( std::llround( thickness * 1e6 ) );
             material.min_thickness_nm = static_cast<int64_t>( std::llround( minThickness * 1e6 ) );
             material.max_thickness_nm = static_cast<int64_t>( std::llround( maxThickness * 1e6 ) );
-            auto existing = std::find_if( materials.begin(), materials.end(), [&]( const auto& candidate ) { return candidate.id == material.id; } );
-            if( existing != materials.end() ) *existing = material; else materials.push_back( material );
-            layers.push_back( { material.id, static_cast<int>( copper ), static_cast<int64_t>( std::llround( z * 1e6 ) ) } );
-            if( copper >= 0 )
-                copperByHeight.emplace_back( static_cast<int64_t>( std::llround( z * 1e6 ) ),
-                                              static_cast<int>( copper ) );
+            material.dielectric_constant = dk;
+            material.loss_tangent = df;
+            materials.push_back( material );
+            layers.push_back( { material.id, copper, static_cast<int64_t>( std::llround( z * 1e6 ) ) } );
+            if( copper >= 0 ) copperByHeight.emplace_back( static_cast<int64_t>( std::llround( z * 1e6 ) ), copper );
         }
         m_working.materials = std::move( materials );
         m_working.layers = std::move( layers );
         std::stable_sort( copperByHeight.begin(), copperByHeight.end(),
                           []( const auto& a, const auto& b ) { return a.first > b.first; } );
         m_working.copper_layers.clear();
-        for( const auto& copper : copperByHeight )
-            m_working.copper_layers.push_back( copper.second );
+        for( const auto& copper : copperByHeight ) m_working.copper_layers.push_back( copper.second );
         m_stack = std::move( m_working );
         return true;
     }
-    void EndModal( int retCode ) override { if( retCode == wxID_OK && !Transfer() ) { wxMessageBox( m_error.empty() ? _( "Every layer needs an ID, material, positive thickness, valid min/max tolerances, and numeric copper/Z values." ) : m_error, _( "Invalid stack layer" ), wxOK | wxICON_ERROR, this ); return; } wxDialog::EndModal( retCode ); }
-    BOARD_STRUCTURE_STACK& m_stack; BOARD_STRUCTURE_STACK m_working; wxGrid* m_grid; wxString m_error;
+
+    void EndModal( int retCode ) override
+    {
+        if( retCode == wxID_OK && !Transfer() )
+        {
+            wxMessageBox( m_error, _( "Invalid sub-stack ply" ), wxOK | wxICON_ERROR, this );
+            return;
+        }
+        wxDialog::EndModal( retCode );
+    }
+
+    const BOARD*              m_board;
+    BOARD_STRUCTURE_STACK&    m_stack;
+    BOARD_STRUCTURE_STACK     m_working;
+    wxGrid*                   m_grid;
+    wxPanel*                  m_section;
+    wxStaticText*             m_summary;
+    wxArrayString             m_layerNames;
+    std::vector<PCB_LAYER_ID> m_layerIds;
+    wxString                  m_error;
 };
 
 wxString polygonText( const BOARD_STRUCTURE_POLYGON& polygon )
@@ -185,7 +449,7 @@ PANEL_SETUP_RIGID_FLEX::PANEL_SETUP_RIGID_FLEX( wxWindow* aParent, PCB_EDIT_FRAM
                                  _( "Define physical regions, local stackups, reinforcement, coverlay, and bends. "
                                     "Electrical artwork remains in the flat board coordinates." ) ),
                0, wxALL | wxEXPAND, 6 );
-    m_preview = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxSize( -1, 130 ) );
+    m_preview = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxSize( -1, 280 ) );
     m_preview->SetBackgroundStyle( wxBG_STYLE_PAINT );
     m_preview->Bind( wxEVT_PAINT, &PANEL_SETUP_RIGID_FLEX::OnPreviewPaint, this );
     root->Add( m_preview, 0, wxALL | wxEXPAND, 6 );
@@ -193,7 +457,7 @@ PANEL_SETUP_RIGID_FLEX::PANEL_SETUP_RIGID_FLEX( wxWindow* aParent, PCB_EDIT_FRAM
     BuildRecordPage( m_book, _( "Regions" ), m_regions,
                      { _( "Name" ), _( "Type (derived)" ), _( "Regional stack" ), _( "Outline (mm)" ), _( "ID (read-only)" ) } );
     BuildRecordPage( m_book, _( "Regional stackup" ), m_stacks,
-                     { _( "Name" ), _( "Kind" ), _( "Copper layer IDs" ), _( "Construction" ), _( "Total (mm)" ), _( "Continuity" ) } );
+                     { _( "Name" ), _( "Kind" ), _( "Copper layers" ), _( "Construction" ), _( "Total (mm)" ), _( "Continuity" ) } );
     BuildRecordPage( m_book, _( "Stiffeners" ), m_stiffeners,
                      { _( "ID (read-only)" ), _( "Side" ), _( "Material" ), _( "Outline / region" ), _( "Adhesive, tolerance" ) } );
     BuildRecordPage( m_book, _( "Coverlay" ), m_coverlays,
@@ -225,7 +489,7 @@ PANEL_SETUP_RIGID_FLEX::PANEL_SETUP_RIGID_FLEX( wxWindow* aParent, PCB_EDIT_FRAM
             for( int layer : s.copper_layers )
             {
                 if( !copperLayers.empty() ) copperLayers += ",";
-                copperLayers += wxString::Format( "%d", layer );
+                copperLayers += m_board->GetLayerName( static_cast<PCB_LAYER_ID>( layer ) );
             }
             materials = wxString::Format( "%zu layers", s.layers.size() );
             double thickness = 0;
@@ -274,14 +538,14 @@ void PANEL_SETUP_RIGID_FLEX::EditSelectedStackLayers()
     const int row = m_stacks->GetGridCursorRow();
     if( row < 0 || row >= (int) m_stagedStructure.stacks.size()
         || row >= (int) m_stackData.size() ) return;
-    STACK_LAYERS_DIALOG dialog( this, m_stagedStructure.stacks[row] );
+    STACK_LAYERS_DIALOG dialog( this, m_frame ? m_frame->GetBoard() : nullptr, m_stagedStructure.stacks[row] );
     if( dialog.ShowModal() == wxID_OK )
     {
         wxString copper;
         for( const auto& layer : m_stagedStructure.stacks[row].copper_layers )
         {
             if( !copper.empty() ) copper += ",";
-            copper += wxString::Format( "%d", layer );
+            copper += m_frame->GetBoard()->GetLayerName( static_cast<PCB_LAYER_ID>( layer ) );
         }
         m_stackData[row].stack = copper;
         if( !m_stagedStructure.stacks[row].materials.empty() )
@@ -320,7 +584,7 @@ void PANEL_SETUP_RIGID_FLEX::BuildRecordPage( wxNotebook* aBook, const wxString&
     }
     else if( aTitle == _( "Regional stackup" ) )
     {
-        const int stackWidths[] = { 170, 100, 170, 180, 120, 180 };
+        const int stackWidths[] = { 170, 100, 260, 140, 120, 180 };
         for( unsigned i = 0; i < aColumns.size(); ++i )
             aGrid->SetColSize( i, stackWidths[i] );
     }
@@ -401,7 +665,7 @@ void PANEL_SETUP_RIGID_FLEX::OnAdd( wxCommandEvent& )
         {
             if( !record.stack.empty() )
                 record.stack += ",";
-            record.stack += wxString::Format( "%d", layer );
+            record.stack += m_frame->GetBoard()->GetLayerName( static_cast<PCB_LAYER_ID>( layer ) );
         }
         for( const auto& material : chosen->materials )
         {
@@ -550,6 +814,13 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
     wxAutoBufferedPaintDC dc( m_preview );
     dc.SetBackground( wxBrush( m_preview->GetBackgroundColour() ) );
     dc.Clear();
+    const wxSize size = m_preview->GetClientSize();
+    const BOARD_STRUCTURE& st = m_stagedStructure;
+    const wxColour text( 200, 200, 200 ), rigidFill( 150, 110, 60 ), flexFill( 60, 140, 175 );
+    dc.SetFont( wxFont( wxFontInfo( 8 ) ) );
+
+    // ---- Planform (left): regions filled by kind, bends, stiffeners, coverlay ----
+    const int planW = std::max( 200, size.x * 2 / 5 );
     int minX = 0, minY = 0, maxX = 1, maxY = 1;
     bool havePoint = false;
     auto visit = [&]( const VECTOR2I& p )
@@ -558,73 +829,143 @@ void PANEL_SETUP_RIGID_FLEX::OnPreviewPaint( wxPaintEvent& )
         else minX = std::min( minX, p.x ), minY = std::min( minY, p.y ),
              maxX = std::max( maxX, p.x ), maxY = std::max( maxY, p.y );
     };
-    auto visitPoly = [&]( const BOARD_STRUCTURE_POLYGON& shape )
-    { for( const auto& p : shape.outline ) visit( p ); for( const auto& hole : shape.holes ) for( const auto& p : hole ) visit( p ); };
-    for( const auto& r : m_stagedStructure.regions ) visitPoly( r.shape );
-    for( const auto& s : m_stagedStructure.stiffeners ) visitPoly( s.shape );
-    for( const auto& c : m_stagedStructure.coverlays ) visitPoly( c.coverage );
-    for( const auto& b : m_stagedStructure.bends ) visit( b.start ), visit( b.end );
-    const wxSize size = m_preview->GetClientSize();
-    const double sx = ( size.x - 40.0 ) / std::max( 1, maxX - minX );
-    const double sy = ( size.y - 65.0 ) / std::max( 1, maxY - minY );
-    const double scale = std::max( 1e-12, std::min( sx, sy ) );
+    for( const auto& r : st.regions ) for( const auto& p : r.shape.outline ) visit( p );
+    const double scale = std::max( 1e-12, std::min( ( planW - 30.0 ) / std::max( 1, maxX - minX ),
+                                                    ( size.y - 50.0 ) / std::max( 1, maxY - minY ) ) );
     auto map = [&]( const VECTOR2I& p )
-    { return wxPoint( 20 + KiROUND( ( p.x - minX ) * scale ),
-                      20 + KiROUND( ( p.y - minY ) * scale ) ); };
-    auto drawPoly = [&]( const BOARD_STRUCTURE_POLYGON& shape )
+    { return wxPoint( 15 + KiROUND( ( p.x - minX ) * scale ), 15 + KiROUND( ( p.y - minY ) * scale ) ); };
+    auto drawPoly = [&]( const std::vector<VECTOR2I>& pts )
     {
-        auto contour = [&]( const std::vector<VECTOR2I>& points )
-        {
-            if( points.size() < 3 ) return;
-            wxPoint last = map( points.front() );
-            for( size_t i = 1; i <= points.size(); ++i )
-            {
-                wxPoint next = map( points[i % points.size()] );
-                dc.DrawLine( last, next );
-                last = next;
-            }
-        };
-        contour( shape.outline );
-        for( const auto& hole : shape.holes ) contour( hole );
+        if( pts.size() < 3 ) return;
+        std::vector<wxPoint> mapped;
+        for( const auto& p : pts ) mapped.push_back( map( p ) );
+        dc.DrawPolygon( (int) mapped.size(), mapped.data() );
     };
-    dc.SetPen( wxPen( wxColour( 55, 110, 170 ), 2 ) );
+    dc.SetPen( wxPen( wxColour( 230, 230, 230 ), 1 ) );
+    for( const auto& r : st.regions )
+    {
+        const auto* stack = st.StackForRegion( r );
+        const bool flex = stack && stack->kind == BOARD_STRUCTURE_STACK_KIND::FLEX;
+        dc.SetBrush( wxBrush( flex ? flexFill : rigidFill ) );
+        drawPoly( r.shape.outline );
+    }
     dc.SetBrush( *wxTRANSPARENT_BRUSH );
-    for( const auto& region : m_stagedStructure.regions ) drawPoly( region.shape );
-    dc.SetPen( wxPen( wxColour( 100, 160, 100 ), 2, wxPENSTYLE_SHORT_DASH ) );
-    for( const auto& stiffener : m_stagedStructure.stiffeners ) drawPoly( stiffener.shape );
-    dc.SetPen( wxPen( wxColour( 150, 100, 190 ), 2, wxPENSTYLE_DOT ) );
-    for( const auto& coverlay : m_stagedStructure.coverlays )
+    dc.SetPen( wxPen( wxColour( 230, 170, 40 ), 1, wxPENSTYLE_SHORT_DASH ) );
+    for( const auto& c : st.coverlays ) drawPoly( c.coverage.outline );
+    dc.SetPen( wxPen( wxColour( 110, 220, 110 ), 2 ) );
+    for( const auto& c : st.coverlays ) for( const auto& o : c.openings ) drawPoly( o.outline );
+    dc.SetPen( wxPen( wxColour( 200, 120, 230 ), 2 ) );
+    for( const auto& s : st.stiffeners ) drawPoly( s.shape.outline );
+    for( const auto& b : st.bends )
     {
-        drawPoly( coverlay.coverage );
-        for( const auto& opening : coverlay.openings ) drawPoly( opening );
-    }
-    dc.SetPen( wxPen( wxColour( 210, 100, 45 ), 2, wxPENSTYLE_DOT ) );
-    for( const auto& bend : m_stagedStructure.bends )
-    {
-        const wxPoint a = map( bend.start ), b = map( bend.end );
-        dc.DrawLine( a, b );
-        double thickness = 0.0;
-        for( const auto& region : m_stagedStructure.regions )
-            if( region.id == bend.region_id )
-                if( const auto* stack = m_stagedStructure.StackForRegion( region ) )
-                    for( const auto& material : stack->materials )
-                        thickness += material.thickness_nm * 1e-6;
-        const double dx = double( bend.end.x ) - bend.start.x;
-        const double dy = double( bend.end.y ) - bend.start.y;
-        const double length = std::hypot( dx, dy );
-        if( length > 0.0 )
+        BOARD_STRUCTURE_POLYGON strip;
+        if( st.BendStrip( b, strip ) )
         {
-            const double width = BOARD_STRUCTURE::BendStripLengthMm( bend, thickness )
-                                 * 1e6 * scale * ( bend.moving_side_left ? 1.0 : -1.0 );
-            const wxPoint normal( KiROUND( -dy * width / length ),
-                                  KiROUND( dx * width / length ) );
-            dc.DrawLine( a + normal, b + normal );
-            dc.DrawLine( a, a + normal );
-            dc.DrawLine( b, b + normal );
+            dc.SetPen( *wxTRANSPARENT_PEN );
+            dc.SetBrush( wxBrush( wxColour( 250, 220, 40, 150 ) ) );
+            drawPoly( strip.outline );
         }
+        dc.SetPen( wxPen( wxColour( 255, 230, 40 ), 2 ) );
+        dc.DrawLine( map( b.start ), map( b.end ) );
+        dc.SetTextForeground( wxColour( 255, 230, 40 ) );
+        dc.DrawText( wxString::Format( wxS( "%s %+.0f deg" ), wxString::FromUTF8( b.id ), b.angle_degrees ),
+                     map( b.start ) + wxPoint( -10, 2 ) );
     }
-    dc.SetTextForeground( wxColour( 190, 190, 190 ) );
-    dc.DrawText( _( "Blue: regions   Orange: developed bend strips   Green: stiffeners   Purple: coverlay" ), 20, size.y - 25 );
+    dc.SetTextForeground( text );
+    dc.DrawText( _( "Rigid / flex regions, bend zones, stiffeners, coverlay" ), 15, size.y - 18 );
+
+    // ---- Multi-zone cross-section (right): every sub-stack on a shared Z axis ----
+    struct PLY { const BOARD_STRUCTURE_MATERIAL* m; int64_t z; int cu; };
+    struct COLUMN { wxString title; wxString subtitle; std::vector<PLY> plies; };
+    std::vector<COLUMN> columns;
+    std::vector<BOARD_STRUCTURE_MATERIAL> extraMaterials;
+    extraMaterials.reserve( st.stiffeners.size() * 2 + st.coverlays.size() );
+    int64_t zMin = 0, zMax = 0;
+    auto stackColumn = [&]( const BOARD_STRUCTURE_STACK& aStack, const wxString& aTitle )
+    {
+        COLUMN column{ aTitle, wxString::Format( wxS( "%s %.3f mm" ),
+                                                 aStack.kind == BOARD_STRUCTURE_STACK_KIND::FLEX ? _( "Flex" ) : _( "Rigid" ),
+                                                 BOARD_STRUCTURE::StackThicknessMm( aStack ) ), {} };
+        for( const auto& l : aStack.layers )
+            for( const auto& m : aStack.materials )
+                if( m.id == l.material_id )
+                    column.plies.push_back( { &m, l.z_offset_nm, l.global_copper_layer } );
+        return column;
+    };
+    for( const auto& stack : st.stacks )
+        columns.push_back( stackColumn( stack, wxString::FromUTF8( stack.name ) ) );
+    for( const auto& s : st.stiffeners )
+    {
+        const BOARD_STRUCTURE_STACK* parent = nullptr;
+        for( const auto& r : st.regions ) if( r.id == s.region_id ) parent = st.StackForRegion( r );
+        if( !parent ) continue;
+        COLUMN column = stackColumn( *parent, wxString::FromUTF8( s.id ) );
+        int64_t lo = 0, hi = 0;
+        for( const PLY& p : column.plies ) lo = std::min( lo, p.z ), hi = std::max( hi, p.z + p.m->thickness_nm );
+        BOARD_STRUCTURE_MATERIAL adhesive;
+        adhesive.category = "adhesive";
+        adhesive.material = s.adhesive;
+        adhesive.thickness_nm = s.adhesive_thickness_nm;
+        BOARD_STRUCTURE_MATERIAL plate;
+        plate.category = "stiffener";
+        plate.material = s.material;
+        plate.thickness_nm = s.thickness_nm;
+        extraMaterials.push_back( adhesive );
+        const BOARD_STRUCTURE_MATERIAL* a = &extraMaterials.back();
+        extraMaterials.push_back( plate );
+        const BOARD_STRUCTURE_MATERIAL* b = &extraMaterials.back();
+        if( s.top )
+        {
+            column.plies.push_back( { a, hi, -1 } );
+            column.plies.push_back( { b, hi + s.adhesive_thickness_nm, -1 } );
+        }
+        else
+        {
+            column.plies.push_back( { a, lo - s.adhesive_thickness_nm, -1 } );
+            column.plies.push_back( { b, lo - s.adhesive_thickness_nm - s.thickness_nm, -1 } );
+        }
+        column.subtitle = wxString::Format( wxS( "%s %.2f + %s" ), wxString::FromUTF8( s.material ),
+                                            s.thickness_nm * 1e-6, column.subtitle );
+        columns.push_back( column );
+    }
+    for( const COLUMN& c : columns )
+        for( const PLY& p : c.plies )
+            zMin = std::min( zMin, p.z ), zMax = std::max( zMax, p.z + p.m->thickness_nm );
+    if( columns.empty() || zMax <= zMin ) return;
+
+    const int left = planW + 40, top = 22, bottom = size.y - 34;
+    const int colW = std::max( 40, std::min( 120, ( size.x - left - 70 ) / (int) columns.size() - 12 ) );
+    const double zs = ( bottom - top ) / double( zMax - zMin );
+    auto yOf = [&]( int64_t z ) { return top + KiROUND( ( zMax - z ) * zs ); };
+    dc.SetTextForeground( text );
+    dc.DrawText( _( "Multi-zone cross-section (shared Z, to scale)" ), left, 4 );
+    // Z = 0 datum: the common flex core centre.
+    dc.SetPen( wxPen( wxColour( 120, 120, 120 ), 1, wxPENSTYLE_DOT ) );
+    dc.DrawLine( left - 6, yOf( 0 ), left + (int) columns.size() * ( colW + 12 ), yOf( 0 ) );
+    for( size_t i = 0; i < columns.size(); ++i )
+    {
+        const int x = left + (int) i * ( colW + 12 );
+        for( const PLY& p : columns[i].plies )
+        {
+            const int y1 = yOf( p.z + p.m->thickness_nm ), y2 = yOf( p.z );
+            dc.SetPen( wxPen( wxColour( 40, 40, 40 ), 1 ) );
+            dc.SetBrush( wxBrush( plyColour( *p.m ) ) );
+            dc.DrawRectangle( x, y1, colW, std::max( 2, y2 - y1 ) );
+        }
+        dc.SetTextForeground( text );
+        dc.DrawText( columns[i].title, x, bottom + 3 );
+        dc.SetTextForeground( wxColour( 160, 160, 160 ) );
+        dc.DrawText( columns[i].subtitle.Left( colW / 6 + 4 ), x, bottom + 16 );
+    }
+    // Copper layer names at the right of the last column, aligned to their Z.
+    std::set<int> named;
+    const int labelX = left + (int) columns.size() * ( colW + 12 ) - 6;
+    dc.SetTextForeground( wxColour( 220, 150, 90 ) );
+    for( const COLUMN& c : columns )
+        for( const PLY& p : c.plies )
+            if( p.cu >= 0 && named.insert( p.cu ).second && m_board )
+                dc.DrawText( m_board->GetLayerName( static_cast<PCB_LAYER_ID>( p.cu ) ), labelX,
+                             yOf( p.z ) - dc.GetCharHeight() / 2 - 2 );
 }
 
 bool PANEL_SETUP_RIGID_FLEX::Validate( wxString* aError ) const
@@ -640,9 +981,16 @@ bool PANEL_SETUP_RIGID_FLEX::Validate( wxString* aError ) const
         double thickness = 0;
         if( stack.name.empty() || !strictDouble( stack.details, thickness ) || thickness <= 0 )
         { if( aError ) *aError = _( "Each stack needs a name and positive thickness." ); return false; }
-        wxStringTokenizer copper( stack.stack, "," ); long layer = 0;
-        while( copper.HasMoreTokens() ) if( !copper.GetNextToken().ToLong( &layer ) || layer < 0 || layer >= PCB_LAYER_ID_COUNT || !IsCopperLayer( layer ) )
-        { if( aError ) *aError = _( "Stack copper layers must be valid numeric copper IDs." ); return false; }
+        wxStringTokenizer copper( stack.stack, "," );
+        while( copper.HasMoreTokens() )
+        {
+            const wxString token = copper.GetNextToken().Trim().Trim( false );
+            long layer = -1;
+            if( !token.ToLong( &layer ) )
+                layer = m_board ? m_board->GetLayerID( token ) : -1;
+            if( layer < 0 || layer >= PCB_LAYER_ID_COUNT || !IsCopperLayer( layer ) )
+            { if( aError ) *aError = _( "Stack copper layers must be copper layer names." ); return false; }
+        }
     }
     for( const auto& stiffener : m_stiffenerData )
     {
@@ -709,8 +1057,13 @@ bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
         wxStringTokenizer copper( m_stackData[i].stack, "," );
         while( copper.HasMoreTokens() )
         {
+            // Accept board layer names (as displayed) or numeric layer IDs.
+            const wxString token = copper.GetNextToken().Trim().Trim( false );
             long layer = -1;
-            if( copper.GetNextToken().ToLong( &layer ) && layer >= 0 ) structure.stacks[i].copper_layers.push_back( layer );
+            if( !token.ToLong( &layer ) )
+                layer = m_frame && m_frame->GetBoard() ? m_frame->GetBoard()->GetLayerID( token ) : -1;
+            if( layer >= 0 && IsCopperLayer( static_cast<int>( layer ) ) )
+                structure.stacks[i].copper_layers.push_back( layer );
         }
     }
     for( size_t i = 0; i < m_regionData.size() && i < structure.regions.size(); ++i )

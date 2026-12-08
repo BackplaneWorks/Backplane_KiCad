@@ -22,6 +22,7 @@
 #include <cli/exit_codes.h>
 #include <base_units.h>
 #include <kiface_base.h>
+#include <cmath>
 #include <regex>
 #include <string_utils.h>
 #include <locale_io.h>
@@ -52,6 +53,7 @@
 #define ARG_NO_OPTIMIZE_STEP "--no-optimize-step"
 #define ARG_NO_EXTRA_PAD_THICKNESS "--no-extra-pad-thickness"
 #define ARG_FOLDED "--folded"
+#define ARG_FOLD_PERCENT "--fold-percent"
 #define ARG_NET_FILTER "--net-filter"
 #define ARG_FORMAT "--format"
 #define ARG_VRML_UNITS "--units"
@@ -176,6 +178,13 @@ CLI::PCB_EXPORT_3D_COMMAND::PCB_EXPORT_3D_COMMAND( const std::string&        aNa
                 .help( UTF8STDSTR( _( "Export rigid-flex board in its folded mechanical state" ) ) )
                 .flag();
 
+        m_argParser.add_argument( ARG_FOLD_PERCENT )
+                .default_value( 100.0 )
+                .scan<'g', double>()
+                .metavar( "PERCENT" )
+                .help( UTF8STDSTR( _( "Fold every rigid-flex bend to this percentage (0-100) of its target "
+                                      "angle; implies --folded" ) ) );
+
         m_argParser.add_argument( ARG_MIN_DISTANCE )
                 .default_value( std::string( "0.01mm" ) )
                 .help( UTF8STDSTR( _( "Minimum distance between points to treat them as separate "
@@ -244,6 +253,17 @@ int CLI::PCB_EXPORT_3D_COMMAND::doPerform( KIWAY& aKiway )
         params.m_FillAllVias = m_argParser.get<bool>( ARG_FILL_ALL_VIAS );
         params.m_ExtraPadThickness = !m_argParser.get<bool>( ARG_NO_EXTRA_PAD_THICKNESS );
         params.m_Folded = m_argParser.get<bool>( ARG_FOLDED );
+        params.m_FoldPercent = m_argParser.get<double>( ARG_FOLD_PERCENT );
+
+        if( !std::isfinite( params.m_FoldPercent ) || params.m_FoldPercent < 0.0
+            || params.m_FoldPercent > 100.0 )
+        {
+            wxFprintf( stderr, _( "--fold-percent must be between 0 and 100\n" ) );
+            return CLI::EXIT_CODES::ERR_ARGS;
+        }
+
+        if( m_argParser.is_used( ARG_FOLD_PERCENT ) )
+            params.m_Folded = true;
         params.m_BoardOnly = m_argParser.get<bool>( ARG_BOARD_ONLY );
         params.m_NetFilter = From_UTF8( m_argParser.get<std::string>( ARG_NET_FILTER ).c_str() );
         params.m_ComponentFilter =

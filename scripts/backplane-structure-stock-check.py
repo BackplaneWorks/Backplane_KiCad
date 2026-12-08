@@ -157,7 +157,7 @@ def run_negative_drc_fixtures(cli, source_board, source_companion, metadata,
     write_companion(companion, fixture_metadata)
     descriptions = drc_descriptions(cli, board, board.parent / "drc.json")
     assert any("must cover the board outline" in text for text in descriptions), descriptions
-    assert any("Copper extends outside regional layer" in text for text in descriptions), descriptions
+    assert any("outside the regions that carry it" in text for text in descriptions), descriptions
 
     # Regions with positive-area overlap must be rejected while preserving
     # shared-edge behavior (the normal exemplar remains a zero-violation case).
@@ -175,7 +175,7 @@ def run_negative_drc_fixtures(cli, source_board, source_companion, metadata,
         structure["regions"].append(duplicate)
     write_companion(companion, fixture_metadata)
     descriptions = drc_descriptions(cli, board, board.parent / "drc.json")
-    assert any("Physical region overlaps another region" in text for text in descriptions), descriptions
+    assert any("overlaps another region" in text for text in descriptions), descriptions
 
     # A hole is a genuine absent physical domain, even though it is fully
     # enclosed by the outline.  Place it over the lower route and require both
@@ -190,19 +190,19 @@ def run_negative_drc_fixtures(cli, source_board, source_companion, metadata,
     write_companion(companion, fixture_metadata)
     descriptions = drc_descriptions(cli, board, board.parent / "drc.json")
     assert any("must cover the board outline" in text for text in descriptions), descriptions
-    assert any("Copper extends outside regional layer" in text for text in descriptions), descriptions
+    assert any("outside the regions that carry it" in text for text in descriptions), descriptions
 
     # PTH pads and vias span the copper layer set.  A via at the active bend
     # must be reported even when its surrounding region is otherwise valid.
     board, companion, fixture_metadata, structure = fixture("via-in-bend")
     insert_bend_via(board)
     descriptions = drc_descriptions(cli, board, board.parent / "drc.json")
-    assert any("Pad or via intersects an active bend strip" in text for text in descriptions), descriptions
+    assert any("Item inside flex bend keepout" in text for text in descriptions), descriptions
 
     board, companion, fixture_metadata, structure = fixture("pad-in-bend")
     move_pad_to_bend(board)
     descriptions = drc_descriptions(cli, board, board.parent / "drc.json")
-    assert any("Pad or via intersects an active bend strip" in text for text in descriptions), descriptions
+    assert any("Item inside flex bend keepout" in text for text in descriptions), descriptions
 
     return {
         "gap_and_absent_copper": True,

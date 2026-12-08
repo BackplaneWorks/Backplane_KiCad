@@ -166,6 +166,8 @@ JOB_EXPORT_PCB_3D::JOB_EXPORT_PCB_3D() :
                                                 m_3dparams.m_ExtraPadThickness ) );
     m_params.emplace_back( new JOB_PARAM<bool>( "folded", &m_3dparams.m_Folded,
                                                 m_3dparams.m_Folded ) );
+    m_params.emplace_back( new JOB_PARAM<double>( "fold_percent", &m_3dparams.m_FoldPercent,
+                                                  m_3dparams.m_FoldPercent ) );
     m_params.emplace_back( new JOB_PARAM<wxString>( "net_filter", &m_3dparams.m_NetFilter,
                                                     m_3dparams.m_NetFilter ) );
     m_params.emplace_back( new JOB_PARAM<wxString>( "component_filter", &m_3dparams.m_ComponentFilter,

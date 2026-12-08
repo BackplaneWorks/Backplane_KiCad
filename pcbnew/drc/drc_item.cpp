@@ -128,6 +128,40 @@ DRC_ITEM DRC_ITEM::copperOutsideBoard( DRCE_COPPER_OUTSIDE_BOARD,
         _HKI( "Copper outside board outline" ),
         wxT( "copper_outside_board" ) );
 
+DRC_ITEM DRC_ITEM::heading_flex( 0, _HKI( "Rigid-Flex" ), "" );
+
+DRC_ITEM DRC_ITEM::flexStructure( DRCE_FLEX_STRUCTURE,
+        _HKI( "Invalid rigid-flex construction" ),
+        wxT( "flex_structure" ) );
+
+DRC_ITEM DRC_ITEM::flexBendKeepout( DRCE_FLEX_BEND_KEEPOUT,
+        _HKI( "Item inside flex bend keepout" ),
+        wxT( "flex_bend_keepout" ) );
+
+DRC_ITEM DRC_ITEM::flexTransitionKeepout( DRCE_FLEX_TRANSITION_KEEPOUT,
+        _HKI( "Pad or via too close to rigid-flex transition" ),
+        wxT( "flex_transition_keepout" ) );
+
+DRC_ITEM DRC_ITEM::flexBendCrossingAngle( DRCE_FLEX_BEND_CROSSING_ANGLE,
+        _HKI( "Track not perpendicular to bend line" ),
+        wxT( "flex_bend_crossing_angle" ) );
+
+DRC_ITEM DRC_ITEM::flexStackedCopper( DRCE_FLEX_STACKED_COPPER,
+        _HKI( "Stacked copper on adjacent flex layers (I-beam)" ),
+        wxT( "flex_stacked_copper" ) );
+
+DRC_ITEM DRC_ITEM::flexCoverlayOpening( DRCE_FLEX_COVERLAY_OPENING,
+        _HKI( "Pad not exposed by coverlay opening" ),
+        wxT( "flex_coverlay_opening" ) );
+
+DRC_ITEM DRC_ITEM::flexStiffenerClearance( DRCE_FLEX_STIFFENER_CLEARANCE,
+        _HKI( "Stiffener too close to bend or outside its region" ),
+        wxT( "flex_stiffener_clearance" ) );
+
+DRC_ITEM DRC_ITEM::flexMissingTeardrop( DRCE_FLEX_MISSING_TEARDROP,
+        _HKI( "Track-to-pad junction on flex without teardrop" ),
+        wxT( "flex_missing_teardrop" ) );
+
 DRC_ITEM DRC_ITEM::isolatedCopper( DRCE_ISOLATED_COPPER,
         _HKI( "Isolated copper fill" ),
         wxT( "isolated_copper" ) );
@@ -493,6 +527,16 @@ std::vector<std::reference_wrapper<RC_ITEM>> DRC_ITEM::allItemTypes( {
         DRC_ITEM::footprintScaledWithPads,
         DRC_ITEM::missingTuningProfile,
 
+        DRC_ITEM::heading_flex,
+        DRC_ITEM::flexStructure,
+        DRC_ITEM::flexBendKeepout,
+        DRC_ITEM::flexTransitionKeepout,
+        DRC_ITEM::flexBendCrossingAngle,
+        DRC_ITEM::flexStackedCopper,
+        DRC_ITEM::flexCoverlayOpening,
+        DRC_ITEM::flexStiffenerClearance,
+        DRC_ITEM::flexMissingTeardrop,
+
         // DRC_ITEM types with no user-editable severities
         // NOTE: this MUST be the last grouping in the list!
         DRC_ITEM::heading_internal,
@@ -515,6 +559,14 @@ std::shared_ptr<DRC_ITEM> DRC_ITEM::Create( int aErrorCode )
     case DRCE_TRACKS_CROSSING:               return std::make_shared<DRC_ITEM>( tracksCrossing );
     case DRCE_EDGE_CLEARANCE:                return std::make_shared<DRC_ITEM>( edgeClearance );
     case DRCE_COPPER_OUTSIDE_BOARD:          return std::make_shared<DRC_ITEM>( copperOutsideBoard );
+    case DRCE_FLEX_STRUCTURE: return std::make_shared<DRC_ITEM>( flexStructure );
+    case DRCE_FLEX_BEND_KEEPOUT: return std::make_shared<DRC_ITEM>( flexBendKeepout );
+    case DRCE_FLEX_TRANSITION_KEEPOUT: return std::make_shared<DRC_ITEM>( flexTransitionKeepout );
+    case DRCE_FLEX_BEND_CROSSING_ANGLE: return std::make_shared<DRC_ITEM>( flexBendCrossingAngle );
+    case DRCE_FLEX_STACKED_COPPER: return std::make_shared<DRC_ITEM>( flexStackedCopper );
+    case DRCE_FLEX_COVERLAY_OPENING: return std::make_shared<DRC_ITEM>( flexCoverlayOpening );
+    case DRCE_FLEX_STIFFENER_CLEARANCE: return std::make_shared<DRC_ITEM>( flexStiffenerClearance );
+    case DRCE_FLEX_MISSING_TEARDROP: return std::make_shared<DRC_ITEM>( flexMissingTeardrop );
     case DRCE_ISOLATED_COPPER:               return std::make_shared<DRC_ITEM>( isolatedCopper );
     case DRCE_STARVED_THERMAL:               return std::make_shared<DRC_ITEM>( starvedThermal );
     case DRCE_DANGLING_VIA:                  return std::make_shared<DRC_ITEM>( viaDangling );

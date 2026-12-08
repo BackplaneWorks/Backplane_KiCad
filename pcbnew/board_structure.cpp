@@ -315,8 +315,8 @@ nlohmann::json writePoly( const BOARD_STRUCTURE_POLYGON& p )
 }
 }
 
-void BOARD_STRUCTURE::Clear() { stacks.clear(); regions.clear(); boundaries.clear(); region_seeds.clear(); stiffeners.clear(); coverlays.clear(); bends.clear(); unknown = nlohmann::json::object(); m_original = nlohmann::json::object(); }
-bool BOARD_STRUCTURE::Empty() const { return stacks.empty() && regions.empty() && boundaries.empty() && region_seeds.empty() && stiffeners.empty() && coverlays.empty() && bends.empty() && unknown.empty(); }
+void BOARD_STRUCTURE::Clear() { stacks.clear(); regions.clear(); boundaries.clear(); region_seeds.clear(); stiffeners.clear(); coverlays.clear(); bends.clear(); films.clear(); rules = BOARD_STRUCTURE_RULES(); unknown = nlohmann::json::object(); m_original = nlohmann::json::object(); }
+bool BOARD_STRUCTURE::Empty() const { return stacks.empty() && regions.empty() && boundaries.empty() && region_seeds.empty() && stiffeners.empty() && coverlays.empty() && bends.empty() && films.empty() && unknown.empty(); }
 
 nlohmann::json BOARD_STRUCTURE::ToJson() const
 {
@@ -327,7 +327,14 @@ nlohmann::json BOARD_STRUCTURE::ToJson() const
     {
         nlohmann::json x = {{"id",s.id},{"name",s.name},{"kind",s.kind==BOARD_STRUCTURE_STACK_KIND::FLEX?"flex":"rigid"},{"copper_layers",s.copper_layers},{"continuity_id",s.continuity_id},{"materials",nlohmann::json::array()}};
         for( const auto& m : s.materials )
-            x["materials"].push_back({{"id",m.id},{"category",m.category},{"material",m.material},{"thickness_nm",m.thickness_nm},{"min_thickness_nm",m.min_thickness_nm},{"max_thickness_nm",m.max_thickness_nm}});
+        {
+            nlohmann::json q = {{"id",m.id},{"category",m.category},{"material",m.material},{"thickness_nm",m.thickness_nm},{"min_thickness_nm",m.min_thickness_nm},{"max_thickness_nm",m.max_thickness_nm}};
+            // Optional electrical properties are written only when specified
+            // so companions without them round-trip byte-for-byte.
+            if( m.dielectric_constant > 0.0 ) q["dielectric_constant"] = m.dielectric_constant;
+            if( m.loss_tangent > 0.0 ) q["loss_tangent"] = m.loss_tangent;
+            x["materials"].push_back( q );
+        }
         x["layers"] = nlohmann::json::array();
         for( const auto& l : s.layers )
             x["layers"].push_back({{"material_id",l.material_id},{"global_copper_layer",l.global_copper_layer},{"z_offset_nm",l.z_offset_nm}});
@@ -339,7 +346,55 @@ nlohmann::json BOARD_STRUCTURE::ToJson() const
     j["stiffeners"] = nlohmann::json::array(); for( const auto& s : stiffeners ) j["stiffeners"].push_back({{"id",s.id},{"region_id",s.region_id},{"shape",writePoly(s.shape)},{"material",s.material},{"adhesive",s.adhesive},{"thickness_nm",s.thickness_nm},{"min_thickness_nm",s.min_thickness_nm},{"max_thickness_nm",s.max_thickness_nm},{"adhesive_thickness_nm",s.adhesive_thickness_nm},{"top",s.top},{"role",s.role},{"support_targets",s.support_targets}});
     j["coverlays"] = nlohmann::json::array(); for( const auto& c : coverlays ) { nlohmann::json x={{"id",c.id},{"region_id",c.region_id},{"coverage",writePoly(c.coverage)},{"material",c.material},{"adhesive",c.adhesive},{"thickness_nm",c.thickness_nm},{"adhesive_thickness_nm",c.adhesive_thickness_nm},{"top",c.top},{"registration_tolerance_nm",c.registration_tolerance_nm},{"openings",nlohmann::json::array()}}; for(const auto&o:c.openings)x["openings"].push_back(writePoly(o)); j["coverlays"].push_back(x); }
     j["bends"] = nlohmann::json::array(); for( const auto& b : bends ) j["bends"].push_back({{"id",b.id},{"region_id",b.region_id},{"start",point(b.start)},{"end",point(b.end)},{"angle_degrees",b.angle_degrees},{"inner_radius_mm",b.inner_radius_mm},{"neutral_axis_offset_mm",b.neutral_axis_offset_mm},{"moving_side_left",b.moving_side_left},{"sequence",b.sequence}});
-    return mergeUnknown( m_original, j );
+    // Films are an additive v1 field; omit the key entirely when unused so
+    // existing companions are not rewritten.
+    if( !films.empty() )
+    {
+        j["films"] = nlohmann::json::array();
+        for( const auto& f : films )
+        {
+            nlohmann::json x = {{"id",f.id},{"region_id",f.region_id},{"kind",FilmKindName(f.kind)},{"shape",writePoly(f.shape)},{"material",f.material},{"thickness_nm",f.thickness_nm},{"top",f.top}};
+            if( !f.ground_net.empty() ) x["ground_net"] = f.ground_net;
+            j["films"].push_back( x );
+        }
+    }
+    else if( m_original.is_object() && m_original.contains( "films" ) )
+    {
+        j["films"] = nlohmann::json::array();
+    }
+
+    if( !( rules == BOARD_STRUCTURE_RULES() ) || ( m_original.is_object() && m_original.contains( "flex_rules" ) ) )
+    {
+        j["flex_rules"] = { { "bend_keepout_mm", rules.bend_keepout_mm },
+                            { "transition_keepout_mm", rules.transition_keepout_mm },
+                            { "min_bend_crossing_angle_deg", rules.min_bend_crossing_angle_deg },
+                            { "stiffener_bend_clearance_mm", rules.stiffener_bend_clearance_mm },
+                            { "coverlay_opening_margin_mm", rules.coverlay_opening_margin_mm },
+                            { "check_stacked_copper", rules.check_stacked_copper },
+                            { "require_teardrops", rules.require_teardrops } };
+    }
+
+    nlohmann::json merged = mergeUnknown( m_original, j );
+
+    // Optional keys this model owns must not be resurrected from the
+    // original document after the user cleared them.
+    for( size_t si = 0; si < stacks.size() && si < merged["stacks"].size(); ++si )
+    {
+        nlohmann::json& outMaterials = merged["stacks"][si]["materials"];
+        for( size_t mi = 0; mi < stacks[si].materials.size() && mi < outMaterials.size(); ++mi )
+        {
+            if( stacks[si].materials[mi].dielectric_constant <= 0.0 )
+                outMaterials[mi].erase( "dielectric_constant" );
+            if( stacks[si].materials[mi].loss_tangent <= 0.0 )
+                outMaterials[mi].erase( "loss_tangent" );
+        }
+    }
+    for( size_t fi = 0; merged.contains( "films" ) && fi < films.size() && fi < merged["films"].size(); ++fi )
+    {
+        if( films[fi].ground_net.empty() )
+            merged["films"][fi].erase( "ground_net" );
+    }
+    return merged;
 }
 
 void BOARD_STRUCTURE::FromJson( const nlohmann::json& j )
@@ -352,18 +407,48 @@ void BOARD_STRUCTURE::FromJson( const nlohmann::json& j )
 void BOARD_STRUCTURE::ParseJson( const nlohmann::json& j )
 {
     if( !j.is_object() || j.value("schema_version",0) != SCHEMA_VERSION ) throw std::invalid_argument("unsupported board_structure schema_version");
-    for( const char* key : {"stacks","regions","boundaries","region_seeds","stiffeners","coverlays","bends"} )
+    if( j.contains( "flex_rules" ) && !j.at( "flex_rules" ).is_object() )
+        throw std::invalid_argument( "flex_rules must be an object" );
+    for( const char* key : {"stacks","regions","boundaries","region_seeds","stiffeners","coverlays","bends","films"} )
         if( j.contains( key ) && !j.at( key ).is_array() )
             throw std::invalid_argument( std::string( key ) + " must be an array" );
     Clear(); m_original = j; unknown = j;
-    for( const char* key : {"schema_version","stacks","regions","boundaries","region_seeds","stiffeners","coverlays","bends"} ) unknown.erase(key);
-    for( const auto& x : j.value("stacks",nlohmann::json::array()) ) { BOARD_STRUCTURE_STACK s; if( x.value("kind", "rigid") != "rigid" && x.value("kind", "rigid") != "flex" ) throw std::invalid_argument("invalid stack kind"); s.id=x.value("id",""); s.name=x.value("name",""); s.kind=x.value("kind", "rigid")=="flex"?BOARD_STRUCTURE_STACK_KIND::FLEX:BOARD_STRUCTURE_STACK_KIND::RIGID; s.copper_layers=x.value("copper_layers",std::vector<int>{}); s.continuity_id=x.value("continuity_id",""); for(const auto&m:x.value("materials",nlohmann::json::array())){BOARD_STRUCTURE_MATERIAL q;q.id=m.value("id","");q.category=m.value("category","");q.material=m.value("material","");q.thickness_nm=m.value("thickness_nm",0LL);q.min_thickness_nm=m.value("min_thickness_nm",0LL);q.max_thickness_nm=m.value("max_thickness_nm",0LL);s.materials.push_back(q);} for(const auto&l:x.value("layers",nlohmann::json::array())){BOARD_STRUCTURE_STACK::LAYER_INSTANCE q;q.material_id=l.value("material_id","");q.global_copper_layer=l.value("global_copper_layer",-1);q.z_offset_nm=l.value("z_offset_nm",0LL);s.layers.push_back(q);} stacks.push_back(s); }
+    for( const char* key : {"schema_version","stacks","regions","boundaries","region_seeds","stiffeners","coverlays","bends","films","flex_rules"} ) unknown.erase(key);
+    if( j.contains( "flex_rules" ) )
+    {
+        const nlohmann::json& r = j.at( "flex_rules" );
+        BOARD_STRUCTURE_RULES d;
+        rules.bend_keepout_mm = r.value( "bend_keepout_mm", d.bend_keepout_mm );
+        rules.transition_keepout_mm = r.value( "transition_keepout_mm", d.transition_keepout_mm );
+        rules.min_bend_crossing_angle_deg = r.value( "min_bend_crossing_angle_deg", d.min_bend_crossing_angle_deg );
+        rules.stiffener_bend_clearance_mm = r.value( "stiffener_bend_clearance_mm", d.stiffener_bend_clearance_mm );
+        rules.coverlay_opening_margin_mm = r.value( "coverlay_opening_margin_mm", d.coverlay_opening_margin_mm );
+        rules.check_stacked_copper = r.value( "check_stacked_copper", d.check_stacked_copper );
+        rules.require_teardrops = r.value( "require_teardrops", d.require_teardrops );
+    }
+    for( const auto& x : j.value("stacks",nlohmann::json::array()) ) { BOARD_STRUCTURE_STACK s; if( x.value("kind", "rigid") != "rigid" && x.value("kind", "rigid") != "flex" ) throw std::invalid_argument("invalid stack kind"); s.id=x.value("id",""); s.name=x.value("name",""); s.kind=x.value("kind", "rigid")=="flex"?BOARD_STRUCTURE_STACK_KIND::FLEX:BOARD_STRUCTURE_STACK_KIND::RIGID; s.copper_layers=x.value("copper_layers",std::vector<int>{}); s.continuity_id=x.value("continuity_id",""); for(const auto&m:x.value("materials",nlohmann::json::array())){BOARD_STRUCTURE_MATERIAL q;q.id=m.value("id","");q.category=m.value("category","");q.material=m.value("material","");q.thickness_nm=m.value("thickness_nm",0LL);q.min_thickness_nm=m.value("min_thickness_nm",0LL);q.max_thickness_nm=m.value("max_thickness_nm",0LL);q.dielectric_constant=m.value("dielectric_constant",0.0);q.loss_tangent=m.value("loss_tangent",0.0);s.materials.push_back(q);} for(const auto&l:x.value("layers",nlohmann::json::array())){BOARD_STRUCTURE_STACK::LAYER_INSTANCE q;q.material_id=l.value("material_id","");q.global_copper_layer=l.value("global_copper_layer",-1);q.z_offset_nm=l.value("z_offset_nm",0LL);s.layers.push_back(q);} stacks.push_back(s); }
     for( const auto& x : j.value("regions",nlohmann::json::array()) ) { BOARD_STRUCTURE_REGION r; r.id=x.value("id","");r.name=x.value("name","");r.stack_id=x.value("stack_id","");r.shape=readPoly(x.value("shape",nlohmann::json::object()));regions.push_back(r); }
     for( const auto& x : j.value("boundaries",nlohmann::json::array()) ) { BOARD_STRUCTURE_BOUNDARY b; b.id=x.value("id",""); for(const auto& p:x.value("polyline",nlohmann::json::array())) b.polyline.push_back(readPoint(p)); boundaries.push_back(std::move(b)); }
     for( const auto& x : j.value("region_seeds",nlohmann::json::array()) ) { BOARD_STRUCTURE_REGION_SEED s; s.region_id=x.value("region_id",""); s.point=readPoint(x.value("point",nlohmann::json::array())); region_seeds.push_back(s); }
     for( const auto& x : j.value("stiffeners",nlohmann::json::array()) ) { BOARD_STRUCTURE_STIFFENER s; s.id=x.value("id","");s.region_id=x.value("region_id","");s.shape=readPoly(x.value("shape",nlohmann::json::object()));s.material=x.value("material","");s.adhesive=x.value("adhesive","");s.thickness_nm=x.value("thickness_nm",0LL);s.min_thickness_nm=x.value("min_thickness_nm",0LL);s.max_thickness_nm=x.value("max_thickness_nm",0LL);s.adhesive_thickness_nm=x.value("adhesive_thickness_nm",0LL);s.top=x.value("top",true);s.role=x.value("role","");s.support_targets=x.value("support_targets",std::vector<std::string>{});stiffeners.push_back(s); }
     for( const auto& x : j.value("coverlays",nlohmann::json::array()) ) { BOARD_STRUCTURE_COVERLAY c; c.id=x.value("id","");c.region_id=x.value("region_id","");c.coverage=readPoly(x.value("coverage",nlohmann::json::object()));c.material=x.value("material","");c.adhesive=x.value("adhesive","");c.thickness_nm=x.value("thickness_nm",0LL);c.adhesive_thickness_nm=x.value("adhesive_thickness_nm",0LL);c.top=x.value("top",true);c.registration_tolerance_nm=x.value("registration_tolerance_nm",0LL);for(const auto&o:x.value("openings",nlohmann::json::array()))c.openings.push_back(readPoly(o));coverlays.push_back(c); }
     for( const auto& x : j.value("bends",nlohmann::json::array()) ) { BOARD_STRUCTURE_BEND b; b.id=x.value("id","");b.region_id=x.value("region_id","");b.start=readPoint(x.value("start",nlohmann::json::array()));b.end=readPoint(x.value("end",nlohmann::json::array()));b.angle_degrees=x.value("angle_degrees",0.0);b.inner_radius_mm=x.value("inner_radius_mm",0.0);b.neutral_axis_offset_mm=x.value("neutral_axis_offset_mm",-1.0);b.moving_side_left=x.value("moving_side_left",true);b.sequence=x.value("sequence",0);bends.push_back(b); }
+    for( const auto& x : j.value("films",nlohmann::json::array()) )
+    {
+        BOARD_STRUCTURE_FILM f;
+        const std::string kind = x.value( "kind", "psa" );
+        if( kind == "psa" ) f.kind = BOARD_STRUCTURE_FILM_KIND::PSA;
+        else if( kind == "emi_shield" ) f.kind = BOARD_STRUCTURE_FILM_KIND::EMI_SHIELD;
+        else throw std::invalid_argument( "invalid film kind" );
+        f.id = x.value( "id", "" );
+        f.region_id = x.value( "region_id", "" );
+        f.shape = readPoly( x.value( "shape", nlohmann::json::object() ) );
+        f.material = x.value( "material", "" );
+        f.thickness_nm = x.value( "thickness_nm", 0LL );
+        f.top = x.value( "top", true );
+        f.ground_net = x.value( "ground_net", "" );
+        films.push_back( f );
+    }
 }
 
 BOARD_STRUCTURE_VALIDATION BOARD_STRUCTURE::Validate() const
@@ -375,6 +460,14 @@ BOARD_STRUCTURE_VALIDATION BOARD_STRUCTURE::Validate() const
     duplicateIds( stiffeners, result.errors, "stiffener" );
     duplicateIds( coverlays, result.errors, "coverlay" );
     duplicateIds( bends, result.errors, "bend" );
+    duplicateIds( films, result.errors, "film" );
+    for( double limit : { rules.bend_keepout_mm, rules.transition_keepout_mm, rules.stiffener_bend_clearance_mm,
+                          rules.coverlay_opening_margin_mm } )
+        if( !std::isfinite( limit ) || limit < 0.0 || limit > 100.0 )
+            result.errors.emplace_back( "flex rule distance must be between 0 and 100 mm" );
+    if( !std::isfinite( rules.min_bend_crossing_angle_deg ) || rules.min_bend_crossing_angle_deg < 0.0
+        || rules.min_bend_crossing_angle_deg > 90.0 )
+        result.errors.emplace_back( "flex rule crossing angle must be between 0 and 90 degrees" );
     auto error = [&]( const std::string& text, const std::string& id )
     { result.errors.push_back( text + ": " + id ); };
     auto checkShape = [&]( const BOARD_STRUCTURE_POLYGON& shape, const std::string& id )
@@ -415,6 +508,12 @@ BOARD_STRUCTURE_VALIDATION BOARD_STRUCTURE::Validate() const
         {
             materials[material.id] = &material;
             if( material.thickness_nm <= 0 ) error( "material thickness must be positive", material.id );
+            if( !std::isfinite( material.dielectric_constant ) || material.dielectric_constant < 0.0
+                || ( material.dielectric_constant > 0.0 && material.dielectric_constant < 1.0 ) )
+                error( "dielectric constant must be at least 1", material.id );
+            if( !std::isfinite( material.loss_tangent ) || material.loss_tangent < 0.0
+                || material.loss_tangent >= 1.0 )
+                error( "loss tangent must be in [0, 1)", material.id );
             if( material.min_thickness_nm < 0 || material.max_thickness_nm < 0
                 || ( material.max_thickness_nm > 0 &&
                      ( material.min_thickness_nm > material.thickness_nm
@@ -489,6 +588,12 @@ BOARD_STRUCTURE_VALIDATION BOARD_STRUCTURE::Validate() const
         if( !regionIds.contains( coverlay.region_id ) ) error( "coverlay references missing region", coverlay.id );
         if( coverlay.thickness_nm < 0 || coverlay.adhesive_thickness_nm < 0
             || coverlay.registration_tolerance_nm < 0 ) error( "invalid coverlay thickness/tolerance", coverlay.id );
+    }
+    for( const auto& film : films )
+    {
+        checkShape( film.shape, film.id );
+        if( !regionIds.contains( film.region_id ) ) error( "film references missing region", film.id );
+        if( film.thickness_nm <= 0 ) error( "film thickness must be positive", film.id );
     }
     for( const auto& bend : bends )
     {
@@ -798,6 +903,32 @@ double BOARD_STRUCTURE::BendDatumZMm() const
     return 0.0;
 }
 
+double BOARD_STRUCTURE::StackThicknessMm( const BOARD_STRUCTURE_STACK& aStack )
+{
+    double result = 0.0;
+    for( const auto& material : aStack.materials )
+        result += material.thickness_nm * 1e-6;
+    return result;
+}
+
+double BOARD_STRUCTURE::BendStackThicknessMm( const BOARD_STRUCTURE_BEND& aBend ) const
+{
+    return bendThicknessMm( *this, aBend );
+}
+
+bool BOARD_STRUCTURE::BendStrip( const BOARD_STRUCTURE_BEND& aBend, BOARD_STRUCTURE_POLYGON& aStrip ) const
+{
+    if( aBend.start == aBend.end || bendWidthIu( *this, aBend ) <= 0.0 )
+        return false;
+    aStrip = bendStrip( *this, aBend );
+    return aStrip.outline.size() >= 3;
+}
+
+const char* BOARD_STRUCTURE::FilmKindName( BOARD_STRUCTURE_FILM_KIND aKind )
+{
+    return aKind == BOARD_STRUCTURE_FILM_KIND::EMI_SHIELD ? "emi_shield" : "psa";
+}
+
 double BOARD_STRUCTURE::BendStripLengthMm( const BOARD_STRUCTURE_BEND& b, double t ) { const double r=b.inner_radius_mm+(b.neutral_axis_offset_mm>=0?b.neutral_axis_offset_mm:t/2.0); return r*std::abs(b.angle_degrees)*M_PI/180.0; }
 
 VECTOR3D BOARD_STRUCTURE::FoldPointMm( const BOARD_STRUCTURE_BEND& b, const VECTOR3D& p,
@@ -817,8 +948,10 @@ VECTOR3D BOARD_STRUCTURE::FoldPointMm( const BOARD_STRUCTURE_BEND& b, const VECT
 }
 
 VECTOR3D BOARD_STRUCTURE::FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& aBends,
-                                       const VECTOR3D& p, double t, double aBendDatumZ )
+                                       const VECTOR3D& p, double t, double aBendDatumZ,
+                                       double aFoldFraction )
 {
+    const double fraction = std::isfinite( aFoldFraction ) ? std::clamp( aFoldFraction, 0.0, 1.0 ) : 1.0;
     std::vector<const BOARD_STRUCTURE_BEND*> ordered;
     ordered.reserve( aBends.size() );
     for( const auto& bend : aBends )
@@ -841,6 +974,7 @@ VECTOR3D BOARD_STRUCTURE::FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& 
                                        ? bend->neutral_axis_offset_mm
                                        : std::numeric_limits<double>::quiet_NaN();
         spec.angleRadians = bend->angle_degrees * M_PI / 180.0;
+        spec.foldFraction = fraction;
         spec.movingSide = bend->moving_side_left ? 1 : -1;
         specs.push_back( spec );
     }

@@ -58,6 +58,7 @@ public:
             m_OptimizeStep( true ),
             m_ExtraPadThickness( true ),
             m_Folded( false ),
+            m_FoldPercent( 100.0 ),
             m_Format( FORMAT::STEP ),
             m_OutputFile()
     {};
@@ -105,6 +106,8 @@ public:
     bool     m_ExtraPadThickness;
     // Export structural regions in their named folded state when available.
     bool     m_Folded;
+    // Percentage (0..100) of every bend's target angle used when m_Folded is set.
+    double   m_FoldPercent;
     FORMAT   m_Format;
     wxString m_OutputFile;
 

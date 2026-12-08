@@ -1,0 +1,658 @@
+{
+  "format": "backplane-kicad-metadata",
+  "version": 2,
+  "extensions": {
+    "root": {
+      "board_structure": {
+        "schema_version": 1,
+        "stacks": [
+          {
+            "id": "rigid4",
+            "name": "Rigid_4L",
+            "kind": "rigid",
+            "copper_layers": [
+              0,
+              4,
+              6,
+              2
+            ],
+            "materials": [
+              {
+                "id": "rigid4-0",
+                "category": "copper",
+                "material": "Copper ED 1 oz + plating",
+                "thickness_nm": 35000,
+                "min_thickness_nm": 31500,
+                "max_thickness_nm": 38500
+              },
+              {
+                "id": "rigid4-1",
+                "category": "prepreg",
+                "material": "FR4 no-flow prepreg Isola 370HR",
+                "thickness_nm": 690000,
+                "min_thickness_nm": 621000,
+                "max_thickness_nm": 759000,
+                "dielectric_constant": 4.17,
+                "loss_tangent": 0.016
+              },
+              {
+                "id": "rigid4-2",
+                "category": "copper",
+                "material": "Copper RA 1/2 oz",
+                "thickness_nm": 18000,
+                "min_thickness_nm": 16200,
+                "max_thickness_nm": 19800
+              },
+              {
+                "id": "rigid4-3",
+                "category": "dielectric",
+                "material": "Polyimide core Pyralux AP 4.5 mil",
+                "thickness_nm": 114000,
+                "min_thickness_nm": 102600,
+                "max_thickness_nm": 125400,
+                "dielectric_constant": 3.4,
+                "loss_tangent": 0.002
+              },
+              {
+                "id": "rigid4-4",
+                "category": "copper",
+                "material": "Copper RA 1/2 oz",
+                "thickness_nm": 18000,
+                "min_thickness_nm": 16200,
+                "max_thickness_nm": 19800
+              },
+              {
+                "id": "rigid4-5",
+                "category": "prepreg",
+                "material": "FR4 no-flow prepreg Isola 370HR",
+                "thickness_nm": 690000,
+                "min_thickness_nm": 621000,
+                "max_thickness_nm": 759000,
+                "dielectric_constant": 4.17,
+                "loss_tangent": 0.016
+              },
+              {
+                "id": "rigid4-6",
+                "category": "copper",
+                "material": "Copper ED 1 oz + plating",
+                "thickness_nm": 35000,
+                "min_thickness_nm": 31500,
+                "max_thickness_nm": 38500
+              }
+            ],
+            "layers": [
+              {
+                "material_id": "rigid4-0",
+                "global_copper_layer": 0,
+                "z_offset_nm": 765000
+              },
+              {
+                "material_id": "rigid4-1",
+                "global_copper_layer": -1,
+                "z_offset_nm": 75000
+              },
+              {
+                "material_id": "rigid4-2",
+                "global_copper_layer": 4,
+                "z_offset_nm": 57000
+              },
+              {
+                "material_id": "rigid4-3",
+                "global_copper_layer": -1,
+                "z_offset_nm": -57000
+              },
+              {
+                "material_id": "rigid4-4",
+                "global_copper_layer": 6,
+                "z_offset_nm": -75000
+              },
+              {
+                "material_id": "rigid4-5",
+                "global_copper_layer": -1,
+                "z_offset_nm": -765000
+              },
+              {
+                "material_id": "rigid4-6",
+                "global_copper_layer": 2,
+                "z_offset_nm": -800000
+              }
+            ],
+            "continuity_id": "flex-core"
+          },
+          {
+            "id": "flex2",
+            "name": "Flex_2L",
+            "kind": "flex",
+            "copper_layers": [
+              4,
+              6
+            ],
+            "materials": [
+              {
+                "id": "flex2-0",
+                "category": "copper",
+                "material": "Copper RA 1/2 oz",
+                "thickness_nm": 18000,
+                "min_thickness_nm": 16200,
+                "max_thickness_nm": 19800
+              },
+              {
+                "id": "flex2-1",
+                "category": "dielectric",
+                "material": "Polyimide core Pyralux AP 4.5 mil",
+                "thickness_nm": 114000,
+                "min_thickness_nm": 102600,
+                "max_thickness_nm": 125400,
+                "dielectric_constant": 3.4,
+                "loss_tangent": 0.002
+              },
+              {
+                "id": "flex2-2",
+                "category": "copper",
+                "material": "Copper RA 1/2 oz",
+                "thickness_nm": 18000,
+                "min_thickness_nm": 16200,
+                "max_thickness_nm": 19800
+              }
+            ],
+            "layers": [
+              {
+                "material_id": "flex2-0",
+                "global_copper_layer": 4,
+                "z_offset_nm": 57000
+              },
+              {
+                "material_id": "flex2-1",
+                "global_copper_layer": -1,
+                "z_offset_nm": -57000
+              },
+              {
+                "material_id": "flex2-2",
+                "global_copper_layer": 6,
+                "z_offset_nm": -75000
+              }
+            ],
+            "continuity_id": "flex-core"
+          },
+          {
+            "id": "flex1",
+            "name": "Flex_1L",
+            "kind": "flex",
+            "copper_layers": [
+              4
+            ],
+            "materials": [
+              {
+                "id": "flex1-0",
+                "category": "copper",
+                "material": "Copper RA 1/2 oz",
+                "thickness_nm": 18000,
+                "min_thickness_nm": 16200,
+                "max_thickness_nm": 19800
+              },
+              {
+                "id": "flex1-1",
+                "category": "dielectric",
+                "material": "Polyimide core Pyralux AP 4.5 mil",
+                "thickness_nm": 114000,
+                "min_thickness_nm": 102600,
+                "max_thickness_nm": 125400,
+                "dielectric_constant": 3.4,
+                "loss_tangent": 0.002
+              }
+            ],
+            "layers": [
+              {
+                "material_id": "flex1-0",
+                "global_copper_layer": 4,
+                "z_offset_nm": 57000
+              },
+              {
+                "material_id": "flex1-1",
+                "global_copper_layer": -1,
+                "z_offset_nm": -57000
+              }
+            ],
+            "continuity_id": "flex-core"
+          }
+        ],
+        "regions": [
+          {
+            "id": "rigid_a",
+            "name": "Rigid A (fixed)",
+            "stack_id": "rigid4",
+            "shape": {
+              "outline": [
+                [
+                  60000000,
+                  70000000
+                ],
+                [
+                  90000000,
+                  70000000
+                ],
+                [
+                  90000000,
+                  100000000
+                ],
+                [
+                  60000000,
+                  100000000
+                ]
+              ],
+              "holes": []
+            }
+          },
+          {
+            "id": "bridge",
+            "name": "Flex bridge",
+            "stack_id": "flex2",
+            "shape": {
+              "outline": [
+                [
+                  90000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  90000000
+                ],
+                [
+                  90000000,
+                  90000000
+                ]
+              ],
+              "holes": []
+            }
+          },
+          {
+            "id": "rigid_b",
+            "name": "Rigid B (folded)",
+            "stack_id": "rigid4",
+            "shape": {
+              "outline": [
+                [
+                  120000000,
+                  70000000
+                ],
+                [
+                  150000000,
+                  70000000
+                ],
+                [
+                  150000000,
+                  100000000
+                ],
+                [
+                  120000000,
+                  100000000
+                ]
+              ],
+              "holes": []
+            }
+          },
+          {
+            "id": "tail",
+            "name": "ZIF tail",
+            "stack_id": "flex1",
+            "shape": {
+              "outline": [
+                [
+                  150000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  89000000
+                ],
+                [
+                  150000000,
+                  89000000
+                ]
+              ],
+              "holes": []
+            }
+          }
+        ],
+        "boundaries": [],
+        "region_seeds": [],
+        "stiffeners": [
+          {
+            "id": "STF-ZIF",
+            "region_id": "tail",
+            "shape": {
+              "outline": [
+                [
+                  173000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  89000000
+                ],
+                [
+                  173000000,
+                  89000000
+                ]
+              ],
+              "holes": []
+            },
+            "material": "FR4",
+            "adhesive": "3M 467MP",
+            "thickness_nm": 100000,
+            "min_thickness_nm": 90000,
+            "max_thickness_nm": 110000,
+            "adhesive_thickness_nm": 50000,
+            "top": false,
+            "role": "ZIF mating thickness 0.30 mm",
+            "support_targets": []
+          },
+          {
+            "id": "STF-PI-LABEL",
+            "region_id": "bridge",
+            "shape": {
+              "outline": [
+                [
+                  95000000,
+                  81000000
+                ],
+                [
+                  102000000,
+                  81000000
+                ],
+                [
+                  102000000,
+                  89000000
+                ],
+                [
+                  95000000,
+                  89000000
+                ]
+              ],
+              "holes": []
+            },
+            "material": "Polyimide 0.125 mm",
+            "adhesive": "Acrylic",
+            "thickness_nm": 125000,
+            "min_thickness_nm": 115000,
+            "max_thickness_nm": 135000,
+            "adhesive_thickness_nm": 25000,
+            "top": true,
+            "role": "Marking label",
+            "support_targets": []
+          }
+        ],
+        "coverlays": [
+          {
+            "id": "CVL-bridge-top",
+            "region_id": "bridge",
+            "coverage": {
+              "outline": [
+                [
+                  90000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  90000000
+                ],
+                [
+                  90000000,
+                  90000000
+                ]
+              ],
+              "holes": []
+            },
+            "openings": [],
+            "material": "Polyimide coverlay Pyralux LF0110 1 mil",
+            "adhesive": "Acrylic",
+            "thickness_nm": 25000,
+            "adhesive_thickness_nm": 25000,
+            "top": true,
+            "registration_tolerance_nm": 75000
+          },
+          {
+            "id": "CVL-bridge-bot",
+            "region_id": "bridge",
+            "coverage": {
+              "outline": [
+                [
+                  90000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  80000000
+                ],
+                [
+                  120000000,
+                  90000000
+                ],
+                [
+                  90000000,
+                  90000000
+                ]
+              ],
+              "holes": []
+            },
+            "openings": [],
+            "material": "Polyimide coverlay Pyralux LF0110 1 mil",
+            "adhesive": "Acrylic",
+            "thickness_nm": 25000,
+            "adhesive_thickness_nm": 25000,
+            "top": false,
+            "registration_tolerance_nm": 75000
+          },
+          {
+            "id": "CVL-tail-top",
+            "region_id": "tail",
+            "coverage": {
+              "outline": [
+                [
+                  150000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  89000000
+                ],
+                [
+                  150000000,
+                  89000000
+                ]
+              ],
+              "holes": []
+            },
+            "openings": [
+              {
+                "outline": [
+                  [
+                    178500000,
+                    82000000
+                  ],
+                  [
+                    185000000,
+                    82000000
+                  ],
+                  [
+                    185000000,
+                    88000000
+                  ],
+                  [
+                    178500000,
+                    88000000
+                  ]
+                ],
+                "holes": []
+              }
+            ],
+            "material": "Polyimide coverlay Pyralux LF0110 1 mil",
+            "adhesive": "Acrylic",
+            "thickness_nm": 25000,
+            "adhesive_thickness_nm": 25000,
+            "top": true,
+            "registration_tolerance_nm": 75000
+          },
+          {
+            "id": "CVL-tail-bot",
+            "region_id": "tail",
+            "coverage": {
+              "outline": [
+                [
+                  150000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  81000000
+                ],
+                [
+                  185000000,
+                  89000000
+                ],
+                [
+                  150000000,
+                  89000000
+                ]
+              ],
+              "holes": []
+            },
+            "openings": [],
+            "material": "Polyimide coverlay Pyralux LF0110 1 mil",
+            "adhesive": "Acrylic",
+            "thickness_nm": 25000,
+            "adhesive_thickness_nm": 25000,
+            "top": false,
+            "registration_tolerance_nm": 75000
+          }
+        ],
+        "bends": [
+          {
+            "id": "B1",
+            "region_id": "bridge",
+            "start": [
+              93000000,
+              90000000
+            ],
+            "end": [
+              93000000,
+              80000000
+            ],
+            "angle_degrees": 90,
+            "inner_radius_mm": 1.0,
+            "neutral_axis_offset_mm": -1,
+            "moving_side_left": true,
+            "sequence": 1
+          },
+          {
+            "id": "B2",
+            "region_id": "bridge",
+            "start": [
+              110000000,
+              90000000
+            ],
+            "end": [
+              110000000,
+              80000000
+            ],
+            "angle_degrees": 90,
+            "inner_radius_mm": 1.0,
+            "neutral_axis_offset_mm": -1,
+            "moving_side_left": true,
+            "sequence": 2
+          }
+        ],
+        "films": [
+          {
+            "id": "PSA-B",
+            "region_id": "rigid_b",
+            "kind": "psa",
+            "shape": {
+              "outline": [
+                [
+                  122000000,
+                  72000000
+                ],
+                [
+                  148000000,
+                  72000000
+                ],
+                [
+                  148000000,
+                  98000000
+                ],
+                [
+                  122000000,
+                  98000000
+                ]
+              ],
+              "holes": []
+            },
+            "material": "3M 467MP 200MP",
+            "thickness_nm": 50000,
+            "top": false
+          },
+          {
+            "id": "EMI-bridge",
+            "region_id": "bridge",
+            "kind": "emi_shield",
+            "shape": {
+              "outline": [
+                [
+                  103000000,
+                  80500000
+                ],
+                [
+                  108000000,
+                  80500000
+                ],
+                [
+                  108000000,
+                  89500000
+                ],
+                [
+                  103000000,
+                  89500000
+                ]
+              ],
+              "holes": []
+            },
+            "material": "Tatsuta SF-PC5600",
+            "thickness_nm": 18000,
+            "top": true,
+            "ground_net": "GND"
+          }
+        ],
+        "flex_rules": {
+          "bend_keepout_mm": 0.5,
+          "transition_keepout_mm": 0.75,
+          "min_bend_crossing_angle_deg": 80.0,
+          "stiffener_bend_clearance_mm": 0.5,
+          "coverlay_opening_margin_mm": 0.05,
+          "check_stacked_copper": true,
+          "require_teardrops": true
+        }
+      }
+    }
+  }
+}

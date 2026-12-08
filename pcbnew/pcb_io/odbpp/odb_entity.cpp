@@ -27,6 +27,7 @@
 #include <base_units.h>
 #include <optional>
 #include <board.h>
+#include <board_structure.h>
 #include <board_stackup_manager/stackup_predefined_prms.h>
 #include <build_version.h>
 #include <callback_gal.h>
@@ -443,6 +444,10 @@ void ODB_MATRIX_ENTITY::InitMatrixLayerData()
 
         for( int sublayer_id = 0; sublayer_id < stackup_item->GetSublayersCount(); sublayer_id++ )
         {
+            // Top-side rigid-flex construction plies sit outside the top copper
+            if( stackup_item->GetBrdLayerId() == F_Cu && sublayer_id == 0 )
+                AddStructureMatrixLayers( true );
+
             wxString ly_name = stackup_item->GetLayerName();
 
             if( ly_name.IsEmpty() )
@@ -478,9 +483,17 @@ void ODB_MATRIX_ENTITY::InitMatrixLayerData()
             {
                 added_layers.insert( stackup_item->GetBrdLayerId() );
                 AddMatrixLayerField( matrix, stackup_item->GetBrdLayerId() );
+
+                if( stackup_item->GetBrdLayerId() == B_Cu
+                    && sublayer_id == stackup_item->GetSublayersCount() - 1 )
+                {
+                    AddStructureMatrixLayers( false );
+                }
             }
         }
     }
+
+    AddStructureAreaLayers();
 
     AddDrillMatrixLayer();
 
@@ -712,6 +725,32 @@ void ODB_MATRIX_ENTITY::InitMatrixLayerData()
             m_matrixLayers[index].m_rowNumber = static_cast<uint32_t>( index + 1 );
     }
 
+    // Copper carried on flex laminate in any regional sub-stack gets the
+    // ODB++ 8.1 flex subtype so rigid-flex aware CAM can distinguish it.
+    if( !m_board->GetBoardStructure().Empty() )
+    {
+        std::set<int> flexCopper;
+
+        for( const BOARD_STRUCTURE_STACK& stack : m_board->GetBoardStructure().stacks )
+        {
+            if( stack.kind == BOARD_STRUCTURE_STACK_KIND::FLEX )
+                flexCopper.insert( stack.copper_layers.begin(), stack.copper_layers.end() );
+        }
+
+        for( MATRIX_LAYER& layer : m_matrixLayers )
+        {
+            if( layer.m_addType || !flexCopper.contains( layer.m_info.m_layer ) )
+                continue;
+
+            if( layer.m_type == ODB_TYPE::SIGNAL )
+                layer.m_addType = ODB_SUBTYPE::SIGNAL_FLEX;
+            else if( layer.m_type == ODB_TYPE::POWER_GROUND )
+                layer.m_addType = ODB_SUBTYPE::PG_FLEX;
+            else if( layer.m_type == ODB_TYPE::MIXED )
+                layer.m_addType = ODB_SUBTYPE::MIXED_FLEX;
+        }
+    }
+
     std::map<PCB_LAYER_ID, uint32_t> copperIds;
 
     for( MATRIX_LAYER& layer : m_matrixLayers )
@@ -735,6 +774,9 @@ void ODB_MATRIX_ENTITY::InitMatrixLayerData()
                  || layer.m_type == ODB_TYPE::SILK_SCREEN ) )
         {
             PCB_LAYER_ID copper = m_board->IsFrontLayer( brdLayer ) ? F_Cu : B_Cu;
+
+            if( !layer.m_info.m_structureKey.empty() )
+                copper = layer.m_info.m_structureKey.ends_with( ":top" ) ? F_Cu : B_Cu;
 
             if( auto it = copperIds.find( copper ); it != copperIds.end() )
                 layer.m_ref = it->second;
@@ -783,6 +825,7 @@ void ODB_MATRIX_ENTITY::InitMatrixLayerData()
     {
         names.push_back( layer.m_info );
         names.back().m_name = layer.m_layerName;
+        names.back().m_uid = layer.m_uid;
     }
 }
 
@@ -1401,6 +1444,12 @@ ODB_LAYER_ENTITY::ODB_LAYER_ENTITY( BOARD* aBoard, PCB_IO_ODBPP* aPlugin,
 
 void ODB_LAYER_ENTITY::InitEntityData()
 {
+    if( m_layer.m_role == ODB_LAYER_ROLE::STRUCTURE )
+    {
+        InitStructureData();
+        return;
+    }
+
     if( m_layer.m_role == ODB_LAYER_ROLE::ROUT )
     {
         InitRoutData();
@@ -1920,6 +1969,9 @@ void ODB_STEP_ENTITY::GenerateFiles( ODB_TREE_WRITER& writer )
 
     writer.SetCurrentPath( step_root );
     GenerateProfileFile( writer );
+
+    if( !m_board->GetBoardStructure().Empty() )
+        GenerateZonesFile( writer );
 
     GenerateStepHeaderFile( writer );
     GenerateAttrListFile( writer );

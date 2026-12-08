@@ -618,7 +618,23 @@ void RENDER_3D_OPENGL::renderBoardBody( bool aSkipRenderHoles )
     }
 
     if( !constructionView )
+    {
+        // Post-machining plugs (board material that remains after backdrill/counterbore/countersink)
+        // are built in flat board coordinates, so only the ordinary board view draws them.
+        if( !aSkipRenderHoles && m_postMachinePlugs )
+        {
+            if( std::shared_ptr<OPENGL_RENDER_LIST> ogl_disp_list = m_postMachinePlugs->MakeOrGet() )
+            {
+                ogl_disp_list->ApplyScalePosition( -m_boardAdapter.GetBoardBodyThickness() / 2.0f,
+                                                   m_boardAdapter.GetBoardBodyThickness() );
+
+                ogl_disp_list->SetItIsTransparent( true );
+                ogl_disp_list->DrawAll();
+            }
+        }
+
         return;
+    }
 
     // Folded construction bodies are independent solids with arbitrary
     // contour winding after cylindrical mapping.  Draw both faces while
@@ -646,19 +662,6 @@ void RENDER_3D_OPENGL::renderBoardBody( bool aSkipRenderHoles )
 
     if( cullingEnabled )
         glEnable( GL_CULL_FACE );
-
-    // Also render post-machining plugs (board material that remains after backdrill/counterbore/countersink)
-    if( !aSkipRenderHoles && m_postMachinePlugs )
-    {
-        if( std::shared_ptr<OPENGL_RENDER_LIST> ogl_disp_list = m_postMachinePlugs->MakeOrGet() )
-        {
-            ogl_disp_list->ApplyScalePosition( -m_boardAdapter.GetBoardBodyThickness() / 2.0f,
-                                               m_boardAdapter.GetBoardBodyThickness() );
-
-            ogl_disp_list->SetItIsTransparent( true );
-            ogl_disp_list->DrawAll();
-        }
-    }
 }
 
 

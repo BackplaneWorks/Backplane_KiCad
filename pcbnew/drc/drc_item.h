@@ -142,7 +142,17 @@ enum PCB_DRC_CODE
 
     DRCE_COPPER_OUTSIDE_BOARD, // copper item lies entirely outside the board outline
 
-    DRCE_LAST = DRCE_COPPER_OUTSIDE_BOARD
+    // Rigid-flex construction checks (drc_test_provider_board_structure.cpp)
+    DRCE_FLEX_STRUCTURE,
+    DRCE_FLEX_BEND_KEEPOUT,
+    DRCE_FLEX_TRANSITION_KEEPOUT,
+    DRCE_FLEX_BEND_CROSSING_ANGLE,
+    DRCE_FLEX_STACKED_COPPER,
+    DRCE_FLEX_COVERLAY_OPENING,
+    DRCE_FLEX_STIFFENER_CLEARANCE,
+    DRCE_FLEX_MISSING_TEARDROP,
+
+    DRCE_LAST = DRCE_FLEX_MISSING_TEARDROP
 };
 
 
@@ -229,6 +239,15 @@ private:
     static DRC_ITEM tracksCrossing;
     static DRC_ITEM edgeClearance;
     static DRC_ITEM copperOutsideBoard;
+    static DRC_ITEM heading_flex;
+    static DRC_ITEM flexStructure;
+    static DRC_ITEM flexBendKeepout;
+    static DRC_ITEM flexTransitionKeepout;
+    static DRC_ITEM flexBendCrossingAngle;
+    static DRC_ITEM flexStackedCopper;
+    static DRC_ITEM flexCoverlayOpening;
+    static DRC_ITEM flexStiffenerClearance;
+    static DRC_ITEM flexMissingTeardrop;
     static DRC_ITEM zonesIntersect;
     static DRC_ITEM isolatedCopper;
     static DRC_ITEM starvedThermal;

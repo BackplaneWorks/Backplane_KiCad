@@ -43,6 +43,7 @@ set( QA_PCBNEW_SRCS
     test_board_loader.cpp
     test_backplane_document_metadata.cpp
     test_board_structure.cpp
+    test_backplane_flex_fab.cpp
     test_board_structure_review.cpp
     test_structure_router.cpp
     test_structure_partition.cpp
