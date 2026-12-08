@@ -2129,6 +2129,8 @@ void KICAD_MANAGER_FRAME::OpenMultiBoardSchematic( const wxString& aFilePath )
                         frame->OpenEcoPreview( MULTIBOARD::ECO_DIRECTION::IMPORT_FROM_CHILD );
                     else if( action == wxS( "eco-push" ) )
                         frame->OpenEcoPreview( MULTIBOARD::ECO_DIRECTION::UPDATE_CHILD_BOARD );
+                    else if( action == wxS( "eco-applied" ) )
+                        frame->ApplyImportEcoAndShowManager();
                 } );
     }
 }

@@ -560,7 +560,15 @@ private:
             span = std::max( { 45.0, wMax[0] - wMin[0], wMax[1] - wMin[1],
                                ( wMax[2] - wMin[2] ) * 1.5 } );
         }
-        const double scale = ( std::min( sz.x, sz.y ) * 0.66 / span ) * m_zoom;
+        const double scale = ( std::min( sz.x, sz.y ) * 0.88 / span ) * m_zoom;
+
+        // Build set of colliding part keys ("inst:ref") so colliding 3D STEP bodies glow red
+        std::set<std::string> collidingParts;
+        for( const auto& col : m_owner->Collisions() )
+        {
+            collidingParts.insert( col.first_instance + ":" + col.first_component );
+            collidingParts.insert( col.second_instance + ":" + col.second_component );
+        }
 
         // Collect all real OCCT STEP triangles + PCB substrate triangles
         static const std::array<unsigned char, 3> boardPalette[] = {
@@ -590,6 +598,8 @@ private:
             // Real OCCT STEP models for every component!
             for( const auto& comp : g.components )
             {
+                const bool isColliding =
+                        ( collidingParts.count( inst.id + ":" + comp.reference ) > 0 );
                 const auto&           mdl = LoadOrGetStepModel( comp.model_path );
                 const MB_TRANSFORM_3D compLocalXf =
                         ComponentLocalToBoardTransform( comp, g.thickness_mm );
@@ -602,7 +612,10 @@ private:
                         V3 b = TransformPoint( TransformPoint( st.v1, compLocalXf ), inst.transform );
                         V3 c = TransformPoint( TransformPoint( st.v2, compLocalXf ), inst.transform );
                         V3 n = Normalize( Cross( Sub( b, a ), Sub( c, a ) ) );
-                        sceneTris.push_back( { a, b, c, n, st.r, st.g, st.b } );
+                        const unsigned char tr = isColliding ? 239 : st.r;
+                        const unsigned char tg = isColliding ? 52 : st.g;
+                        const unsigned char tb = isColliding ? 52 : st.b;
+                        sceneTris.push_back( { a, b, c, n, tr, tg, tb } );
                     }
                 }
                 else
@@ -611,8 +624,9 @@ private:
                     const double z0 = ( comp.side == "bottom" ) ? -comp.height_mm : g.thickness_mm;
                     const double z1 = ( comp.side == "bottom" ) ? 0.0 : ( g.thickness_mm + comp.height_mm );
                     AppendBoxTriangles( sceneTris, { comp.x_mm - hw, -comp.y_mm - hd, z0 },
-                                        { comp.x_mm + hw, -comp.y_mm + hd, z1 }, inst.transform, 48,
-                                        55, 68 );
+                                        { comp.x_mm + hw, -comp.y_mm + hd, z1 }, inst.transform,
+                                        isColliding ? 239 : 48, isColliding ? 52 : 55,
+                                        isColliding ? 52 : 68 );
                 }
             }
         }
@@ -681,14 +695,23 @@ private:
 
         if( !m_owner->Collisions().empty() )
         {
+            // Localized red target rings at each overlapping 3D collision region
+            for( const auto& col : m_owner->Collisions() )
+            {
+                V3 mid{ ( col.overlap_min[0] + col.overlap_max[0] ) * 0.5,
+                        ( col.overlap_min[1] + col.overlap_max[1] ) * 0.5,
+                        ( col.overlap_min[2] + col.overlap_max[2] ) * 0.5 };
+                auto sp = ProjectCam( WorldToCam( mid, center ), sz.x, sz.y, scale );
+                gc->SetBrush( wxBrush( wxColour( 239, 68, 68, 55 ) ) );
+                gc->SetPen( wxPen( wxColour( 252, 165, 165 ), 2.0 ) );
+                gc->DrawEllipse( sp[0] - 16, sp[1] - 16, 32, 32 );
+            }
+
+            // Dock collision summary banner at top-center so it never covers any board label
             const auto& worst = *std::min_element(
                     m_owner->Collisions().begin(), m_owner->Collisions().end(),
                     []( const MB_COLLISION_INFO& a, const MB_COLLISION_INFO& b )
                     { return a.clearance_mm < b.clearance_mm; } );
-            V3 mid{ ( worst.overlap_min[0] + worst.overlap_max[0] ) * 0.5,
-                    ( worst.overlap_min[1] + worst.overlap_max[1] ) * 0.5,
-                    worst.overlap_max[2] + 6.0 };
-            auto     sp = ProjectCam( WorldToCam( mid, center ), sz.x, sz.y, scale );
             wxString ctxt = wxString::Format( "! %zu OCCT COLLISIONS (max %.2f mm: %s:%s <-> %s:%s)",
                                               m_owner->Collisions().size(), worst.clearance_mm,
                                               wxString::FromUTF8( worst.first_instance ),
@@ -698,11 +721,11 @@ private:
             double tw = 0, th = 0;
             gc->SetFont( lblFont, *wxWHITE );
             gc->GetTextExtent( ctxt, &tw, &th );
-            const double cx = std::clamp( sp[0] - tw * 0.5, 16.0, sz.x - tw - 24.0 );
-            const double cy = std::clamp( sp[1] - th - 6, 16.0, sz.y - th - 40.0 );
+            const double cx = std::max( 16.0, ( sz.x - tw ) * 0.5 );
+            const double cy = 14.0;
             gc->SetBrush( wxBrush( wxColour( 220, 38, 38, 240 ) ) );
             gc->SetPen( wxPen( wxColour( 254, 202, 202 ), 1.5 ) );
-            gc->DrawRoundedRectangle( cx - 6, cy - 2, tw + 12, th + 8, 4 );
+            gc->DrawRoundedRectangle( cx - 8, cy - 2, tw + 16, th + 8, 4 );
             gc->DrawText( ctxt, cx, cy + 2 );
         }
 

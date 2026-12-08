@@ -53,6 +53,7 @@ public:
 
     void OpenConnectionManager();
     void OpenEcoPreview( ECO_DIRECTION aDirection );
+    void ApplyImportEcoAndShowManager();
     void OpenAssembly3D();
     void RefreshAll();
 

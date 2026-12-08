@@ -404,8 +404,14 @@ private:
             }
             else
             {
-                // Offset horizontally from vertical trunk slightly so the wire stays visible
-                ly += ( ci % 2 == 0 ? -10.0 : 10.0 );
+                // Keep Cable/Harness pills well clear of the right-hand module card
+                const double leftEdge = std::min( p1.m_x, p2.m_x );
+                const double rightEdge = std::max( p1.m_x, p2.m_x );
+                lx = std::min( ( leftEdge + rightEdge ) * 0.5, rightEdge - pillW * 0.5 - 12.0 );
+                if( conn.type == CONN_TYPE::CABLE )
+                    ly = p1.m_y - pillH * 0.5 - 6.0;
+                else
+                    ly = p2.m_y + pillH * 0.5 + 8.0;
             }
             lx = std::clamp( lx, pillW * 0.5 + 10.0, std::max( pillW * 0.5 + 10.0, sz.x - pillW * 0.5 - 12.0 ) );
             ly = std::clamp( ly, pillH * 0.5 + 10.0, std::max( pillH * 0.5 + 10.0, sz.y - 46.0 - pillH * 0.5 ) );
@@ -708,14 +714,18 @@ void MB_SCH_FRAME::UpdateInspector()
         oss << "PCB: " << mod->pcb_path << "\n";
         oss << "Dimensions: " << mod->board_w_mm << " x " << mod->board_h_mm << " x "
             << mod->board_thickness_mm << " mm\n";
-        oss << "Discovered Board Entries (" << mod->entries.size() << "):\n\n";
+        oss << "Discovered Board Entries (" << mod->entries.size() << "):\n";
         for( const auto& e : mod->entries )
         {
-            oss << "  [" << e.reference << "] " << e.value << " (" << e.pins.size() << " pins, "
+            oss << "\n[" << e.reference << "] " << e.value << " (" << e.pins.size() << "P, "
                 << e.side << " @ " << e.x_mm << "," << e.y_mm << "mm)\n";
-            for( const auto& p : e.pins )
-                oss << "     Pin " << p.number << ": "
-                    << ( p.net_name.empty() ? "(NC)" : p.net_name ) << "\n";
+            for( size_t pi = 0; pi < e.pins.size(); ++pi )
+            {
+                const auto& p = e.pins[pi];
+                oss << "  " << p.number << ":" << ( p.net_name.empty() ? "NC" : p.net_name );
+                if( pi % 2 == 1 || pi + 1 == e.pins.size() )
+                    oss << "\n";
+            }
         }
     }
     else
@@ -740,6 +750,15 @@ void MB_SCH_FRAME::OpenEcoPreview( ECO_DIRECTION aDirection )
     DIALOG_MB_CONNECTION_MANAGER mgr( this, m_schematic );
     mgr.ShowEcoPreview( aDirection );
     RefreshAll();
+}
+
+void MB_SCH_FRAME::ApplyImportEcoAndShowManager()
+{
+    auto actions = ComputeImportEco( m_schematic );
+    if( !actions.empty() )
+        ApplyEcoActions( m_schematic, actions );
+    RefreshAll();
+    OpenConnectionManager();
 }
 
 void MB_SCH_FRAME::OpenAssembly3D()

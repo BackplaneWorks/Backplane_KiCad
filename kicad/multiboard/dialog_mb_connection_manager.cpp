@@ -75,7 +75,7 @@ DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION a
                   aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD
                           ? _( "Multi-Board ECO Preview — Import Changes from Child Boards" )
                           : _( "Multi-Board ECO Preview — Update Child Boards" ),
-                  wxDefaultPosition, wxSize( 1260, 580 ),
+                  wxDefaultPosition, wxSize( 1380, 560 ),
                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_direction( aDirection ),
         m_actions( std::move( aActions ) )
@@ -112,7 +112,7 @@ DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION a
 
     const char* cols[] = { "Apply", "ID", "Category", "Board Module",
                            "Target", "Before", "After", "Description" };
-    const int   widths[] = { 54, 96, 155, 145, 145, 115, 115, 420 };
+    const int   widths[] = { 52, 92, 148, 134, 128, 108, 114, 530 };
     for( int c = 0; c < 8; ++c )
     {
         m_grid->SetColLabelValue( c, cols[c] );

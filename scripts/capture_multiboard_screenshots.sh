@@ -72,16 +72,30 @@ JSON
             APP_PID=$!
             sleep "'"$wait_sec"'"
             # Focus, resize (if requested), and position the target window
+            WID=""
             if [ -n "'"$win_title_re"'" ]; then
-                WID=$(xdotool search --name "'"$win_title_re"'" 2>/dev/null | tail -1 || true)
-                if [ -n "$WID" ]; then
-                    xdotool windowactivate "$WID" 2>/dev/null || true
-                    if [ -n "'"$win_w"'" ] && [ -n "'"$win_h"'" ]; then
-                        xdotool windowsize "$WID" "'"$win_w"'" "'"$win_h"'" 2>/dev/null || true
-                    fi
-                    xdotool windowmove "$WID" 20 20 2>/dev/null || true
-                    sleep 0.7
+                WID=$(xdotool search --onlyvisible --name "'"$win_title_re"'" 2>/dev/null | tail -1 || true)
+            fi
+            if [ -z "$WID" ]; then
+                WID=$(xdotool search --onlyvisible --pid "$APP_PID" 2>/dev/null | tail -1 || true)
+            fi
+            if [ -n "$WID" ]; then
+                xdotool windowactivate "$WID" 2>/dev/null || true
+                if [ -n "'"$win_w"'" ] && [ -n "'"$win_h"'" ]; then
+                    xdotool windowsize "$WID" "'"$win_w"'" "'"$win_h"'" 2>/dev/null || true
                 fi
+                xdotool windowmove "$WID" 20 20 2>/dev/null || true
+                sleep 0.7
+                if [ "'"$mb_action"'" = "open-tools-menu" ]; then
+                    eval "$(xdotool getwindowgeometry --shell "$WID" 2>/dev/null || true)"
+                    TX=$(( ${X:-97} + 141 ))
+                    TY=$(( ${Y:-143} + 13 ))
+                    xdotool mousemove "$TX" "$TY" click 1 2>/dev/null || true
+                    sleep 0.6
+                fi
+            elif [ "'"$mb_action"'" = "open-tools-menu" ]; then
+                xdotool mousemove 238 156 click 1 2>/dev/null || true
+                sleep 0.6
             fi
             import -window root "'"$out_png"'"
             kill "$APP_PID" 2>/dev/null || true
@@ -100,6 +114,7 @@ run_xvfb_capture "$OUT_DIR/02_system_schematic.png" 4 "" "$FIXTURE/system.kicad_
 run_xvfb_capture "$OUT_DIR/03_connection_manager_conflicts.png" 5 "connmgr" "$FIXTURE/system_conflicts.kicad_mbsch" "Connection Manager"
 run_xvfb_capture "$OUT_DIR/04_eco_preview.png" 5 "eco-import" "$FIXTURE/system_conflicts.kicad_mbsch" "ECO Preview"
 run_xvfb_capture "$OUT_DIR/04b_eco_push_preview.png" 5 "eco-push" "$FIXTURE/system_conflicts.kicad_mbsch" "ECO Preview"
+run_xvfb_capture "$OUT_DIR/04c_post_eco_applied.png" 5 "eco-applied" "$FIXTURE/system_conflicts.kicad_mbsch" "Connection Manager"
 run_xvfb_capture "$OUT_DIR/05_3d_assembly_mated.png" 5 "" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
 run_xvfb_capture "$OUT_DIR/06_3d_assembly_collision.png" 6 "collision" "$FIXTURE/system.kicad_mbasm" "3D Assembly"
 
