@@ -176,7 +176,10 @@ find "$build" -name '*.o' -delete
 unpacked="$RUNNER_TEMP/libraries-gate"
 rm -rf "$unpacked" && mkdir -p "$unpacked"
 tar -C "$unpacked" -xzf "$release/$archive"
-codesign --verify --deep --strict "$unpacked/$(basename "$root")/KiCad.app"
+codesign --verify --deep --strict "$unpacked/$(basename "$root")/KiCad.app" || {
+  codesign --verify --deep --strict --verbose=2 "$unpacked/$(basename "$root")/KiCad.app" || true
+  exit 1
+}
 # minOs is the highest LC_BUILD_VERSION minos of the package's Mach-Os, as the manifest step takes it
 python - "$unpacked/$(basename "$root")" <<'MINOS'
 import json, subprocess, sys

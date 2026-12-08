@@ -559,7 +559,8 @@ private:
      */
     COLOR_SETTINGS* loadColorSettingsByName( const wxString& aName );
 
-    COLOR_SETTINGS* registerColorSettings( const wxString& aFilename, bool aAbsolutePath = false );
+    COLOR_SETTINGS* registerColorSettings( const wxString& aFilename, bool aAbsolutePath = false,
+                                           bool aReadOnly = false );
 
     void loadAllColorSettings();
 

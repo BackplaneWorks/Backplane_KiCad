@@ -69,7 +69,7 @@ def main():
         enums = api.module("common.types.enums")
         board = api.module("board.board_types")
         schematic = api.module("schematic.schematic_types")
-        cross = api.module("common.commands.cross_probe_commands")
+        cross = api.module("internal.cross_probe_commands")
 
         design = api.copy_project("demos/ecc83", "crossprobe")
         pcb_path = design / "ecc83-pp.kicad_pcb"

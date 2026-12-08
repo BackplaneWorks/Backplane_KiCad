@@ -442,12 +442,19 @@ public:
 };
 
 
-COLOR_SETTINGS* SETTINGS_MANAGER::registerColorSettings( const wxString& aName, bool aAbsolutePath )
+COLOR_SETTINGS* SETTINGS_MANAGER::registerColorSettings( const wxString& aName, bool aAbsolutePath,
+                                                         bool aReadOnly )
 {
     if( !m_color_settings.count( aName ) )
     {
-        COLOR_SETTINGS* colorSettings = RegisterSettings( new COLOR_SETTINGS( aName,
-                                                                              aAbsolutePath ) );
+        // Mark read-only before RegisterSettings() calls LoadFromFile(), so schema migration
+        // never writes back into system/app-bundle or 3rd-party color theme files on disk.
+        auto* rawSettings = new COLOR_SETTINGS( aName, aAbsolutePath );
+
+        if( aReadOnly )
+            rawSettings->SetReadOnly( true );
+
+        COLOR_SETTINGS* colorSettings = RegisterSettings( rawSettings );
         m_color_settings[aName] = colorSettings;
     }
 
@@ -518,8 +525,7 @@ void SETTINGS_MANAGER::loadAllColorSettings()
     JSON_DIR_TRAVERSER readOnlyLoader(
             [&]( const wxFileName& aFilename )
             {
-                COLOR_SETTINGS* settings = registerColorSettings( aFilename.GetFullPath(), true );
-                settings->SetReadOnly( true );
+                registerColorSettings( aFilename.GetFullPath(), true, true );
             } );
 
     if( system_colors_dir.IsOpened() )

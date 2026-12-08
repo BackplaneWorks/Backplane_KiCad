@@ -328,10 +328,22 @@ static bool legacyLibraryTables( const wxString& aSrcDir, const wxString& aDestD
 
                 if( std::string( key ) == "uri" && !aDestDir.IsEmpty() )
                 {
-                    wxFileName rel( value );
+                    wxFileName rel( wxString::FromUTF8( value.c_str() ) );
 
-                    if( rel.MakeRelativeTo( aSrcDir ) )
-                        value = aDestDir + wxFileName::GetPathSeparator() + rel.GetFullPath();
+                    // Only rewrite absolute URIs that actually reside inside aSrcDir; leave
+                    // variable-prefixed (${KIPRJMOD}/..., ${KICAD10_SYMBOL_DIR}/...), relative,
+                    // and external absolute paths untouched.
+                    if( rel.IsAbsolute() && rel.MakeRelativeTo( aSrcDir ) )
+                    {
+                        const wxArrayString& dirs = rel.GetDirs();
+
+                        if( dirs.IsEmpty() || dirs[0] != wxT( ".." ) )
+                        {
+                            wxString updated = wxFileName::DirName( aDestDir ).GetPathWithSep()
+                                               + rel.GetFullPath();
+                            value = updated.ToStdString( wxConvUTF8 );
+                        }
+                    }
                 }
 
                 std::string quoted;
