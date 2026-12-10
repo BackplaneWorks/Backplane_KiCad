@@ -140,6 +140,16 @@ private:
     bool dragMarkObstacles( const VECTOR2I& aP );
     bool dragShove(const VECTOR2I& aP );
     bool dragWalkaround(const VECTOR2I& aP );
+
+    /**
+     * Drag to the reachable point closest to \a aP on the way from the last reachable point.
+     *
+     * Used when walkaround cannot solve the drag at \a aP itself.
+     *
+     * @return true if m_lastNode holds a valid solution.
+     */
+    bool dragWalkaroundNearest( const VECTOR2I& aP );
+
     bool startDragSegment( const VECTOR2D& aP, SEGMENT* aSeg );
     bool startDragArc( const VECTOR2D& aP, ARC* aArc );
     bool startDragVia( VIA* aVia );

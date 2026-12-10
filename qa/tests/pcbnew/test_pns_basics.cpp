@@ -1808,6 +1808,140 @@ BOOST_FIXTURE_TEST_CASE( PNSDragArcRejectsNear180, PNS_TEST_FIXTURE )
 }
 
 
+static PNS::SEGMENT* makeTestTrack( const VECTOR2I& aStart, const VECTOR2I& aEnd, PNS::NET_HANDLE aNet )
+{
+    PNS::SEGMENT* track = new PNS::SEGMENT( SEG( aStart, aEnd ), aNet );
+
+    track->SetWidth( 250000 );
+    track->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+
+    return track;
+}
+
+
+static std::unique_ptr<PNS::NODE> makeTestWorld( PNS::RULE_RESOLVER* aResolver )
+{
+    std::unique_ptr<PNS::NODE> world( new PNS::NODE );
+
+    world->SetMaxClearance( 10000000 );
+    world->SetRuleResolver( aResolver );
+
+    return world;
+}
+
+
+// In walkaround mode a drag that cannot be solved at the cursor, here because the dragged track
+// end lands inside another net's clearance, must leave the track at the closest point that can be
+// solved instead of throwing the drag away and showing the original track again.
+BOOST_FIXTURE_TEST_CASE( PNSDragWalkaroundStopsAtObstacle, PNS_TEST_FIXTURE )
+{
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    settings.SetMode( PNS::RM_Walkaround );
+    m_router->LoadSettings( &settings );
+
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+    PNS::NET_HANDLE otherNet = (PNS::NET_HANDLE) 2;
+
+    const VECTOR2I trackStart( 0, 0 );
+    const VECTOR2I trackEnd( 5000000, 0 );
+    const VECTOR2I obstaclePos( 8000000, 0 );
+
+    std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+    PNS::SEGMENT*              track = makeTestTrack( trackStart, trackEnd, net );
+    PNS::SEGMENT*              obstacle = makeTestTrack( obstaclePos, obstaclePos + VECTOR2I( 0, 1000 ), otherNet );
+    world->AddRaw( track );
+    world->AddRaw( obstacle );
+
+    // The dragged end is reachable until the two tracks are a clearance apart
+    const int limit =
+            obstaclePos.x - track->Width() / 2 - obstacle->Width() / 2 - m_ruleResolver.Clearance( track, obstacle );
+
+    // Where the dragged end of the track is in the dragger's current solution, if it has one
+    auto draggedEnd = [&]( PNS::DRAGGER& aDragger ) -> std::optional<VECTOR2I>
+    {
+        PNS::NODE::ITEM_VECTOR removed, added;
+        aDragger.CurrentNode()->GetUpdatedItems( removed, added );
+
+        if( removed.size() != 1 || added.size() != 1 || !added[0]->OfKind( PNS::ITEM::SEGMENT_T ) )
+            return std::nullopt;
+
+        BOOST_CHECK( !aDragger.CurrentNode()->CheckColliding( added[0] ) );
+
+        const SEG& seg = static_cast<PNS::SEGMENT*>( added[0] )->Seg();
+
+        return seg.A == trackStart ? seg.B : seg.A;
+    };
+
+    // The solution is valid and gets committed as it is shown, without resorting to highlighting collisions
+    auto solutionIsValid = [&]( PNS::DRAGGER& aDragger )
+    {
+        bool dragStatus = false;
+
+        return !aDragger.GetForceMarkObstaclesMode( &dragStatus ) && dragStatus;
+    };
+
+    auto startDrag = [&]( PNS::DRAGGER& aDragger )
+    {
+        PNS::ITEM_SET items;
+        items.Add( track );
+
+        aDragger.SetWorld( world.get() );
+        aDragger.SetMode( PNS::DM_CORNER );
+        BOOST_REQUIRE( aDragger.Start( trackEnd, items ) );
+    };
+
+    // The cursor creeps into the obstacle
+    {
+        PNS::DRAGGER dragger( m_router );
+        startDrag( dragger );
+
+        const VECTOR2I lastReachable( limit - 300000, 0 );
+
+        BOOST_CHECK( dragger.Drag( lastReachable ) );
+        BOOST_CHECK( draggedEnd( dragger ) == lastReachable );
+
+        for( int overshoot : { 100000, 400000, 800000 } )
+        {
+            BOOST_TEST_CONTEXT( "overshoot " << overshoot )
+            {
+                BOOST_CHECK( !dragger.Drag( VECTOR2I( limit + overshoot, 0 ) ) );
+                BOOST_CHECK( solutionIsValid( dragger ) );
+
+                std::optional<VECTOR2I> end = draggedEnd( dragger );
+
+                BOOST_REQUIRE( end.has_value() );
+                BOOST_CHECK_EQUAL( end->y, 0 );
+                BOOST_CHECK_LE( end->x, limit );
+                BOOST_CHECK_GE( end->x, limit - 10000 );
+            }
+        }
+
+        // Backing out of the obstacle follows the cursor again
+        BOOST_CHECK( dragger.Drag( lastReachable ) );
+        BOOST_CHECK( draggedEnd( dragger ) == lastReachable );
+    }
+
+    // The cursor jumps from far away straight into the obstacle
+    {
+        PNS::DRAGGER dragger( m_router );
+        startDrag( dragger );
+
+        BOOST_CHECK( dragger.Drag( trackEnd + VECTOR2I( 100000, 0 ) ) );
+        BOOST_CHECK( !dragger.Drag( obstaclePos ) );
+        BOOST_CHECK( solutionIsValid( dragger ) );
+
+        std::optional<VECTOR2I> end = draggedEnd( dragger );
+
+        BOOST_REQUIRE( end.has_value() );
+        BOOST_CHECK_EQUAL( end->y, 0 );
+        BOOST_CHECK_LE( end->x, limit );
+        BOOST_CHECK_GE( end->x, limit - 10000 );
+    }
+
+    world->KillChildren();
+}
+
+
 // Base mock's NetCode() returns -1 for everything, which reads as unnetted; use a real net here
 namespace
 {

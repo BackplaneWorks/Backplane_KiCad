@@ -821,6 +821,42 @@ bool DRAGGER::dragWalkaround( const VECTOR2I& aP )
 }
 
 
+bool DRAGGER::dragWalkaroundNearest( const VECTOR2I& aP )
+{
+    // Each step halves the distance between the last reachable point and the cursor, so this
+    // lands within 1/256 of the cursor's overshoot at the cost of a few extra walkaround passes.
+    const int maxSteps = 8;
+
+    VECTOR2I reachable = m_lastValidPoint;
+    VECTOR2I blocked = aP;
+    bool     solved = false;
+
+    for( int step = 0; step < maxSteps; step++ )
+    {
+        VECTOR2I mid = reachable + ( blocked - reachable ) / 2;
+
+        if( mid == reachable )
+            break;
+
+        solved = dragWalkaround( mid );
+
+        if( solved )
+            reachable = mid;
+        else
+            blocked = mid;
+    }
+
+    // The last probe may have failed, leaving nothing in m_lastNode
+    if( !solved )
+        solved = dragWalkaround( reachable );
+
+    if( solved )
+        m_lastValidPoint = reachable;
+
+    return solved;
+}
+
+
 bool DRAGGER::dragShove( const VECTOR2I& aP )
 {
 
@@ -1054,6 +1090,12 @@ bool DRAGGER::Drag( const VECTOR2I& aP )
 
             if( ret )
                 m_lastValidPoint = aP;
+        }
+        else if( m_currentMode == RM_Walkaround && dragWalkaroundNearest( aP ) )
+        {
+            // The cursor is unreachable (e.g. the dragged end is inside an obstacle), so the
+            // track stays at the closest point that isn't.  The solution in m_lastNode is valid
+            // and is what FixRoute() will commit.
         }
         else if( m_lastNode )
         {
