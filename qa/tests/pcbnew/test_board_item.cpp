@@ -89,7 +89,7 @@ public:
 
             for( int col = 0; col < 2; ++col )
             {
-                PCB_TABLECELL* cell = new PCB_TABLECELL( &m_board );
+                PCB_TABLECELL* cell = new PCB_TABLECELL( aTable );
                 cell->SetRectangleHeight( 0 );
                 cell->SetRectangleWidth( 0 );
                 cell->SetStart( VECTOR2I( x, y ) );

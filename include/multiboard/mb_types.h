@@ -55,7 +55,7 @@ enum class ERC_SEVERITY
 {
     INFO = 0,
     WARNING,
-    ERROR
+    ERR  // not ERROR: <wingdi.h> defines an ERROR macro on Windows
 };
 
 enum class ERC_CODE
@@ -149,7 +149,7 @@ struct MB_CONNECTION
 
 struct MB_ERC_VIOLATION
 {
-    ERC_SEVERITY severity = ERC_SEVERITY::ERROR;
+    ERC_SEVERITY severity = ERC_SEVERITY::ERR;
     ERC_CODE     code = ERC_CODE::OK;
     std::string  connection_id;
     std::string  from_module;

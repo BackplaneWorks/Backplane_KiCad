@@ -43,6 +43,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <sstream>
 
 namespace MULTIBOARD
 {
@@ -679,7 +680,7 @@ void MB_SCH_FRAME::RefreshAll()
     for( size_t i = 0; i < m_violations.size(); ++i )
     {
         const auto& v = m_violations[i];
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
             ++errs;
         else if( v.severity == ERC_SEVERITY::WARNING )
             ++warns;
@@ -688,7 +689,7 @@ void MB_SCH_FRAME::RefreshAll()
                 wxString::FromUTF8( ErcSeverityToString( v.severity ) ).Upper() );
         m_ercSummary->SetItem( row, 1, wxString::FromUTF8( ErcCodeToString( v.code ) ) );
         m_ercSummary->SetItem( row, 2, wxString::FromUTF8( v.message ) );
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
             m_ercSummary->SetItemTextColour( row, wxColour( 185, 28, 28 ) );
         else
             m_ercSummary->SetItemTextColour( row, wxColour( 180, 83, 9 ) );

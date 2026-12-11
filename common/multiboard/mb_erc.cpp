@@ -154,7 +154,7 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
         if( !fromEntry || !toEntry )
         {
             MB_ERC_VIOLATION v;
-            v.severity = ERC_SEVERITY::ERROR;
+            v.severity = ERC_SEVERITY::ERR;
             v.code = ERC_CODE::UNCONNECTED_MATING_PIN;
             v.connection_id = conn.id;
             v.from_module = conn.from_module;
@@ -173,7 +173,7 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
             && conn.type != CONN_TYPE::HARNESS )
         {
             MB_ERC_VIOLATION v;
-            v.severity = ERC_SEVERITY::ERROR;
+            v.severity = ERC_SEVERITY::ERR;
             v.code = ERC_CODE::PIN_COUNT_MISMATCH;
             v.connection_id = conn.id;
             v.from_module = conn.from_module;
@@ -227,7 +227,7 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
             if( reverseMatches > forwardMatches && reverseMatches >= ( n + 1 ) / 2 )
             {
                 MB_ERC_VIOLATION v;
-                v.severity = ERC_SEVERITY::ERROR;
+                v.severity = ERC_SEVERITY::ERR;
                 v.code = ERC_CODE::REVERSED_PINOUT;
                 v.connection_id = conn.id;
                 v.from_module = conn.from_module;
@@ -285,7 +285,7 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
             {
                 pm.status = ERC_CODE::POWER_GROUND_SHORT;
                 MB_ERC_VIOLATION v;
-                v.severity = ERC_SEVERITY::ERROR;
+                v.severity = ERC_SEVERITY::ERR;
                 v.code = ERC_CODE::POWER_GROUND_SHORT;
                 v.connection_id = conn.id;
                 v.from_module = conn.from_module;
@@ -312,7 +312,7 @@ std::vector<MB_ERC_VIOLATION> RunCrossBoardErc( MB_SCHEMATIC& aSchematic, bool a
                 MB_ERC_VIOLATION v;
                 v.severity = isAutoNet ? ERC_SEVERITY::INFO
                                        : ( ( IsPowerType( ft ) || IsPowerType( tt ) )
-                                                   ? ERC_SEVERITY::ERROR
+                                                   ? ERC_SEVERITY::ERR
                                                    : ERC_SEVERITY::WARNING );
                 v.code = ERC_CODE::NET_NAME_CONFLICT;
                 v.connection_id = conn.id;
@@ -485,7 +485,7 @@ std::string FormatErcReportJson( const MB_SCHEMATIC&                  aSchematic
     nlohmann::json vlist = nlohmann::json::array();
     for( const auto& v : aViolations )
     {
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
             ++errors;
         else if( v.severity == ERC_SEVERITY::WARNING )
             ++warnings;
@@ -519,7 +519,7 @@ std::string FormatErcReportText( const MB_SCHEMATIC&                  aSchematic
     int                errors = 0, warnings = 0;
     for( const auto& v : aViolations )
     {
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
             ++errors;
         else if( v.severity == ERC_SEVERITY::WARNING )
             ++warnings;
