@@ -42,6 +42,11 @@ struct TEST_APP_SETTINGS : public APP_SETTINGS_BASE
 {
     TEST_APP_SETTINGS() : APP_SETTINGS_BASE( "embed_geometry_test", 0 )
     {
+        // JSON_SETTINGS::SaveToFile skips USER files in a non-GUI process (kicad-cli, #27), and
+        // the QA runner's PGM is non-GUI. This file lives in a test directory, not the person's
+        // user settings, so it saves as a non-USER file to reach the save path under test.
+        SetLocation( SETTINGS_LOC::NONE );
+
         m_params.emplace_back( new PARAM<int>( "aui.right_panel_width", &m_rightPanelWidth, -1 ) );
         m_params.emplace_back( new PARAM<bool>( "aui.show_layer_manager", &m_showLayers, true ) );
         m_params.emplace_back( new PARAM<int>( "other.value", &m_other, 0 ) );

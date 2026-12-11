@@ -847,7 +847,7 @@ std::string ErcSeverityToString( ERC_SEVERITY aSev )
     {
     case ERC_SEVERITY::INFO:    return "info";
     case ERC_SEVERITY::WARNING: return "warning";
-    case ERC_SEVERITY::ERROR:   return "error";
+    case ERC_SEVERITY::ERR:   return "error";
     }
     return "error";
 }

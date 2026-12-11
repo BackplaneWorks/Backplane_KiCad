@@ -336,7 +336,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
     for( size_t i = 0; i < m_violations.size(); ++i )
     {
         const auto& v = m_violations[i];
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
             ++errCount;
         else if( v.severity == ERC_SEVERITY::WARNING )
             ++warnCount;
@@ -346,7 +346,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
         m_ercList->SetItem( idx, 1, FormatErcLabel( v.code ) );
         m_ercList->SetItem( idx, 2, wxString::FromUTF8( v.connection_id ) );
         m_ercList->SetItem( idx, 3, wxString::FromUTF8( v.message ) );
-        if( v.severity == ERC_SEVERITY::ERROR )
+        if( v.severity == ERC_SEVERITY::ERR )
         {
             m_ercList->SetItemBackgroundColour( idx, wxColour( 254, 226, 226 ) );
             m_ercList->SetItemTextColour( idx, wxColour( 153, 27, 27 ) );
