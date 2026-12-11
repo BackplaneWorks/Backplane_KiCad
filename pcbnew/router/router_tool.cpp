@@ -3416,6 +3416,10 @@ bool ROUTER_TOOL::CanInlineDrag()
     {
         return selection.Front()->IsType( GENERAL_COLLECTOR::DraggableItems ) || selection.Front()->Type() == PCB_PAD_T;
     }
+    else if( selection.CountType( PCB_VIA_T ) == (size_t) selection.Size() )
+    {
+        return true;
+    }
 
     switch( dragKindOf( selection ) )
     {

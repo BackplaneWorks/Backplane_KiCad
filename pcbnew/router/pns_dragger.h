@@ -153,8 +153,28 @@ private:
     bool startDragSegment( const VECTOR2D& aP, SEGMENT* aSeg );
     bool startDragArc( const VECTOR2D& aP, ARC* aArc );
     bool startDragVia( VIA* aVia );
-    bool dragViaMarkObstacles( const VIA_HANDLE& aHandle, NODE* aNode, const VECTOR2I& aP );
-    bool dragViaWalkaround( const VIA_HANDLE& aHandle, NODE* aNode, const VECTOR2I& aP );
+    bool startDragVias( const VECTOR2I& aP, const ITEM_SET& aVias );
+
+    /**
+     * Drag the vias in \a aHandles, found in \a aNode, together with their fanout.
+     *
+     * The first via goes to \a aP and the others keep their initial offsets to it.
+     */
+    bool dragViasMarkObstacles( const std::vector<VIA_HANDLE>& aHandles, NODE* aNode,
+                                const VECTOR2I& aP );
+    bool dragViasWalkaround( const std::vector<VIA_HANDLE>& aHandles, NODE* aNode,
+                             const VECTOR2I& aP );
+
+    ///< Where the via at \a aIndex has to go when the first dragged via is at \a aP.
+    VECTOR2I viaTarget( size_t aIndex, const VECTOR2I& aP ) const;
+
+    /**
+     * Find the other dragged via a fanout line of the via at \a aIndex ends on.
+     *
+     * @return the index of that via in \a aHandles or -1 if the line ends elsewhere.
+     */
+    int findViaAtLineEnd( const std::vector<VIA_HANDLE>& aHandles, size_t aIndex,
+                          const LINE& aLine ) const;
     void optimizeAndUpdateDraggedLine( LINE& aDragged, const LINE& aOrig, const VECTOR2I& aP );
     bool propagateViaForces( NODE* node, std::set<VIA*>& vias );
     bool tryWalkaround( NODE* aNode, LINE& aOrig, LINE& aWalk );
@@ -168,8 +188,10 @@ private:
     bool pointHasBadCorner( const SHAPE_LINE_CHAIN& aLine, int aVertexIndex ) const;
 
 
-    VIA_HANDLE             m_initialVia;
-    VIA_HANDLE             m_draggedVia;
+    ///< The dragged vias, the one picked up by the cursor first.  m_draggedVias follows them
+    ///< as the shove algorithm moves them around.
+    std::vector<VIA_HANDLE> m_initialVias;
+    std::vector<VIA_HANDLE> m_draggedVias;
 
     NODE*                  m_lastNode;
     NODE*                  m_preDragNode;

@@ -1942,6 +1942,163 @@ BOOST_FIXTURE_TEST_CASE( PNSDragWalkaroundStopsAtObstacle, PNS_TEST_FIXTURE )
 }
 
 
+// Several vias dragged at once move as a group and take their tracks along, in every router mode.
+BOOST_FIXTURE_TEST_CASE( PNSDragMultipleVias, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+    PNS::NET_HANDLE otherNet = (PNS::NET_HANDLE) 2;
+
+    const PNS_LAYER_RANGE viaLayers( F_Cu, B_Cu );
+
+    // Two vias of the same net joined by a track, one of them with a track leading away, and a
+    // third via of another net with its own track.
+    const VECTOR2I viaA( 0, 0 );
+    const VECTOR2I viaB( 0, 2000000 );
+    const VECTOR2I viaC( 2000000, 0 );
+    const VECTOR2I stubA( -5000000, 0 );
+    const VECTOR2I stubC( 2000000, -5000000 );
+    const VECTOR2I delta( 1000000, 500000 );
+
+    for( PNS::PNS_MODE mode : { PNS::RM_MarkObstacles, PNS::RM_Walkaround, PNS::RM_Shove } )
+    {
+        BOOST_TEST_CONTEXT( "router mode " << mode )
+        {
+            PNS::ROUTING_SETTINGS settings( nullptr, "" );
+            settings.SetMode( mode );
+            m_router->LoadSettings( &settings );
+
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            std::vector<PNS::VIA*>     vias;
+
+            for( const auto& [pos, viaNet] : { std::pair{ viaB, net }, { viaC, otherNet }, { viaA, net } } )
+            {
+                vias.push_back( new PNS::VIA( pos, viaLayers, 600000, 300000, viaNet ) );
+                world->AddRaw( vias.back() );
+            }
+
+            world->AddRaw( makeTestTrack( viaA, viaB, net ) );
+            world->AddRaw( makeTestTrack( viaA, stubA, net ) );
+            world->AddRaw( makeTestTrack( viaC, stubC, otherNet ) );
+
+            PNS::ITEM_SET items;
+
+            for( PNS::VIA* via : vias )
+                items.Add( via );
+
+            PNS::DRAGGER dragger( m_router );
+            dragger.SetWorld( world.get() );
+            dragger.SetMode( PNS::DM_ANY );
+
+            // Picked up by via A, which isn't the first one in the set
+            BOOST_REQUIRE( dragger.Start( viaA, items ) );
+            BOOST_CHECK( dragger.Drag( viaA + delta ) );
+
+            bool dragStatus = false;
+
+            BOOST_CHECK( !dragger.GetForceMarkObstaclesMode( &dragStatus ) );
+            BOOST_CHECK( dragStatus );
+
+            PNS::NODE* node = dragger.CurrentNode();
+
+            for( PNS::VIA* via : vias )
+            {
+                BOOST_CHECK( !node->FindViaByHandle( via->MakeHandle() ) );
+                BOOST_CHECK( node->FindViaByHandle( PNS::VIA_HANDLE( via->Pos() + delta, viaLayers, via->Net() ) ) );
+            }
+
+            // The track starting at aFrom, which is expected to end at aTo
+            auto trackFrom = [&]( const VECTOR2I& aFrom, const VECTOR2I& aTo, PNS::NET_HANDLE aNet )
+                    -> std::optional<PNS::LINE>
+            {
+                const PNS::JOINT* joint = node->FindJoint( aFrom, F_Cu, aNet );
+
+                if( !joint )
+                    return std::nullopt;
+
+                for( PNS::ITEM* item : joint->LinkList() )
+                {
+                    if( !item->OfKind( PNS::ITEM::SEGMENT_T ) )
+                        continue;
+
+                    PNS::LINE line = node->AssembleLine( static_cast<PNS::SEGMENT*>( item ) );
+
+                    if( line.CPoint( 0 ) == aTo || line.CLastPoint() == aTo )
+                        return line;
+                }
+
+                return std::nullopt;
+            };
+
+            // The tracks leading away still reach their vias
+            BOOST_CHECK( trackFrom( stubA, viaA + delta, net ).has_value() );
+            BOOST_CHECK( trackFrom( stubC, viaC + delta, otherNet ).has_value() );
+
+            // The track between the two dragged vias moved along unchanged
+            std::optional<PNS::LINE> joining = trackFrom( viaA + delta, viaB + delta, net );
+
+            BOOST_REQUIRE( joining.has_value() );
+            BOOST_CHECK_EQUAL( joining->SegmentCount(), 1 );
+
+            PNS::NODE::ITEM_VECTOR removed, added;
+            node->GetUpdatedItems( removed, added );
+
+            for( PNS::ITEM* item : added )
+                BOOST_CHECK( !node->CheckColliding( item ) );
+
+            world->KillChildren();
+        }
+
+        // A row of unrelated vias dragged along itself by its own pitch: each via lands where
+        // its neighbour was, which must not be mistaken for a collision.
+        BOOST_TEST_CONTEXT( "row of vias, router mode " << mode )
+        {
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            const VECTOR2I             pitch( 1500000, 0 );
+            PNS::ITEM_SET              items;
+
+            for( int i = 0; i < 3; i++ )
+            {
+                PNS::VIA* via = new PNS::VIA( pitch * i, viaLayers, 600000, 300000,
+                                              (PNS::NET_HANDLE) (intptr_t) ( i + 1 ) );
+
+                world->AddRaw( via );
+                world->AddRaw( makeTestTrack( via->Pos(), via->Pos() + VECTOR2I( 0, 5000000 ), via->Net() ) );
+                items.Add( via );
+            }
+
+            PNS::DRAGGER dragger( m_router );
+            dragger.SetWorld( world.get() );
+            dragger.SetMode( PNS::DM_ANY );
+
+            BOOST_REQUIRE( dragger.Start( VECTOR2I( 0, 0 ), items ) );
+
+            for( const VECTOR2I& step : { VECTOR2I( 750000, 0 ), pitch, VECTOR2I( -1500000, 0 ) } )
+            {
+                BOOST_CHECK( dragger.Drag( step ) );
+
+                bool dragStatus = false;
+
+                BOOST_CHECK( !dragger.GetForceMarkObstaclesMode( &dragStatus ) );
+                BOOST_CHECK( dragStatus );
+
+                PNS::NODE* node = dragger.CurrentNode();
+
+                for( int i = 0; i < 3; i++ )
+                {
+                    PNS::VIA* via = node->FindViaByHandle(
+                            PNS::VIA_HANDLE( pitch * i + step, viaLayers, (PNS::NET_HANDLE) (intptr_t) ( i + 1 ) ) );
+
+                    BOOST_REQUIRE( via );
+                    BOOST_CHECK( !node->CheckColliding( via ) );
+                }
+            }
+
+            world->KillChildren();
+        }
+    }
+}
+
+
 // Base mock's NetCode() returns -1 for everything, which reads as unnetted; use a real net here
 namespace
 {

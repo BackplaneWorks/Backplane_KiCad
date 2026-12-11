@@ -29,6 +29,8 @@
 #include <geometry/shape_arc.h>
 #include <wx/translation.h>
 
+#include <algorithm>
+
 #include "pns_arc.h"
 #include "pns_segment.h"
 #include "pns_shove.h"
@@ -40,9 +42,7 @@
 namespace PNS {
 
 DRAGGER::DRAGGER( ROUTER* aRouter ) :
-    DRAG_ALGO( aRouter ),
-    m_initialVia( {} ),
-    m_draggedVia( {} )
+    DRAG_ALGO( aRouter )
 {
     m_world = nullptr;
     m_lastNode = nullptr;
@@ -258,12 +258,62 @@ bool DRAGGER::startDragArc( const VECTOR2D& aP, ARC* aArc )
 
 bool DRAGGER::startDragVia( VIA* aVia )
 {
-    m_initialVia = aVia->MakeHandle();
-    m_draggedVia = m_initialVia;
+    m_initialVias = { aVia->MakeHandle() };
+    m_draggedVias = m_initialVias;
 
     m_mode = DM_VIA;
 
     return true;
+}
+
+
+bool DRAGGER::startDragVias( const VECTOR2I& aP, const ITEM_SET& aVias )
+{
+    m_initialVias.clear();
+
+    for( ITEM* item : aVias.CItems() )
+    {
+        item->Unmark( MK_LOCKED );
+        m_initialVias.push_back( static_cast<VIA*>( item )->MakeHandle() );
+    }
+
+    // The via under the cursor leads the drag, the others follow it at a fixed offset.
+    auto leader = std::min_element( m_initialVias.begin(), m_initialVias.end(),
+                                    [&]( const VIA_HANDLE& a, const VIA_HANDLE& b )
+                                    {
+                                        return ( a.pos - aP ).SquaredEuclideanNorm()
+                                               < ( b.pos - aP ).SquaredEuclideanNorm();
+                                    } );
+
+    std::iter_swap( m_initialVias.begin(), leader );
+
+    m_draggedVias = m_initialVias;
+    m_mode = DM_VIA;
+
+    return true;
+}
+
+
+VECTOR2I DRAGGER::viaTarget( size_t aIndex, const VECTOR2I& aP ) const
+{
+    return aP + m_initialVias[aIndex].pos - m_initialVias[0].pos;
+}
+
+
+int DRAGGER::findViaAtLineEnd( const std::vector<VIA_HANDLE>& aHandles, size_t aIndex,
+                               const LINE& aLine ) const
+{
+    for( size_t i = 0; i < aHandles.size(); i++ )
+    {
+        if( i != aIndex && aHandles[i].net == aLine.Net()
+            && aHandles[i].pos == aLine.CLastPoint()
+            && aHandles[i].layers.Overlaps( aLine.Layers() ) )
+        {
+            return static_cast<int>( i );
+        }
+    }
+
+    return -1;
 }
 
 const ITEM_SET DRAGGER::findViaFanoutByHandle ( NODE *aNode, const VIA_HANDLE& handle )
@@ -335,6 +385,9 @@ bool DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
     PNS_DBG( Dbg(), Message, wxString::Format( "StartDragging: item %p [kind %d]",
                                                startItem, (int) startItem->Kind() ) );
 
+    if( aPrimitives.Size() > 1 && aPrimitives.Count( ITEM::VIA_T ) == aPrimitives.Size() )
+        return startDragVias( aP, aPrimitives );
+
     switch( startItem->Kind() )
     {
     case ITEM::SEGMENT_T:
@@ -394,7 +447,17 @@ bool DRAGGER::IsDragOrigin( const ITEM* aItem ) const
 const std::vector<NET_HANDLE> DRAGGER::CurrentNets() const
 {
     if( m_mode == PNS::DM_VIA )
-        return std::vector<NET_HANDLE>( 1, m_draggedVia.net );
+    {
+        std::vector<NET_HANDLE> nets;
+
+        for( const VIA_HANDLE& via : m_draggedVias )
+        {
+            if( std::find( nets.begin(), nets.end(), via.net ) == nets.end() )
+                nets.push_back( via.net );
+        }
+
+        return nets;
+    }
     else
         return std::vector<NET_HANDLE>( 1, m_draggedLine.Net() );
 }
@@ -457,7 +520,7 @@ bool DRAGGER::dragMarkObstacles( const VECTOR2I& aP )
     }
 
     case DM_VIA: // fixme...
-        dragViaMarkObstacles( m_initialVia, m_lastNode, aP );
+        dragViasMarkObstacles( m_initialVias, m_lastNode, aP );
 
         break;
     }
@@ -471,39 +534,58 @@ bool DRAGGER::dragMarkObstacles( const VECTOR2I& aP )
 }
 
 
-bool DRAGGER::dragViaMarkObstacles( const VIA_HANDLE& aHandle, NODE* aNode, const VECTOR2I& aP )
+bool DRAGGER::dragViasMarkObstacles( const std::vector<VIA_HANDLE>& aHandles, NODE* aNode,
+                                     const VECTOR2I& aP )
 {
     m_draggedItems.Clear();
 
-    ITEM_SET fanout = findViaFanoutByHandle( aNode, aHandle );
+    // Collect every fanout before the node gets modified
+    std::vector<ITEM_SET> fanouts;
 
-    if( fanout.Empty() )
-        return true;
+    for( const VIA_HANDLE& handle : aHandles )
+        fanouts.push_back( findViaFanoutByHandle( aNode, handle ) );
 
-    for( ITEM* item : fanout.Items() )
+    for( size_t i = 0; i < aHandles.size(); i++ )
     {
-        if( const LINE* l = dyn_cast<const LINE*>( item ) )
+        const VECTOR2I target = viaTarget( i, aP );
+
+        for( ITEM* item : fanouts[i].Items() )
         {
-            LINE origLine( *l );
-            LINE draggedLine( *l );
+            if( const LINE* l = dyn_cast<const LINE*>( item ) )
+            {
+                int other = findViaAtLineEnd( aHandles, i, *l );
 
-            draggedLine.DragCorner( aP, origLine.CLine().Find( aHandle.pos ), m_freeAngleMode );
-            draggedLine.ClearLinks();
+                // Already moved along with the via on its other end
+                if( other >= 0 && other < (int) i )
+                    continue;
 
-            m_draggedItems.Add( draggedLine );
+                LINE origLine( *l );
+                LINE draggedLine( *l );
 
-            m_lastNode->Remove( origLine );
-            m_lastNode->Add( draggedLine );
-        }
-        else if ( VIA *via = dyn_cast<VIA*>( item ) )
-        {
-            auto nvia = Clone( *via );
+                // A line between two dragged vias keeps its shape
+                if( other >= 0 )
+                    draggedLine.Line().Move( target - aHandles[i].pos );
+                else
+                    draggedLine.DragCorner( target, origLine.CLine().Find( aHandles[i].pos ),
+                                            m_freeAngleMode );
 
-            nvia->SetPos( aP );
-            m_draggedItems.Add( nvia.get() );
+                draggedLine.ClearLinks();
 
-            m_lastNode->Remove( via );
-            m_lastNode->Add( std::move( nvia ) );
+                m_draggedItems.Add( draggedLine );
+
+                m_lastNode->Remove( origLine );
+                m_lastNode->Add( draggedLine );
+            }
+            else if( VIA* via = dyn_cast<VIA*>( item ) )
+            {
+                auto nvia = Clone( *via );
+
+                nvia->SetPos( target );
+                m_draggedItems.Add( nvia.get() );
+
+                m_lastNode->Remove( via );
+                m_lastNode->Add( std::move( nvia ) );
+            }
         }
     }
 
@@ -511,76 +593,118 @@ bool DRAGGER::dragViaMarkObstacles( const VIA_HANDLE& aHandle, NODE* aNode, cons
 }
 
 
-bool DRAGGER::dragViaWalkaround( const VIA_HANDLE& aHandle, NODE* aNode, const VECTOR2I& aP )
+bool DRAGGER::dragViasWalkaround( const std::vector<VIA_HANDLE>& aHandles, NODE* aNode,
+                                  const VECTOR2I& aP )
 {
     m_draggedItems.Clear();
 
-    ITEM_SET fanout = findViaFanoutByHandle( aNode, aHandle );
-
-    if( fanout.Empty() )
-        return true;
-
-    bool viaPropOk = false;
-    VECTOR2I viaTargetPos;
-
-    for( ITEM* item : fanout.Items() )
+    struct FANOUT_LINE
     {
-        if( VIA *via = dyn_cast<VIA*>( item ) )
+        LINE   orig;
+        size_t via;      // the dragged via the line starts at
+        int    otherVia; // the dragged via it ends at, if any
+    };
+
+    std::vector<VIA*>        vias( aHandles.size(), nullptr );
+    std::vector<FANOUT_LINE> lines;
+
+    // Collect everything that moves before the node gets modified
+    for( size_t i = 0; i < aHandles.size(); i++ )
+    {
+        ITEM_SET fanout = findViaFanoutByHandle( aNode, aHandles[i] );
+
+        for( ITEM* item : fanout.Items() )
         {
-            std::unique_ptr<VIA> draggedVia = Clone( *via );
-
-            draggedVia->SetPos( aP );
-            m_draggedItems.Add( draggedVia.get() );
-
-            std::set<VIA*> vias;
-
-            vias.insert( draggedVia.get() );
-
-            m_lastNode->Remove( via );
-
-            bool ok = propagateViaForces( m_lastNode, vias );
-
-            if( ok )
+            if( const LINE* l = dyn_cast<const LINE*>( item ) )
             {
-                viaTargetPos = draggedVia->Pos();
-                viaPropOk = true;
-                m_lastNode->Add( std::move(draggedVia) );
+                int other = findViaAtLineEnd( aHandles, i, *l );
+
+                // A line between two dragged vias is in both fanouts
+                if( other < 0 || other > (int) i )
+                    lines.push_back( { *l, i, other } );
+            }
+            else if( VIA* via = dyn_cast<VIA*>( item ) )
+            {
+                vias[i] = via;
             }
         }
     }
 
-    if( !viaPropOk ) // can't force-propagate the via? bummer...
-        return false;
-
-    for( ITEM* item : fanout.Items() )
+    // Take it all out first so that none of the dragged items is in the way of another one
+    for( VIA* via : vias )
     {
-        if( const LINE* l = dyn_cast<const LINE*>( item ) )
+        if( via )
+            m_lastNode->Remove( via );
+    }
+
+    for( FANOUT_LINE& line : lines )
+        m_lastNode->Remove( line.orig );
+
+    // Where each via ended up; a via that isn't in the node stays put
+    std::vector<VECTOR2I> viaPos( aHandles.size() );
+
+    for( size_t i = 0; i < aHandles.size(); i++ )
+    {
+        viaPos[i] = aHandles[i].pos;
+
+        if( !vias[i] )
+            continue;
+
+        std::unique_ptr<VIA> draggedVia = Clone( *vias[i] );
+
+        draggedVia->SetPos( viaTarget( i, aP ) );
+        m_draggedItems.Add( draggedVia.get() );
+
+        std::set<VIA*> forced;
+
+        forced.insert( draggedVia.get() );
+
+        // can't force-propagate the via? bummer...
+        if( !propagateViaForces( m_lastNode, forced ) )
+            return false;
+
+        viaPos[i] = draggedVia->Pos();
+        m_lastNode->Add( std::move( draggedVia ) );
+    }
+
+    for( FANOUT_LINE& line : lines )
+    {
+        LINE           draggedLine( line.orig );
+        const VECTOR2I delta = viaPos[line.via] - aHandles[line.via].pos;
+
+        if( line.otherVia >= 0 && viaPos[line.otherVia] - aHandles[line.otherVia].pos == delta )
         {
-            LINE origLine( *l );
-            LINE draggedLine( *l );
-            LINE walkLine( *l );
-
-            draggedLine.DragCorner( viaTargetPos, origLine.CLine().Find( aHandle.pos ),
+            // A line between two dragged vias keeps its shape
+            draggedLine.Line().Move( delta );
+        }
+        else
+        {
+            draggedLine.DragCorner( viaPos[line.via],
+                                    line.orig.CLine().Find( aHandles[line.via].pos ),
                                     m_freeAngleMode );
-            draggedLine.ClearLinks();
 
-            if ( m_world->CheckColliding( &draggedLine ) )
+            if( line.otherVia >= 0 )
             {
-                bool ok = tryWalkaround( m_lastNode, draggedLine, walkLine );
-
-                if( !ok )
-                    return false;
-
-                m_lastNode->Remove( origLine );
-                optimizeAndUpdateDraggedLine( walkLine, origLine, aP );
+                draggedLine.DragCorner( viaPos[line.otherVia], draggedLine.PointCount() - 1,
+                                        m_freeAngleMode );
             }
-            else
-            {
-                m_draggedItems.Add( draggedLine );
+        }
 
-                m_lastNode->Remove( origLine );
-                m_lastNode->Add( draggedLine );
-            }
+        draggedLine.ClearLinks();
+
+        if( m_lastNode->CheckColliding( &draggedLine ) )
+        {
+            LINE walkLine( line.orig );
+
+            if( !tryWalkaround( m_lastNode, draggedLine, walkLine ) )
+                return false;
+
+            optimizeAndUpdateDraggedLine( walkLine, line.orig, viaTarget( line.via, aP ) );
+        }
+        else
+        {
+            m_draggedItems.Add( draggedLine );
+            m_lastNode->Add( draggedLine );
         }
     }
 
@@ -636,7 +760,6 @@ void DRAGGER::optimizeAndUpdateDraggedLine( LINE& aDragged, const LINE& aOrig, c
     PNS_DBG( Dbg(), AddItem, &aDragged, GREEN, 0, wxT( "drag-postopt" ) );
 
     m_lastNode->Add( draggedPostOpt );
-    m_draggedItems.Clear();
     m_draggedItems.Add( draggedPostOpt );
 }
 
@@ -776,6 +899,7 @@ bool DRAGGER::dragWalkaround( const VECTOR2I& aP )
             PNS_DBG( Dbg(), AddShape, &origLine.CLine(), BLUE, 50000, wxT( "drag-orig-line" ) );
             PNS_DBG( Dbg(), AddShape, &draggedWalk.CLine(), CYAN, 75000, wxT( "drag-walk" ) );
             m_lastNode->Remove( origLine );
+            m_draggedItems.Clear();
             optimizeAndUpdateDraggedLine( draggedWalk, origLine, aP );
         }
 
@@ -805,13 +929,14 @@ bool DRAGGER::dragWalkaround( const VECTOR2I& aP )
         if( ok )
         {
             m_lastNode->Remove( origLine );
+            m_draggedItems.Clear();
             optimizeAndUpdateDraggedLine( draggedWalk, origLine, aP );
         }
 
         break;
     }
     case DM_VIA: // fixme...
-        ok = dragViaWalkaround( m_initialVia, m_lastNode, aP );
+        ok = dragViasWalkaround( m_initialVias, m_lastNode, aP );
         break;
     }
 
@@ -912,6 +1037,7 @@ bool DRAGGER::dragShove( const VECTOR2I& aP )
         {
             draggedPostShove.ClearLinks();
             draggedPostShove.Unmark();
+            m_draggedItems.Clear();
             optimizeAndUpdateDraggedLine( draggedPostShove, m_draggedLine, aP );
             m_lastDragSolution = std::move( draggedPostShove );
         }
@@ -955,6 +1081,7 @@ bool DRAGGER::dragShove( const VECTOR2I& aP )
         {
             draggedPostShove.ClearLinks();
             draggedPostShove.Unmark();
+            m_draggedItems.Clear();
             optimizeAndUpdateDraggedLine( draggedPostShove, m_draggedLine, aP );
             m_lastDragSolution = std::move( draggedPostShove );
         }
@@ -965,42 +1092,44 @@ bool DRAGGER::dragShove( const VECTOR2I& aP )
 
     case DM_VIA:
     {
-        VIA_HANDLE newVia;
-
         // corner count limiter intended to avoid excessive optimization produces mediocre results for via shoving.
         // this is a hack that disables it, before I figure out a more reliable solution
         m_shove->DisablePostShoveOptimizations( OPTIMIZER::LIMIT_CORNER_COUNT );
 
+        // The shove algorithm keeps track of the dragged vias by the order of its heads, so that
+        // order has to stay the same from one drag step to the next.
         m_shove->ClearHeads();
-        m_shove->AddHeads( m_draggedVia, aP, SHOVE::SHP_SHOVE );
 
-        SHOVE::SHOVE_STATUS st = m_shove->Run(); //ShoveDraggingVia( m_draggedVia, aP, newVia );
+        for( size_t i = 0; i < m_draggedVias.size(); i++ )
+            m_shove->AddHeads( m_draggedVias[i], viaTarget( i, aP ), SHOVE::SHP_SHOVE );
 
-            PNS_DBG( Dbg(), Message, wxString::Format("head-mod %d",
-                m_shove->HeadsModified() ? 1:  0 ) );
+        SHOVE::SHOVE_STATUS st = m_shove->Run();
 
-            if( m_shove->HeadsModified() )
+        PNS_DBG( Dbg(), Message, wxString::Format( "head-mod %d", m_shove->HeadsModified() ? 1 : 0 ) );
+
+        if( m_shove->HeadsModified() )
+        {
+            for( size_t i = 0; i < m_draggedVias.size(); i++ )
             {
-                newVia = m_shove->GetModifiedHeadVia( 0 );
+                VIA_HANDLE newVia = m_shove->GetModifiedHeadVia( i );
 
-                PNS_DBG( Dbg(), Message, wxString::Format("newvia %d %d %d %d",
-                        newVia.pos.x,
-                        newVia.pos.y,
-                        newVia.layers.Start(),
-                        newVia.layers.End()
-                    ) );
+                PNS_DBG( Dbg(), Message, wxString::Format( "newvia %d %d %d %d",
+                                                           newVia.pos.x,
+                                                           newVia.pos.y,
+                                                           newVia.layers.Start(),
+                                                           newVia.layers.End() ) );
 
-                m_draggedVia = newVia;
+                m_draggedVias[i] = newVia;
             }
-
+        }
 
         m_lastNode = m_shove->CurrentNode()->Branch();
 
         m_draggedItems.Clear();
 
-         // If drag didn't work (i.e. dragged onto a collision) try walkaround instead
+        // If drag didn't work (i.e. dragged onto a collision) try walkaround instead
         if( st != SHOVE::SH_OK )
-            m_dragStatus = dragViaWalkaround( m_draggedVia, m_lastNode, aP );
+            m_dragStatus = dragViasWalkaround( m_draggedVias, m_lastNode, aP );
         else
             m_dragStatus = true;
 
