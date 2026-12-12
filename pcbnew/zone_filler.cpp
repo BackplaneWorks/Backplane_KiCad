@@ -1202,24 +1202,30 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
     for( ZONE* zone : m_board->Zones() )
         zone->CacheBoundingBox();
 
-    for( FOOTPRINT* footprint : m_board->Footprints() )
-    {
-        for( PAD* pad : footprint->Pads() )
-        {
-            if( pad->IsDirty() )
+    // The caches of a footprint are its own, so the footprints don't have to wait for each other
+    const FOOTPRINTS& footprints = m_board->Footprints();
+
+    ParallelForIdle( footprints.size(),
+            [&]( int aIdx )
             {
-                pad->BuildEffectiveShapes();
-                pad->BuildEffectivePolygon( ERROR_OUTSIDE );
-            }
-        }
+                FOOTPRINT* footprint = footprints[aIdx];
 
-        for( ZONE* zone : footprint->Zones() )
-            zone->CacheBoundingBox();
+                for( PAD* pad : footprint->Pads() )
+                {
+                    if( pad->IsDirty() )
+                    {
+                        pad->BuildEffectiveShapes();
+                        pad->BuildEffectivePolygon( ERROR_OUTSIDE );
+                    }
+                }
 
-        // Rules may depend on insideCourtyard() or other expressions
-        footprint->BuildCourtyardCaches();
-        footprint->BuildNetTieCache();
-    }
+                for( ZONE* zone : footprint->Zones() )
+                    zone->CacheBoundingBox();
+
+                // Rules may depend on insideCourtyard() or other expressions
+                footprint->BuildCourtyardCaches();
+                footprint->BuildNetTieCache();
+            } );
 
     buildItemIndexes();
 
@@ -1438,6 +1444,8 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
         }
     }
 
+    std::vector<ZONE*> zonesToFill;
+
     for( ZONE* zone : aZones )
     {
         // Rule areas are not filled
@@ -1451,11 +1459,25 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
         if( m_commit )
             m_commit->Modify( zone );
 
-        // calculate the hash value for filled areas. it will be used later to know if the
-        // current filled areas are up to date
+        zonesToFill.push_back( zone );
+    }
+
+    // Hashing the fills that are there and freeing them takes a while for the planes
+    ParallelForIdle( zonesToFill.size(),
+            [&]( int aIdx )
+            {
+                ZONE* zone = zonesToFill[aIdx];
+
+                // calculate the hash value for filled areas. it will be used later to know if
+                // the current filled areas are up to date
+                for( PCB_LAYER_ID layer : zone->GetLayerSet() )
+                    zone->BuildHashValue( layer );
+            } );
+
+    for( ZONE* zone : zonesToFill )
+    {
         for( PCB_LAYER_ID layer : zone->GetLayerSet() )
         {
-            zone->BuildHashValue( layer );
             oldFillHashes[ { zone, layer } ] = zone->GetHashValue( layer );
 
             // Add the zone to the list of zones to test or refill
@@ -1468,10 +1490,14 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
             if( !zone->IsCopperThieving() && !zone->IsTeardropArea() )
                 isolatedIslandsMap[zone][layer] = ISOLATED_ISLANDS();
         }
-
-        // Remove existing fill first to prevent drawing invalid polygons on some platforms
-        zone->UnFill();
     }
+
+    // Remove existing fill first to prevent drawing invalid polygons on some platforms
+    ParallelForIdle( zonesToFill.size(),
+            [&]( int aIdx )
+            {
+                zonesToFill[aIdx]->UnFill();
+            } );
 
     auto zone_fill_dependency =
             [&]( ZONE* aZone, PCB_LAYER_ID aLayer, ZONE* aOtherZone,
