@@ -24,6 +24,8 @@
 #include <geometry/poly_rect_clipper.h>
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <vector>
 
 #include <clipper2/clipper.h>
@@ -234,50 +236,35 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Clip( const BOX2I& aRect ) const
 
 namespace
 {
-/// An outline of the stitched set that holes may still have to be handed to
+using Clipper2Lib::Path64;
+using Clipper2Lib::Paths64;
+using Clipper2Lib::Point64;
+using Clipper2Lib::Rect64;
+
+
+/// An outline of the stitched set, with the holes that the stitching made in it
 struct STITCHED_OUTLINE
 {
-    const Clipper2Lib::PolyPath64*   node;
-    Clipper2Lib::Rect64              bounds;
-    int                              polygon;
-    std::vector<Clipper2Lib::Rect64> holeBounds;
+    const Path64*              ring;
+    Rect64                     bounds;
+    double                     area;
+    int                        polygon;
+    std::vector<const Path64*> holes;
+    std::vector<Rect64>        holeBounds;
 };
 
 
-void addStitched( const Clipper2Lib::PolyPath64& aParent, SHAPE_POLY_SET& aPolys,
-                  std::vector<STITCHED_OUTLINE>& aOutlines )
-{
-    for( const std::unique_ptr<Clipper2Lib::PolyPath64>& outline : aParent )
-    {
-        int    idx = aPolys.AddOutline( toChain( outline->Polygon() ) );
-        size_t entry = aOutlines.size();
-
-        aOutlines.push_back( { outline.get(), Clipper2Lib::GetBounds( outline->Polygon() ), idx, {} } );
-
-        for( const std::unique_ptr<Clipper2Lib::PolyPath64>& hole : *outline )
-        {
-            aPolys.AddHole( toChain( hole->Polygon() ), idx );
-            aOutlines[entry].holeBounds.push_back( Clipper2Lib::GetBounds( hole->Polygon() ) );
-
-            addStitched( *hole, aPolys, aOutlines );
-        }
-    }
-}
-
-
-bool isInside( const STITCHED_OUTLINE& aOutline, const Clipper2Lib::Point64& aPoint )
+bool isInside( const STITCHED_OUTLINE& aOutline, const Point64& aPoint )
 {
     using namespace Clipper2Lib;
 
-    if( PointInPolygon( aPoint, aOutline.node->Polygon() ) == PointInPolygonResult::IsOutside )
+    if( PointInPolygon( aPoint, *aOutline.ring ) == PointInPolygonResult::IsOutside )
         return false;
 
-    size_t ii = 0;
-
-    for( const std::unique_ptr<PolyPath64>& hole : *aOutline.node )
+    for( size_t ii = 0; ii < aOutline.holes.size(); ++ii )
     {
-        if( aOutline.holeBounds[ii++].Contains( aPoint )
-                && PointInPolygon( aPoint, hole->Polygon() ) == PointInPolygonResult::IsInside )
+        if( aOutline.holeBounds[ii].Contains( aPoint )
+                && PointInPolygon( aPoint, *aOutline.holes[ii] ) == PointInPolygonResult::IsInside )
         {
             return false;
         }
@@ -285,6 +272,352 @@ bool isInside( const STITCHED_OUTLINE& aOutline, const Clipper2Lib::Point64& aPo
 
     return true;
 }
+
+
+/**
+ * Merges rings that only meet along the borders of their rectangles.
+ *
+ * The rings don't overlap, so all that a union of them does is take away the stretches of
+ * border that have a ring on either side, and join what is left where those stretches ended.
+ * A ring runs along the border of its rectangle in one direction and the ring on the other
+ * side of that border runs the other way, so on each border line the stretches to take away
+ * are the ones that are covered in both directions.  That is a sort of the few points on the
+ * line, where a sweep over all of the rings looks at every edge they have and keeps most of
+ * them in its list of active edges for most of the way.
+ */
+class RING_STITCHER
+{
+public:
+    /**
+     * @param aRing is a ring within \a aRect, with a positive area and no repeated points.
+     */
+    void AddRing( const Path64& aRing, const Rect64& aRect )
+    {
+        const size_t n = aRing.size();
+
+        auto onBorder =
+                [&]( const Point64& a, const Point64& b, bool& aVertical )
+                {
+                    if( a.x == b.x && ( a.x == aRect.left || a.x == aRect.right ) )
+                    {
+                        aVertical = true;
+                        return true;
+                    }
+
+                    if( a.y == b.y && ( a.y == aRect.top || a.y == aRect.bottom ) )
+                    {
+                        aVertical = false;
+                        return true;
+                    }
+
+                    return false;
+                };
+
+        std::vector<char> border( n );
+        size_t            count = 0;
+        bool              vertical = false;
+
+        for( size_t ii = 0; ii < n; ++ii )
+        {
+            border[ii] = onBorder( aRing[ii], aRing[( ii + 1 ) % n], vertical );
+            count += border[ii];
+        }
+
+        if( count == 0 )
+        {
+            m_rings.push_back( aRing );
+            return;
+        }
+
+        // Start with the first edge that leaves the border, so that no stretch wraps around
+        size_t first = 0;
+
+        if( count < n )
+        {
+            while( !( border[first] && !border[( first + 1 ) % n] ) )
+                first++;
+
+            first = ( first + 1 ) % n;
+        }
+
+        bool open = false;
+
+        for( size_t kk = 0; kk < n; ++kk )
+        {
+            const Point64& a = aRing[( first + kk ) % n];
+            const Point64& b = aRing[( first + kk + 1 ) % n];
+
+            if( onBorder( a, b, vertical ) )
+            {
+                open = false;
+
+                if( vertical )
+                    m_borders[{ true, a.x }].push_back( { a.y, b.y } );
+                else
+                    m_borders[{ false, a.y }].push_back( { a.x, b.x } );
+            }
+            else
+            {
+                if( !open )
+                {
+                    m_stretches.emplace_back();
+                    m_stretches.back().points.push_back( a );
+                    open = true;
+                }
+
+                m_stretches.back().points.push_back( b );
+            }
+        }
+    }
+
+    /**
+     * @param aRings takes the merged rings: positive ones for outlines, negative ones for holes.
+     * @return false if the rings were not what they should be, and a union has to sort it out.
+     */
+    bool Stitch( Paths64& aRings )
+    {
+        if( !cancelBorders() )
+            return false;
+
+        struct START
+        {
+            int64_t x;
+            int64_t y;
+            int     stretch;
+
+            bool operator<( const START& aOther ) const
+            {
+                return x != aOther.x ? x < aOther.x : y < aOther.y;
+            }
+        };
+
+        std::vector<START> starts;
+
+        starts.reserve( m_stretches.size() );
+
+        for( size_t ii = 0; ii < m_stretches.size(); ++ii )
+        {
+            const Point64& pt = m_stretches[ii].points.front();
+
+            starts.push_back( { pt.x, pt.y, (int) ii } );
+        }
+
+        std::sort( starts.begin(), starts.end() );
+
+        for( size_t first = 0; first < m_stretches.size(); ++first )
+        {
+            if( m_stretches[first].used )
+                continue;
+
+            Path64 ring;
+            size_t current = first;
+
+            for( ;; )
+            {
+                STRETCH& stretch = m_stretches[current];
+
+                stretch.used = true;
+                ring.insert( ring.end(), stretch.points.begin(), stretch.points.end() - 1 );
+
+                const Point64& end = stretch.points.back();
+                const Point64& before = stretch.points[stretch.points.size() - 2];
+
+                // Where rings touch there is more than one way to go on.  Copper is on the
+                // left, so the sharpest turn to the left stays with the copper that this
+                // stretch runs along and keeps what only touches it apart.
+                int    next = -1;
+                double nextTurn = 0.0;
+
+                for( auto it = std::lower_bound( starts.begin(), starts.end(), START{ end.x, end.y, 0 } );
+                     it != starts.end() && it->x == end.x && it->y == end.y; ++it )
+                {
+                    if( m_stretches[it->stretch].used && it->stretch != (int) first )
+                        continue;
+
+                    const Point64& after = m_stretches[it->stretch].points[1];
+
+                    double backX = before.x - end.x;
+                    double backY = before.y - end.y;
+                    double onX = after.x - end.x;
+                    double onY = after.y - end.y;
+                    double angle = std::atan2( backX * onY - backY * onX, backX * onX + backY * onY );
+                    double turn = angle < 0.0 ? -angle : 2.0 * M_PI - angle;
+
+                    if( next < 0 || turn < nextTurn )
+                    {
+                        next = it->stretch;
+                        nextTurn = turn;
+                    }
+                }
+
+                if( next < 0 )
+                    return false;
+
+                if( next == (int) first )
+                    break;
+
+                current = next;
+            }
+
+            m_rings.push_back( std::move( ring ) );
+        }
+
+        for( Path64& ring : m_rings )
+        {
+            tidy( ring );
+
+            if( ring.size() >= 3 )
+                aRings.push_back( std::move( ring ) );
+        }
+
+        return true;
+    }
+
+private:
+    /// A part of the boundary that runs from its first point to its last
+    struct STRETCH
+    {
+        Path64 points;
+        bool   used = false;
+    };
+
+    /// An edge on a border line, by where it starts and ends along that line
+    struct BORDER_EDGE
+    {
+        int64_t from;
+        int64_t to;
+    };
+
+    /**
+     * Leaves the parts of each border line that have a ring on one side only.
+     */
+    bool cancelBorders()
+    {
+        struct EVENT
+        {
+            int64_t at;
+            int     up;
+            int     down;
+        };
+
+        std::vector<EVENT> events;
+
+        for( const auto& [line, edges] : m_borders )
+        {
+            const bool    vertical = line.first;
+            const int64_t where = line.second;
+
+            events.clear();
+            events.reserve( 2 * edges.size() );
+
+            for( const BORDER_EDGE& edge : edges )
+            {
+                if( edge.from < edge.to )
+                {
+                    events.push_back( { edge.from, 1, 0 } );
+                    events.push_back( { edge.to, -1, 0 } );
+                }
+                else if( edge.to < edge.from )
+                {
+                    events.push_back( { edge.to, 0, 1 } );
+                    events.push_back( { edge.from, 0, -1 } );
+                }
+            }
+
+            std::sort( events.begin(), events.end(),
+                       []( const EVENT& a, const EVENT& b )
+                       {
+                           return a.at < b.at;
+                       } );
+
+            int up = 0;
+            int down = 0;
+
+            for( size_t ii = 0; ii < events.size(); )
+            {
+                const int64_t at = events[ii].at;
+
+                for( ; ii < events.size() && events[ii].at == at; ++ii )
+                {
+                    up += events[ii].up;
+                    down += events[ii].down;
+                }
+
+                if( ii == events.size() || up == down )
+                    continue;
+
+                // Two rings on the same side of a border overlap each other
+                if( std::abs( up - down ) > 1 )
+                    return false;
+
+                int64_t from = at;
+                int64_t to = events[ii].at;
+
+                if( down > up )
+                    std::swap( from, to );
+
+                m_stretches.emplace_back();
+
+                if( vertical )
+                    m_stretches.back().points = { Point64( where, from ), Point64( where, to ) };
+                else
+                    m_stretches.back().points = { Point64( from, where ), Point64( to, where ) };
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Drops the points that a ring doesn't turn at, which are the ones where it was cut.
+     */
+    static void tidy( Path64& aRing )
+    {
+        using Clipper2Lib::IsCollinear;
+
+        Path64 ring;
+
+        ring.reserve( aRing.size() );
+
+        for( const Point64& pt : aRing )
+        {
+            while( ring.size() >= 2 && IsCollinear( ring[ring.size() - 2], ring.back(), pt ) )
+                ring.pop_back();
+
+            if( ring.empty() || ring.back() != pt )
+                ring.push_back( pt );
+        }
+
+        // And the same across where the ring happens to start
+        for( bool changed = true; changed && ring.size() >= 3; )
+        {
+            changed = true;
+
+            if( ring.front() == ring.back()
+                    || IsCollinear( ring[ring.size() - 2], ring.back(), ring.front() ) )
+            {
+                ring.pop_back();
+            }
+            else if( IsCollinear( ring.back(), ring.front(), ring[1] ) )
+            {
+                ring.erase( ring.begin() );
+            }
+            else
+            {
+                changed = false;
+            }
+        }
+
+        if( ring.size() < 3 )
+            ring.clear();
+
+        aRing = std::move( ring );
+    }
+
+    std::map<std::pair<bool, int64_t>, std::vector<BORDER_EDGE>> m_borders;
+    std::vector<STRETCH>                                         m_stretches;
+    Paths64                                                      m_rings;
+};
 } // namespace
 
 
@@ -300,10 +633,23 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Stitch( const std::vector<SHAPE_POLY_SET>& aPa
     };
 
     SHAPE_POLY_SET         result;
-    Paths64                rings;
+    RING_STITCHER          stitcher;
     std::vector<OPEN_PART> withHoles;
 
     std::vector<const SHAPE_POLY_SET::POLYGON*> closed;
+
+    // Can't happen, but a plain union is always right
+    auto byUnion =
+            [&]()
+            {
+                result.RemoveAllContours();
+
+                for( const SHAPE_POLY_SET& partSet : aParts )
+                    result.Append( partSet );
+
+                result.Simplify();
+                return result;
+            };
 
     for( size_t ii = 0; ii < aParts.size(); ++ii )
     {
@@ -330,12 +676,21 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Stitch( const std::vector<SHAPE_POLY_SET>& aPa
             ring.reserve( outline.PointCount() );
 
             for( const VECTOR2I& pt : outline.CPoints() )
-                ring.emplace_back( pt.x, pt.y );
+            {
+                if( ring.empty() || ring.back() != Point64( pt.x, pt.y ) )
+                    ring.emplace_back( pt.x, pt.y );
+            }
+
+            while( ring.size() > 1 && ring.front() == ring.back() )
+                ring.pop_back();
+
+            if( ring.size() < 3 )
+                continue;
 
             if( !IsPositive( ring ) )
                 std::reverse( ring.begin(), ring.end() );
 
-            rings.push_back( std::move( ring ) );
+            stitcher.AddRing( ring, Rect64( rect.GetX(), rect.GetY(), rect.GetRight(), rect.GetBottom() ) );
 
             if( polygon.size() > 1 )
             {
@@ -345,83 +700,139 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Stitch( const std::vector<SHAPE_POLY_SET>& aPa
         }
     }
 
+    Paths64 rings;
+
+    if( !stitcher.Stitch( rings ) )
+        return byUnion();
+
     std::vector<STITCHED_OUTLINE> outlines;
+    std::vector<const Path64*>    holes;
 
-    if( !rings.empty() )
+    outlines.reserve( rings.size() );
+
+    for( const Path64& ring : rings )
     {
-        Clipper64  merger;
-        PolyTree64 tree;
+        double area = Area( ring );
 
-        merger.PreserveCollinear( false );
-        merger.AddSubject( rings );
-        merger.Execute( ClipType::Union, FillRule::NonZero, tree );
+        if( area > 0.0 )
+            outlines.push_back( { &ring, GetBounds( ring ), area, result.AddOutline( toChain( ring ) ), {}, {} } );
+        else if( area < 0.0 )
+            holes.push_back( &ring );
+    }
 
-        addStitched( tree, result, outlines );
+    // A hole that the stitching closed is in the smallest outline around it, which is rarely
+    // in doubt
+    for( const Path64* hole : holes )
+    {
+        Rect64            bounds = GetBounds( *hole );
+        STITCHED_OUTLINE* owner = nullptr;
+        int               candidates = 0;
 
-        for( const OPEN_PART& part : withHoles )
+        for( STITCHED_OUTLINE& candidate : outlines )
         {
-            // A part lies in one outline, which is rarely in doubt: only when its box is in
-            // that of several outlines or in that of a hole that the merge made, in which
-            // there may be another outline
-            const STITCHED_OUTLINE* owner = nullptr;
-            bool                    certain = true;
-
-            for( const STITCHED_OUTLINE& candidate : outlines )
+            if( candidate.bounds.Contains( bounds ) )
             {
-                if( !candidate.bounds.Contains( part.bounds ) )
-                    continue;
-
-                if( owner )
-                    certain = false;
-
                 owner = &candidate;
+                candidates++;
+            }
+        }
 
-                for( const Rect64& hole : candidate.holeBounds )
+        if( candidates > 1 )
+        {
+            owner = nullptr;
+
+            for( const Point64& probe : *hole )
+            {
+                STITCHED_OUTLINE* inner = nullptr;
+                bool              onEdge = false;
+
+                for( STITCHED_OUTLINE& candidate : outlines )
                 {
-                    if( hole.Contains( part.bounds ) )
+                    if( !candidate.bounds.Contains( bounds ) )
+                        continue;
+
+                    PointInPolygonResult where = PointInPolygon( probe, *candidate.ring );
+
+                    if( where == PointInPolygonResult::IsOn )
                     {
-                        certain = false;
+                        onEdge = true;
                         break;
                     }
+
+                    if( where == PointInPolygonResult::IsInside && ( !inner || candidate.area < inner->area ) )
+                        inner = &candidate;
                 }
 
-                if( !certain )
+                if( !onEdge )
+                {
+                    owner = inner;
                     break;
+                }
+            }
+        }
+
+        if( !owner )
+            return byUnion();
+
+        result.AddHole( toChain( *hole ), owner->polygon );
+        owner->holes.push_back( hole );
+        owner->holeBounds.push_back( bounds );
+    }
+
+    for( const OPEN_PART& part : withHoles )
+    {
+        // A part lies in one outline, which is rarely in doubt: only when its box is in
+        // that of several outlines or in that of a hole that the merge made, in which
+        // there may be another outline
+        const STITCHED_OUTLINE* owner = nullptr;
+        bool                    certain = true;
+
+        for( const STITCHED_OUTLINE& candidate : outlines )
+        {
+            if( !candidate.bounds.Contains( part.bounds ) )
+                continue;
+
+            if( owner )
+                certain = false;
+
+            owner = &candidate;
+
+            for( const Rect64& hole : candidate.holeBounds )
+            {
+                if( hole.Contains( part.bounds ) )
+                {
+                    certain = false;
+                    break;
+                }
             }
 
             if( !certain )
+                break;
+        }
+
+        if( !certain )
+        {
+            const VECTOR2I& probe = ( *part.polygon )[1].CPoint( 0 );
+
+            owner = nullptr;
+
+            for( const STITCHED_OUTLINE& candidate : outlines )
             {
-                const VECTOR2I& probe = ( *part.polygon )[1].CPoint( 0 );
-
-                owner = nullptr;
-
-                for( const STITCHED_OUTLINE& candidate : outlines )
+                if( candidate.bounds.Contains( part.bounds )
+                        && isInside( candidate, Point64( probe.x, probe.y ) ) )
                 {
-                    if( candidate.bounds.Contains( part.bounds )
-                            && isInside( candidate, Point64( probe.x, probe.y ) ) )
-                    {
-                        owner = &candidate;
-                        break;
-                    }
+                    owner = &candidate;
+                    break;
                 }
             }
-
-            if( !owner )
-            {
-                // Can't happen, but a plain union is always right
-                result.RemoveAllContours();
-
-                for( const SHAPE_POLY_SET& partSet : aParts )
-                    result.Append( partSet );
-
-                result.Simplify();
-                return result;
-            }
-
-            SHAPE_POLY_SET::POLYGON& target = result.Polygon( owner->polygon );
-
-            target.insert( target.end(), part.polygon->begin() + 1, part.polygon->end() );
         }
+
+        if( !owner )
+            return byUnion();
+
+        SHAPE_POLY_SET::POLYGON& target = result.Polygon( owner->polygon );
+
+        target.insert( target.end(), part.polygon->begin() + 1, part.polygon->end() );
     }
 
     for( const SHAPE_POLY_SET::POLYGON* polygon : closed )
