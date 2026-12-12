@@ -2126,15 +2126,28 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
             if( m_progressReporter )
                 m_progressReporter->KeepRefreshing();   // between whole serial steps: serve what waits
 
+            std::map<std::pair<ZONE*, PCB_LAYER_ID>, SHAPE_POLY_SET> sameAsBefore;
+            std::mutex                                               sameAsBeforeMutex;
+
             auto cached_refill_fill_lambda =
                     [&]( const std::pair<ZONE*, PCB_LAYER_ID>& aFillItem ) -> int
                     {
                         ZONE*          zone = aFillItem.first;
                         PCB_LAYER_ID   layer = aFillItem.second;
                         SHAPE_POLY_SET fillPolys;
+                        bool           unchanged = false;
 
-                        if( !refillZoneFromCache( zone, layer, fillPolys, &snapshot ) )
+                        if( !refillZoneFromCache( zone, layer, fillPolys, &snapshot, &unchanged ) )
                             return 0;
+
+                        // The same copper as before its islands were removed.  Whether those
+                        // are still islands is up to what the rest of its net did in this wave.
+                        if( unchanged )
+                        {
+                            std::lock_guard<std::mutex> lock( sameAsBeforeMutex );
+                            sameAsBefore[aFillItem] = std::move( fillPolys );
+                            return 0;
+                        }
 
                         zone->SetFilledPolysList( layer, fillPolys );
                         zone->SetFillFlag( layer, false );
@@ -2143,6 +2156,48 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
             run_fill_waves( zonesToRefill, cached_refill_fill_lambda, cached_refill_tessellate_lambda, no_dependency,
                             /* aAnyDependencies */ false );
+
+            // A refill that came out as the fill was before its islands were removed has the
+            // same islands again unless some copper of its net changed: an island is a cluster
+            // without a pad, clusters don't cross nets, and the tracks, vias and pads stay as
+            // they are.  The islands removed elsewhere in the net were clusters of their own.
+            // So what is in the zone now is already the answer, and only the fills of the nets
+            // that did change in this wave have to be put back and checked again.
+            if( !sameAsBefore.empty() )
+            {
+                std::set<int> changedNets;
+
+                for( const auto& fillItem : zonesToRefill )
+                {
+                    if( !sameAsBefore.contains( fillItem ) )
+                        changedNets.insert( fillItem.first->GetNetCode() );
+                }
+
+                std::vector<std::pair<ZONE*, PCB_LAYER_ID>> putBack;
+
+                std::erase_if( zonesToRefill,
+                               [&]( const std::pair<ZONE*, PCB_LAYER_ID>& aFillItem )
+                               {
+                                   if( !sameAsBefore.contains( aFillItem ) )
+                                       return false;
+
+                                   if( !changedNets.contains( aFillItem.first->GetNetCode() ) )
+                                       return true;
+
+                                   putBack.push_back( aFillItem );
+                                   return false;
+                               } );
+
+                ParallelForIdle( putBack.size(),
+                                 [&]( int aIdx )
+                                 {
+                                     const auto& [zone, layer] = putBack[aIdx];
+
+                                     zone->SetFilledPolysList( layer, sameAsBefore[putBack[aIdx]] );
+                                     zone->SetFillFlag( layer, false );
+                                     cached_refill_tessellate_lambda( putBack[aIdx] );
+                                 } );
+            }
 
             // Island detection on the refilled zones only.  Zones that grew into freed space
             // can still develop islands if they are simultaneously blocked on one side by a
@@ -3911,8 +3966,11 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
 
 bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED_FILL& aState,
                                    const FillSnapshot* aSnapshot, bool aInitial,
-                                   SHAPE_POLY_SET& aFillPolys )
+                                   SHAPE_POLY_SET& aFillPolys, bool* aUnchanged )
 {
+    if( aUnchanged )
+        *aUnchanged = false;
+
     // A fill of a higher priority zone on another net, and how far to stay away from it
     struct KNOCKOUT
     {
@@ -4183,6 +4241,9 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
 
     if( !changed && st.fillValid && st.sameNetHash == sameNetHash )
     {
+        if( aUnchanged )
+            *aUnchanged = true;
+
         aFillPolys = st.fill;
         return true;
     }
@@ -5896,8 +5957,11 @@ bool ZONE_FILLER::addHatchFillTypeOnZone( const ZONE* aZone, PCB_LAYER_ID aLayer
 
 
 bool ZONE_FILLER::refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aFillPolys,
-                                       const FillSnapshot* aSnapshot )
+                                       const FillSnapshot* aSnapshot, bool* aUnchanged )
 {
+    if( aUnchanged )
+        *aUnchanged = false;
+
     auto cacheKey = std::make_pair( static_cast<const ZONE*>( aZone ), aLayer );
 
     {
@@ -5912,7 +5976,7 @@ bool ZONE_FILLER::refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_P
         }
 
         if( state )
-            return finishTiledFill( aZone, aLayer, *state, aSnapshot, false, aFillPolys );
+            return finishTiledFill( aZone, aLayer, *state, aSnapshot, false, aFillPolys, aUnchanged );
     }
 
     {

@@ -272,7 +272,7 @@ private:
      * pre-wave state.
      */
     bool refillZoneFromCache( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aFillPolys,
-                              const FillSnapshot* aSnapshot = nullptr );
+                              const FillSnapshot* aSnapshot = nullptr, bool* aUnchanged = nullptr );
 
     /**
      * An item in one of the fill indexes.  m_seq is the item position in board order; query
@@ -323,10 +323,11 @@ private:
      * @param aSnapshot holds the fills to go by, or is null to use what the zones have now.
      * @param aInitial is true for the first fill, for which the higher priority zones of the
      *                 same net count by their outlines instead of their fills.
+     * @param aUnchanged is set when the fill is the one that this step gave the last time.
      */
     bool finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED_FILL& aState,
                           const FillSnapshot* aSnapshot, bool aInitial,
-                          SHAPE_POLY_SET& aFillPolys );
+                          SHAPE_POLY_SET& aFillPolys, bool* aUnchanged = nullptr );
 
     BOARD*                m_board;
     SHAPE_POLY_SET        m_boardOutline;       // the board outlines, if exists
