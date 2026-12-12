@@ -107,22 +107,55 @@ public:
         if( count < 3 )
             return false;
 
-        for( int ii = 0; ii < count; ++ii )
-        {
-            SEG  seg( aOutline.CPoint( ii ), aOutline.CPoint( ( ii + 1 ) % count ) );
-            int  min[2] = { std::min( seg.A.x, seg.B.x ), std::min( seg.A.y, seg.B.y ) };
-            int  max[2] = { std::max( seg.A.x, seg.B.x ), std::max( seg.A.y, seg.B.y ) };
-            bool crosses = false;
+        // Most of a fill is nowhere near the edge of the board, so look for board segments
+        // around a run of its segments before looking for them around each one
+        const int runLength = 32;
 
-            m_tree.Search( min, max,
-                           [&]( intptr_t aIdx ) -> bool
+        for( int start = 0; start < count; start += runLength )
+        {
+            int end = std::min( start + runLength, count );
+            int runMin[2] = { aOutline.CPoint( start ).x, aOutline.CPoint( start ).y };
+            int runMax[2] = { runMin[0], runMin[1] };
+
+            for( int ii = start + 1; ii <= end; ++ii )
+            {
+                const VECTOR2I& pt = aOutline.CPoint( ii % count );
+
+                runMin[0] = std::min( runMin[0], pt.x );
+                runMin[1] = std::min( runMin[1], pt.y );
+                runMax[0] = std::max( runMax[0], pt.x );
+                runMax[1] = std::max( runMax[1], pt.y );
+            }
+
+            bool nearEdge = false;
+
+            m_tree.Search( runMin, runMax,
+                           [&]( intptr_t ) -> bool
                            {
-                               crosses = seg.Intersects( m_segments[aIdx] );
-                               return !crosses;
+                               nearEdge = true;
+                               return false;
                            } );
 
-            if( crosses )
-                return false;
+            if( !nearEdge )
+                continue;
+
+            for( int ii = start; ii < end; ++ii )
+            {
+                SEG  seg( aOutline.CPoint( ii ), aOutline.CPoint( ( ii + 1 ) % count ) );
+                int  min[2] = { std::min( seg.A.x, seg.B.x ), std::min( seg.A.y, seg.B.y ) };
+                int  max[2] = { std::max( seg.A.x, seg.B.x ), std::max( seg.A.y, seg.B.y ) };
+                bool crosses = false;
+
+                m_tree.Search( min, max,
+                               [&]( intptr_t aIdx ) -> bool
+                               {
+                                   crosses = seg.Intersects( m_segments[aIdx] );
+                                   return !crosses;
+                               } );
+
+                if( crosses )
+                    return false;
+            }
         }
 
         const VECTOR2I& pt = aOutline.CPoint( 0 );
