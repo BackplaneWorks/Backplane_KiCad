@@ -277,9 +277,14 @@ void CN_CONNECTIVITY_ALGO::searchConnections( COMMIT* aCommit )
             if( neighbor->CanChangeNet() && neighbor->Parent()->Type() == PCB_VIA_T )
                 zoneVias.push_back( neighbor );
         }
-
-        delete item;
     }
+
+    // Freeing the triangles and anchors of a refilled plane takes about as long as indexing them
+    ParallelForIdle( garbage.size(),
+                     [&]( int aIdx )
+                     {
+                         delete garbage[aIdx];
+                     } );
 
 #ifdef PROFILE
     garbage_collection.Show();
@@ -321,7 +326,30 @@ void CN_CONNECTIVITY_ALGO::searchConnections( COMMIT* aCommit )
                         return;
 
                     CN_VISITOR visitor( dirtyItems[ii], &zoneVias, &zoneViasMutex );
-                    m_itemList.FindNearby( dirtyItems[ii], visitor );
+
+                    if( dirtyItems[ii]->Parent()->Type() == PCB_ZONE_T )
+                    {
+                        // A plane has everything on its layer to check, which is the work of
+                        // many items put together
+                        std::vector<CN_ITEM*> candidates;
+
+                        m_itemList.FindNearby( dirtyItems[ii],
+                                               [&]( CN_ITEM* aCandidate )
+                                               {
+                                                   candidates.push_back( aCandidate );
+                                                   return true;
+                                               } );
+
+                        ParallelForIdle( candidates.size(),
+                                         [&]( int aIdx )
+                                         {
+                                             visitor( candidates[aIdx] );
+                                         } );
+                    }
+                    else
+                    {
+                        m_itemList.FindNearby( dirtyItems[ii], visitor );
+                    }
 
                     if( m_progressReporter )
                         m_progressReporter->AdvanceProgress();
