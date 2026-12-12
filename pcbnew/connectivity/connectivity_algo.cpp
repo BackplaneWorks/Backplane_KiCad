@@ -784,10 +784,67 @@ void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_
 
     if( !aConnectivityAlreadyRebuilt )
     {
+        // Adding a zone means indexing the triangles of each outline it has on each layer,
+        // which is all of the work here and doesn't depend on anything else.  Do that for
+        // all of the zones at once, and only take the items into the lists one by one.
+        struct ZONE_ITEM
+        {
+            ZONE*          zone;
+            PCB_LAYER_ID   layer;
+            int            outline;
+            CN_ZONE_LAYER* item;
+        };
+
+        std::vector<ZONE_ITEM> zoneItems;
+
         for( const auto& [ zone, islands ] : aMap )
         {
             Remove( zone );
-            Add( zone );
+
+            if( !zone->IsOnCopperLayer() )
+                continue;
+
+            m_itemMap[zone] = ITEM_MAP_ENTRY();
+
+            // Don't check for connections on layers that only exist in the zone but
+            // were disabled in the board
+            LSET layerset = zone->GetBoard()->GetEnabledLayers() & zone->GetLayerSet();
+
+            layerset.RunOnLayers(
+                    [&]( PCB_LAYER_ID layer )
+                    {
+                        int count = zone->GetFilledPolysList( layer )->OutlineCount();
+
+                        for( int outline = 0; outline < count; outline++ )
+                            zoneItems.push_back( { zone, layer, outline, nullptr } );
+                    } );
+        }
+
+        ParallelForIdle( zoneItems.size(),
+                [&]( int aIdx )
+                {
+                    ZONE_ITEM&     zi = zoneItems[aIdx];
+                    CN_ZONE_LAYER* zitem = new CN_ZONE_LAYER( zi.zone, zi.layer, zi.outline );
+
+                    zitem->BuildIndexes();
+
+                    for( const VECTOR2I& pt : zi.zone->GetFilledPolysList( zi.layer )
+                                                      ->COutline( zi.outline ).CPoints() )
+                    {
+                        zitem->AddAnchor( pt );
+                    }
+
+                    zi.item = zitem;
+                } );
+
+        for( const ZONE_ITEM& zi : zoneItems )
+            m_itemMap[zi.zone].Link( m_itemList.Add( zi.item ) );
+
+        for( const auto& [ zone, islands ] : aMap )
+        {
+            if( zone->IsOnCopperLayer() )
+                markItemNetAsDirty( zone );
+
             ii++;
 
             if( m_progressReporter && ( ii % progressDelta ) == 0 )
@@ -795,10 +852,10 @@ void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_
                 m_progressReporter->SetCurrentProgress( (double) ii / (double) aMap.size() );
                 m_progressReporter->KeepRefreshing( false );
             }
-
-            if( m_progressReporter && m_progressReporter->IsCancelled() )
-                return;
         }
+
+        if( m_progressReporter && m_progressReporter->IsCancelled() )
+            return;
     }
 
     // Search here so a via that takes a zone's net is recorded in the fill commit
