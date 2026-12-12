@@ -59,6 +59,7 @@
 #include <geometry/shape_utils.h>
 #include <geometry/vertex_set.h>
 #include <geometry/poly_ystripes_index.h>
+#include <geometry/rtree.h>
 #include <kidialog.h>
 #include <thread_pool.h>
 #include <drc/drc_profile.h>
@@ -67,6 +68,95 @@
 #include "project.h"
 #include "project/project_local_settings.h"
 #include "pcb_barcode.h"
+
+/**
+ * Recognises the fills that lie on the board without intersecting them with its outline.
+ *
+ * A fill outline that doesn't meet any edge of the board outline is on one side of all of
+ * them, so one of its points tells which, and it can only lose the board cutouts it
+ * surrounds.  Clipping a plane of a hundred thousand vertices to learn that all of it is
+ * on the board costs more than filling a small zone.
+ */
+class BOARD_OUTLINE_TEST
+{
+public:
+    BOARD_OUTLINE_TEST( const SHAPE_POLY_SET& aBoardOutline ) :
+            m_boardOutline( aBoardOutline )
+    {
+        for( auto it = aBoardOutline.CIterateSegmentsWithHoles(); it; it++ )
+        {
+            SEG seg = *it;
+            int min[2] = { std::min( seg.A.x, seg.B.x ), std::min( seg.A.y, seg.B.y ) };
+            int max[2] = { std::max( seg.A.x, seg.B.x ), std::max( seg.A.y, seg.B.y ) };
+
+            m_tree.Insert( min, max, static_cast<intptr_t>( m_segments.size() ) );
+            m_segments.push_back( seg );
+        }
+    }
+
+    /**
+     * @return true if at least three quarters of the fill outline's area are known to be on
+     *         the board, false if that takes a boolean operation to tell.
+     */
+    bool IsOnBoard( const SHAPE_LINE_CHAIN& aOutline, double aOutlineArea ) const
+    {
+        int count = aOutline.PointCount();
+
+        if( count < 3 )
+            return false;
+
+        for( int ii = 0; ii < count; ++ii )
+        {
+            SEG  seg( aOutline.CPoint( ii ), aOutline.CPoint( ( ii + 1 ) % count ) );
+            int  min[2] = { std::min( seg.A.x, seg.B.x ), std::min( seg.A.y, seg.B.y ) };
+            int  max[2] = { std::max( seg.A.x, seg.B.x ), std::max( seg.A.y, seg.B.y ) };
+            bool crosses = false;
+
+            m_tree.Search( min, max,
+                           [&]( intptr_t aIdx ) -> bool
+                           {
+                               crosses = seg.Intersects( m_segments[aIdx] );
+                               return !crosses;
+                           } );
+
+            if( crosses )
+                return false;
+        }
+
+        const VECTOR2I& pt = aOutline.CPoint( 0 );
+        BOX2I           bbox = aOutline.BBox();
+
+        for( int ii = 0; ii < m_boardOutline.OutlineCount(); ++ii )
+        {
+            if( !m_boardOutline.COutline( ii ).PointInside( pt ) )
+                continue;
+
+            // The fill is inside this outline, and holds each of its cutouts whole or not at all
+            double cutoutArea = 0.0;
+
+            for( int jj = 0; jj < m_boardOutline.HoleCount( ii ); ++jj )
+            {
+                const SHAPE_LINE_CHAIN& hole = m_boardOutline.CHole( ii, jj );
+
+                if( hole.PointInside( pt ) )
+                    return false;
+
+                if( hole.BBox().Intersects( bbox ) )
+                    cutoutArea += hole.Area();
+            }
+
+            return aOutlineArea - cutoutArea >= 0.75 * aOutlineArea;
+        }
+
+        return false;
+    }
+
+private:
+    const SHAPE_POLY_SET&            m_boardOutline;
+    std::vector<SEG>                 m_segments;
+    RTree<intptr_t, int, 2, double>  m_tree;
+};
+
 
 // Helper classes for connect_nearby_polys
 class RESULTS
@@ -2005,6 +2095,8 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
         }
     }
 
+    BOARD_OUTLINE_TEST boardOutlineTest( m_boardOutline );
+
     auto island_lambda =
             [&]( int aStart, int aEnd ) -> island_check_return
             {
@@ -2022,6 +2114,10 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                         double island_area = test_poly.Area();
 
                         if( island_area < minArea )
+                            continue;
+
+                        // The usual case, and far cheaper to establish than by the intersection
+                        if( boardOutlineTest.IsOnBoard( test_poly, island_area ) )
                             continue;
 
                         // Clipping a fractured hatch plane against the outline takes minutes, so
