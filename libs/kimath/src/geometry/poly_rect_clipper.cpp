@@ -23,6 +23,7 @@
 
 #include <geometry/poly_rect_clipper.h>
 
+#include <algorithm>
 #include <vector>
 
 #include <clipper2/clipper.h>
@@ -31,10 +32,17 @@
 #include <geometry/shape_poly_set.h>
 
 
+/// How many consecutive points of a path share a bounding box
+static const size_t RUN_LENGTH = 32;
+
+
 struct POLY_RECT_CLIPPER::IMPL
 {
     Clipper2Lib::Paths64             paths;
     std::vector<Clipper2Lib::Rect64> bounds;
+
+    /// The bounding boxes of the runs of points of each path that is long enough to have them
+    std::vector<std::vector<Clipper2Lib::Rect64>> runs;
 };
 
 
@@ -62,8 +70,32 @@ POLY_RECT_CLIPPER::POLY_RECT_CLIPPER( const SHAPE_POLY_SET& aPolys ) :
             if( Clipper2Lib::IsPositive( path ) != ( jj == 0 ) )
                 std::reverse( path.begin(), path.end() );
 
+            std::vector<Clipper2Lib::Rect64> runs;
+
+            if( path.size() > 4 * RUN_LENGTH )
+            {
+                runs.reserve( path.size() / RUN_LENGTH + 1 );
+
+                for( size_t start = 0; start < path.size(); start += RUN_LENGTH )
+                {
+                    size_t              end = std::min( start + RUN_LENGTH, path.size() );
+                    Clipper2Lib::Rect64 box( path[start].x, path[start].y, path[start].x, path[start].y );
+
+                    for( size_t kk = start + 1; kk < end; ++kk )
+                    {
+                        box.left = std::min( box.left, path[kk].x );
+                        box.right = std::max( box.right, path[kk].x );
+                        box.top = std::min( box.top, path[kk].y );
+                        box.bottom = std::max( box.bottom, path[kk].y );
+                    }
+
+                    runs.push_back( box );
+                }
+            }
+
             m_impl->bounds.push_back( Clipper2Lib::GetBounds( path ) );
             m_impl->paths.push_back( std::move( path ) );
+            m_impl->runs.push_back( std::move( runs ) );
         }
     }
 }
@@ -74,15 +106,14 @@ POLY_RECT_CLIPPER::~POLY_RECT_CLIPPER() = default;
 
 static SHAPE_LINE_CHAIN toChain( const Clipper2Lib::Path64& aPath )
 {
-    SHAPE_LINE_CHAIN chain;
+    std::vector<VECTOR2I> points;
 
-    chain.ReservePoints( aPath.size() );
+    points.reserve( aPath.size() );
 
     for( const Clipper2Lib::Point64& pt : aPath )
-        chain.Append( (int) pt.x, (int) pt.y );
+        points.emplace_back( (int) pt.x, (int) pt.y );
 
-    chain.SetClosed( true );
-    return chain;
+    return SHAPE_LINE_CHAIN( points, true );
 }
 
 
@@ -108,6 +139,7 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Clip( const BOX2I& aRect ) const
     Clipper2Lib::Rect64     rect( aRect.GetX(), aRect.GetY(), aRect.GetRight(), aRect.GetBottom() );
     Clipper2Lib::RectClip64 rectClip( rect );
     Clipper2Lib::Paths64    pieces;
+    Clipper2Lib::Paths64    subject;
 
     for( size_t ii = 0; ii < m_impl->paths.size(); ++ii )
     {
@@ -122,9 +154,45 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Clip( const BOX2I& aRect ) const
             continue;
         }
 
+        const Clipper2Lib::Path64&              path = m_impl->paths[ii];
+        const std::vector<Clipper2Lib::Rect64>& runs = m_impl->runs[ii];
+
+        subject.resize( 1 );
+        subject[0].clear();
+
+        if( runs.empty() )
+        {
+            subject[0] = path;
+        }
+        else
+        {
+            // The points between the ends of a run that stays on the far side of one of the
+            // borders don't change which way the path goes around the rectangle, and most
+            // runs of a path that is much larger than the rectangle do
+            for( size_t run = 0; run < runs.size(); ++run )
+            {
+                const Clipper2Lib::Rect64& box = runs[run];
+                size_t                     start = run * RUN_LENGTH;
+                size_t                     end = std::min( start + RUN_LENGTH, path.size() );
+
+                if( box.right < rect.left || box.left > rect.right || box.bottom < rect.top
+                        || box.top > rect.bottom )
+                {
+                    subject[0].push_back( path[start] );
+
+                    if( end - 1 > start )
+                        subject[0].push_back( path[end - 1] );
+                }
+                else
+                {
+                    subject[0].insert( subject[0].end(), path.begin() + start, path.begin() + end );
+                }
+            }
+        }
+
         // A path that leaves the rectangle comes back as one or more paths that follow its
         // border instead, over each other where several of them do
-        for( Clipper2Lib::Path64& piece : rectClip.Execute( Clipper2Lib::Paths64{ m_impl->paths[ii] } ) )
+        for( Clipper2Lib::Path64& piece : rectClip.Execute( subject ) )
         {
             if( piece.size() < 3 )
                 continue;
