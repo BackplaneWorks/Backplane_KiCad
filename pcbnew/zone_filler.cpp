@@ -3625,7 +3625,7 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& 
 
 
 void ZONE_FILLER::pruneMinWidth( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
-                                 const SHAPE_POLY_SET& aSameNetApron )
+                                 const SHAPE_POLY_SET& aSameNetApron, bool aSimplify )
 {
     int half_min_width = aZone->GetMinThickness() / 2;
     int epsilon = pcbIUScale.mmToIU( 0.001 );
@@ -3644,13 +3644,15 @@ void ZONE_FILLER::pruneMinWidth( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
     aFillPolys.Deflate( half_min_width - epsilon, CORNER_STRATEGY::CHAMFER_ALL_CORNERS,
                         m_maxError );
 
-    aFillPolys.Fracture();
+    // What an offset gives has no overlaps left for the fracturing to resolve first, and what
+    // comes out of the inflating goes through the intersection, which resolves its own
+    aFillPolys.Fracture( aSimplify );
     connect_nearby_polys( aFillPolys, aZone->GetMinThickness() );
 
     dropSmallPolygons( aFillPolys, aZone->GetMinThickness() );
 
     aFillPolys.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, m_maxError,
-                        true );
+                        aSimplify );
     aFillPolys.BooleanIntersection( preDeflate );
 }
 
@@ -4218,7 +4220,7 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
                     if( apron.OutlineCount() > 0 )
                         apron.BooleanSubtract( holes );
 
-                    pruneMinWidth( aZone, fill, apron );
+                    pruneMinWidth( aZone, fill, apron, single );
                 }
 
                 if( !single )

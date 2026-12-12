@@ -250,9 +250,14 @@ private:
     void postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
                                     const SHAPE_POLY_SET& aSameNetApron );
 
-    /// The work of postKnockoutMinWidthPrune(), on the whole of \a aFillPolys at once
+    /**
+     * The work of postKnockoutMinWidthPrune(), on the whole of \a aFillPolys at once.
+     *
+     * @param aSimplify is false to leave out the passes that only resolve overlaps where
+     *                  there are none.
+     */
     void pruneMinWidth( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
-                        const SHAPE_POLY_SET& aSameNetApron );
+                        const SHAPE_POLY_SET& aSameNetApron, bool aSimplify = true );
 
     /**
      * Snapshot of zone fill polygons captured before an iterative refill wave.
