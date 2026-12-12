@@ -131,6 +131,7 @@ static int fill_bench_main_func( int argc, char** argv )
     unsigned long long triangleCount = 0;
     unsigned long long untriangulated = 0;
     double             worstTriError = 0.0;
+    unsigned long long strayTriangles = 0;
 
     // Order-sensitive so two runs match only when the fill is byte-identical, not merely
     // equal in area.
@@ -163,6 +164,47 @@ static int fill_bench_main_func( int argc, char** argv )
                 }
 
                 triangleCount += tri->GetTriangleCount();
+            }
+
+            // Nor may it cover anything else, which the area doesn't tell when triangles overlap
+            {
+                size_t total = 0;
+
+                for( unsigned ii = 0; ii < polys->TriangulatedPolyCount(); ii++ )
+                    total += polys->TriangulatedPolygon( ii )->GetTriangleCount();
+
+                size_t step = std::max<size_t>( 1, total / 300 );
+                size_t seen = 0;
+
+                for( unsigned ii = 0; ii < polys->TriangulatedPolyCount(); ii++ )
+                {
+                    const SHAPE_POLY_SET::TRIANGULATED_POLYGON* tri = polys->TriangulatedPolygon( ii );
+
+                    for( size_t jj = 0; jj < tri->GetTriangleCount(); jj++ )
+                    {
+                        if( seen++ % step != 0 )
+                            continue;
+
+                        VECTOR2I a, b, c;
+                        tri->GetTriangle( jj, a, b, c );
+
+                        double area = std::abs( (double) ( b.x - a.x ) * ( c.y - a.y )
+                                                - (double) ( c.x - a.x ) * ( b.y - a.y ) ) / 2.0;
+
+                        // Slivers have their centre on the outline as far as rounding goes
+                        double longest = std::max( { ( b - a ).EuclideanNorm(), ( c - b ).EuclideanNorm(),
+                                                     ( a - c ).EuclideanNorm() } );
+
+                        if( longest == 0 || 2.0 * area / longest < 100 )
+                            continue;
+
+                        VECTOR2I centre( ( (int64_t) a.x + b.x + c.x ) / 3, ( (int64_t) a.y + b.y + c.y ) / 3 );
+                        int      src = tri->GetSourceOutlineIndex();
+
+                        if( !polys->Contains( centre, src, 0, false ) )
+                            strayTriangles++;
+                    }
+                }
             }
 
             if( !polys->IsTriangulationUpToDate() )
@@ -283,7 +325,9 @@ static int fill_bench_main_func( int argc, char** argv )
                   << largestPiece / 1e6 << " widest_piece_um=" << widestPiece / 1e3 << std::endl;
     }
 
+
     std::cout << "TriSummary triangles=" << triangleCount << " untriangulated=" << untriangulated
+              << " stray_triangles=" << strayTriangles
               << " worst_area_error=" << std::scientific << worstTriError << std::endl;
     std::cout << "FillSummary area=" << std::fixed << totalArea << " outlines=" << outlineCount
               << " vertices=" << vertexCount << " streamhash=" << digest.ToString() << std::endl;
