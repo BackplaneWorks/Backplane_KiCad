@@ -247,6 +247,10 @@ private:
     void postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
                                     const SHAPE_POLY_SET& aSameNetApron );
 
+    /// The work of postKnockoutMinWidthPrune(), on the whole of \a aFillPolys at once
+    void pruneMinWidth( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
+                        const SHAPE_POLY_SET& aSameNetApron );
+
     /**
      * Snapshot of zone fill polygons captured before an iterative refill wave.
      */

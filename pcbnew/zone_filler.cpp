@@ -59,6 +59,7 @@
 #include <geometry/shape_utils.h>
 #include <geometry/vertex_set.h>
 #include <geometry/poly_ystripes_index.h>
+#include <geometry/poly_rect_clipper.h>
 #include <geometry/rtree.h>
 #include <kidialog.h>
 #include <thread_pool.h>
@@ -156,6 +157,78 @@ private:
     std::vector<SEG>                 m_segments;
     RTree<intptr_t, int, 2, double>  m_tree;
 };
+
+
+/**
+ * Applies an operation to a polygon set tile by tile, on as many threads as are idle.
+ *
+ * Polygon clipping and offsetting take longer per vertex the larger the polygon is, as every
+ * edge a scanline crosses is revisited at each vertex, and they run on one thread.  An
+ * operation whose result at a point only depends on the input within \a aReach of it gives
+ * the same area when applied to tiles that overlap by that much and trimmed back to them,
+ * and that takes a fraction of the time for a plane with thousands of holes.
+ *
+ * @param aPolys is the polygon set to modify, as outlines with holes.
+ * @param aReach is how far the operation looks.
+ * @param aOp is run on the part of \a aPolys in each box.
+ * @return false if the set is too small to be worth cutting up, in which case nothing is done.
+ */
+static bool applyTiled( SHAPE_POLY_SET& aPolys, int aReach,
+                        const std::function<void( SHAPE_POLY_SET&, const BOX2I& )>& aOp )
+{
+    const int minVertices = 10000;
+    const int tilesWanted = 128;
+
+    if( aPolys.ArcCount() > 0 || aPolys.FullPointCount() < minVertices )
+        return false;
+
+    BOX2I  bbox = aPolys.BBox();
+    double side = std::sqrt( (double) bbox.GetWidth() * bbox.GetHeight() / tilesWanted );
+    int    tile = std::max( KiROUND( side ), 8 * aReach );
+    int    nx = ( bbox.GetWidth() + tile - 1 ) / tile;
+    int    ny = ( bbox.GetHeight() + tile - 1 ) / tile;
+
+    if( nx * ny < 4 )
+        return false;
+
+    POLY_RECT_CLIPPER           clipper( aPolys );
+    std::vector<SHAPE_POLY_SET> results( nx * ny );
+
+    ParallelForIdle( nx * ny,
+            [&]( int aIdx )
+            {
+                BOX2I core( VECTOR2I( bbox.GetX() + ( aIdx % nx ) * tile,
+                                      bbox.GetY() + ( aIdx / nx ) * tile ),
+                            VECTOR2I( tile, tile ) );
+                BOX2I reach = core.GetInflated( aReach );
+
+                SHAPE_POLY_SET polys = clipper.Clip( reach );
+
+                if( polys.OutlineCount() == 0 )
+                    return;
+
+                aOp( polys, reach );
+
+                SHAPE_POLY_SET coreRect;
+                coreRect.NewOutline();
+                coreRect.Append( core.GetX(), core.GetY() );
+                coreRect.Append( core.GetRight(), core.GetY() );
+                coreRect.Append( core.GetRight(), core.GetBottom() );
+                coreRect.Append( core.GetX(), core.GetBottom() );
+
+                polys.BooleanIntersection( coreRect );
+                results[aIdx] = std::move( polys );
+            } );
+
+    // The tiles share their borders, which a union dissolves again
+    aPolys.RemoveAllContours();
+
+    for( SHAPE_POLY_SET& result : results )
+        aPolys.Append( result );
+
+    aPolys.Simplify();
+    return true;
+}
 
 
 // Helper classes for connect_nearby_polys
@@ -3299,6 +3372,28 @@ static void dropSubResolutionOutlines( SHAPE_POLY_SET& aPolys, int aMaxError )
 }
 
 
+// Drops the polygons that don't reach a given size in either direction
+static void dropSmallPolygons( SHAPE_POLY_SET& aPolys, int aMinSize )
+{
+    for( int ii = aPolys.OutlineCount() - 1; ii >= 0; ii-- )
+    {
+        std::vector<SHAPE_LINE_CHAIN>& island = aPolys.Polygon( ii );
+        BOX2I                          islandExtents;
+
+        for( const VECTOR2I& pt : island.front().CPoints() )
+        {
+            islandExtents.Merge( pt );
+
+            if( islandExtents.GetSizeMax() > aMinSize )
+                break;
+        }
+
+        if( islandExtents.GetSizeMax() < aMinSize )
+            aPolys.DeletePolygon( ii );
+    }
+}
+
+
 void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
                                              const SHAPE_POLY_SET& aSameNetApron )
 {
@@ -3307,6 +3402,32 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& 
 
     if( half_min_width - epsilon <= epsilon )
         return;
+
+    if( ADVANCED_CFG::GetCfg().m_ZoneFillTiled )
+    {
+        // Deflating, bridging what lies within the minimum width and inflating again looks
+        // no further than twice the minimum width
+        POLY_RECT_CLIPPER apron( aSameNetApron );
+
+        if( applyTiled( aFillPolys, 3 * aZone->GetMinThickness(),
+                        [&]( SHAPE_POLY_SET& aTile, const BOX2I& aBox )
+                        {
+                            pruneMinWidth( aZone, aTile, apron.Clip( aBox ) );
+                        } ) )
+        {
+            return;
+        }
+    }
+
+    pruneMinWidth( aZone, aFillPolys, aSameNetApron );
+}
+
+
+void ZONE_FILLER::pruneMinWidth( const ZONE* aZone, SHAPE_POLY_SET& aFillPolys,
+                                 const SHAPE_POLY_SET& aSameNetApron )
+{
+    int half_min_width = aZone->GetMinThickness() / 2;
+    int epsilon = pcbIUScale.mmToIU( 0.001 );
 
     // Captured before the apron goes in so the closing intersection strips the apron back off
     SHAPE_POLY_SET preDeflate = aFillPolys.CloneDropTriangulation();
@@ -3325,22 +3446,7 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& 
     aFillPolys.Fracture();
     connect_nearby_polys( aFillPolys, aZone->GetMinThickness() );
 
-    for( int ii = aFillPolys.OutlineCount() - 1; ii >= 0; ii-- )
-    {
-        std::vector<SHAPE_LINE_CHAIN>& island = aFillPolys.Polygon( ii );
-        BOX2I                          islandExtents;
-
-        for( const VECTOR2I& pt : island.front().CPoints() )
-        {
-            islandExtents.Merge( pt );
-
-            if( islandExtents.GetSizeMax() > aZone->GetMinThickness() )
-                break;
-        }
-
-        if( islandExtents.GetSizeMax() < aZone->GetMinThickness() )
-            aFillPolys.DeletePolygon( ii );
-    }
+    dropSmallPolygons( aFillPolys, aZone->GetMinThickness() );
 
     aFillPolys.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, m_maxError,
                         true );
@@ -3595,9 +3701,36 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
      * Prune features that don't meet minimum-width criteria
      */
 
+    const bool hatched = aZone->GetFillMode() == ZONE_FILL_MODE::HATCH_PATTERN
+                         && ( !m_board->GetProject()
+                              || !m_board->GetProject()->GetLocalSettings().m_PrototypeZoneFill );
+
+    // A solid fill goes through the whole of the pruning tile by tile when it is large; the
+    // hatch and copper thieving patterns are laid out over the zone as a whole while the fill
+    // is deflated
+    const bool thieving = aZone->GetFillMode() == ZONE_FILL_MODE::COPPER_THIEVING;
+    bool       tiled = false;
+
+    if( !hatched && !thieving && !m_debugZoneFiller && half_min_width - epsilon > epsilon
+            && ADVANCED_CFG::GetCfg().m_ZoneFillTiled )
+    {
+        tiled = applyTiled( aFillPolys, 3 * aZone->GetMinThickness(),
+                            [&]( SHAPE_POLY_SET& aTile, const BOX2I& )
+                            {
+                                aTile.Deflate( half_min_width - epsilon, fastCornerStrategy,
+                                               m_maxError );
+                                dropSmallPolygons( aTile, aZone->GetMinThickness() );
+                                aTile.Fracture();
+                                connect_nearby_polys( aTile, aZone->GetMinThickness() );
+                                aTile.Inflate( half_min_width - epsilon, cornerStrategy,
+                                               m_maxError, true );
+                            } );
+    }
+
     if( half_min_width - epsilon > epsilon )
     {
-        aFillPolys.Deflate( half_min_width - epsilon, fastCornerStrategy, m_maxError );
+        if( !tiled )
+            aFillPolys.Deflate( half_min_width - epsilon, fastCornerStrategy, m_maxError );
 
         // Also deflate thermal rings to match, for correct hatch hole notching
         if( thermalRings.OutlineCount() > 0 )
@@ -3608,22 +3741,8 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
     // min-thickness is not useful.  Since there's no obvious definition of web vs. blob, we
     // arbitrarily choose "at least 2X min-thickness on one axis".  (Since we're doing this
     // during the deflated state, that means we test for "at least min-thickness".)
-    for( int ii = aFillPolys.OutlineCount() - 1; ii >= 0; ii-- )
-    {
-        std::vector<SHAPE_LINE_CHAIN>& island = aFillPolys.Polygon( ii );
-        BOX2I                          islandExtents;
-
-        for( const VECTOR2I& pt : island.front().CPoints() )
-        {
-            islandExtents.Merge( pt );
-
-            if( islandExtents.GetSizeMax() > aZone->GetMinThickness() )
-                break;
-        }
-
-        if( islandExtents.GetSizeMax() < aZone->GetMinThickness() )
-            aFillPolys.DeletePolygon( ii );
-    }
+    if( !tiled )
+        dropSmallPolygons( aFillPolys, aZone->GetMinThickness() );
 
     DUMP_POLYS_TO_COPPER_LAYER( aFillPolys, In9_Cu, wxT( "deflated" ) );
 
@@ -3634,9 +3753,7 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
      * Process the hatch pattern (note that we do this while deflated)
      */
 
-    if( aZone->GetFillMode() == ZONE_FILL_MODE::HATCH_PATTERN
-        && ( !m_board->GetProject()
-             || !m_board->GetProject()->GetLocalSettings().m_PrototypeZoneFill ) )
+    if( hatched )
     {
         // Combine thermal rings with clearance holes (non-connected pad clearances) so that
         // the hatch hole-dropping logic considers both types of rings
@@ -3682,7 +3799,7 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
         if( !addCopperThievingPattern( aZone, aLayer, aFillPolys ) )
             return false;
     }
-    else
+    else if( !tiled )
     {
         /* ---------------------------------------------------------------------------------
          * Connect nearby polygons with zero-width lines in order to ensure correct
@@ -3701,7 +3818,7 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
      * Finish minimum-width pruning by re-inflating
      */
 
-    if( half_min_width - epsilon > epsilon )
+    if( !tiled && half_min_width - epsilon > epsilon )
         aFillPolys.Inflate( half_min_width - epsilon, cornerStrategy, m_maxError, true );
 
     // The deflation/inflation process can leave notches in the outline.  Remove these by

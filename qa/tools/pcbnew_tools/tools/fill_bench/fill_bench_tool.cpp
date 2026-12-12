@@ -29,6 +29,7 @@
 
 #include <wx/filename.h>
 
+#include <advanced_config.h>
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
@@ -52,12 +53,26 @@ static int fill_bench_main_func( int argc, char** argv )
 {
     if( argc < 2 )
     {
-        std::cerr << "Usage: fill_bench <board.kicad_pcb> [iterations]" << std::endl;
+        std::cerr << "Usage: fill_bench <board.kicad_pcb> [iterations] [--untiled] [--compare-untiled]" << std::endl;
         return KI_TEST::RET_CODES::BAD_CMDLINE;
     }
 
     wxString boardPath = wxString::FromUTF8( argv[1] );
     int      iterations = argc > 2 ? std::atoi( argv[2] ) : 1;
+    bool     untiled = false;
+    bool     compareUntiled = false;
+
+    for( int i = 3; i < argc; ++i )
+    {
+        if( std::string( argv[i] ) == "--untiled" )
+            untiled = true;
+        else if( std::string( argv[i] ) == "--compare-untiled" )
+            compareUntiled = true;
+    }
+
+    // Fill each zone as a whole rather than tile by tile
+    if( untiled )
+        const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ZoneFillTiled = false;
 
     std::unique_ptr<BOARD> board;
 
@@ -166,6 +181,107 @@ static int fill_bench_main_func( int argc, char** argv )
     }
 
     HASH_128 digest = streamHash.digest();
+
+    // Fill once more with the whole-polygon code path and report how the copper differs
+    if( compareUntiled && !untiled )
+    {
+        std::map<std::pair<ZONE*, PCB_LAYER_ID>, SHAPE_POLY_SET> tiled;
+
+        for( ZONE* zone : board->Zones() )
+        {
+            for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+            {
+                if( zone->HasFilledPolysForLayer( layer ) )
+                    tiled[{ zone, layer }] = zone->GetFilledPolysList( layer )->CloneDropTriangulation();
+            }
+        }
+
+        const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ZoneFillTiled = false;
+
+        {
+            BOARD_COMMIT commit( dummyTool );
+            ZONE_FILLER  filler( board.get(), &commit );
+            PROF_TIMER   fillTimer;
+
+            filler.Fill( toFill, false, nullptr );
+            std::cout << "Untiled fill: " << fillTimer.SinceStart<std::chrono::milliseconds>().count()
+                      << " ms" << std::endl;
+        }
+
+        const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() ).m_ZoneFillTiled = true;
+
+        double refArea = 0.0;
+        double onlyRef = 0.0;
+        double onlyTiled = 0.0;
+        double largestPiece = 0.0;
+        double widestPiece = 0.0;
+        int    layersCompared = 0;
+        int    outlineMismatches = 0;
+        int    missing = 0;
+
+        for( ZONE* zone : board->Zones() )
+        {
+            for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+            {
+                bool hasRef = zone->HasFilledPolysForLayer( layer );
+                auto it = tiled.find( { zone, layer } );
+
+                if( hasRef != ( it != tiled.end() ) )
+                {
+                    missing++;
+                    continue;
+                }
+
+                if( !hasRef )
+                    continue;
+
+                SHAPE_POLY_SET ref = zone->GetFilledPolysList( layer )->CloneDropTriangulation();
+                SHAPE_POLY_SET til = it->second;
+
+                layersCompared++;
+                refArea += ref.Area();
+
+                if( ref.OutlineCount() != til.OutlineCount() )
+                {
+                    outlineMismatches++;
+                    std::cout << "  outline count differs on " << zone->GetNetname() << " layer "
+                              << layer << ": " << ref.OutlineCount() << " untiled, "
+                              << til.OutlineCount() << " tiled" << std::endl;
+                }
+
+                ref.Unfracture();
+                til.Unfracture();
+
+                SHAPE_POLY_SET a = ref;
+                a.BooleanSubtract( til );
+                SHAPE_POLY_SET b = til;
+                b.BooleanSubtract( ref );
+
+                onlyRef += a.Area();
+                onlyTiled += b.Area();
+
+                for( SHAPE_POLY_SET* diff : { &a, &b } )
+                {
+                    for( int ii = 0; ii < diff->OutlineCount(); ++ii )
+                    {
+                        double area = diff->COutline( ii ).Area();
+                        double perimeter = diff->COutline( ii ).Length();
+
+                        largestPiece = std::max( largestPiece, area );
+
+                        if( perimeter > 0 )
+                            widestPiece = std::max( widestPiece, 2.0 * area / perimeter );
+                    }
+                }
+            }
+        }
+
+        std::cout << std::scientific << "CompareSummary layers=" << layersCompared
+                  << " missing=" << missing << " outline_mismatches=" << outlineMismatches
+                  << " area_mm2=" << refArea / 1e12 << " only_untiled_mm2=" << onlyRef / 1e12
+                  << " only_tiled_mm2=" << onlyTiled / 1e12 << " largest_piece_um2="
+                  << largestPiece / 1e6 << " widest_piece_um=" << widestPiece / 1e3 << std::endl;
+    }
 
     std::cout << "TriSummary triangles=" << triangleCount << " untriangulated=" << untriangulated
               << " worst_area_error=" << std::scientific << worstTriError << std::endl;
