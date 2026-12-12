@@ -113,6 +113,9 @@ static int fill_bench_main_func( int argc, char** argv )
     double             totalArea = 0.0;
     unsigned long long outlineCount = 0;
     unsigned long long vertexCount = 0;
+    unsigned long long triangleCount = 0;
+    unsigned long long untriangulated = 0;
+    double             worstTriError = 0.0;
 
     // Order-sensitive so two runs match only when the fill is byte-identical, not merely
     // equal in area.
@@ -127,6 +130,30 @@ static int fill_bench_main_func( int argc, char** argv )
 
             std::shared_ptr<SHAPE_POLY_SET> polys = zone->GetFilledPolysList( layer );
             totalArea += polys->Area();
+
+            // The triangulation isn't part of the fill, but it has to cover it
+            double triArea = 0.0;
+
+            for( unsigned ii = 0; ii < polys->TriangulatedPolyCount(); ii++ )
+            {
+                const SHAPE_POLY_SET::TRIANGULATED_POLYGON* tri = polys->TriangulatedPolygon( ii );
+
+                for( size_t jj = 0; jj < tri->GetTriangleCount(); jj++ )
+                {
+                    VECTOR2I a, b, c;
+                    tri->GetTriangle( jj, a, b, c );
+
+                    triArea += std::abs( (double) ( b.x - a.x ) * ( c.y - a.y )
+                                         - (double) ( c.x - a.x ) * ( b.y - a.y ) ) / 2.0;
+                }
+
+                triangleCount += tri->GetTriangleCount();
+            }
+
+            if( !polys->IsTriangulationUpToDate() )
+                untriangulated++;
+            else if( polys->Area() > 0 )
+                worstTriError = std::max( worstTriError, std::abs( triArea - polys->Area() ) / polys->Area() );
             outlineCount += (unsigned long long) polys->OutlineCount();
             vertexCount += (unsigned long long) polys->FullPointCount();
 
@@ -140,6 +167,8 @@ static int fill_bench_main_func( int argc, char** argv )
 
     HASH_128 digest = streamHash.digest();
 
+    std::cout << "TriSummary triangles=" << triangleCount << " untriangulated=" << untriangulated
+              << " worst_area_error=" << std::scientific << worstTriError << std::endl;
     std::cout << "FillSummary area=" << std::fixed << totalArea << " outlines=" << outlineCount
               << " vertices=" << vertexCount << " streamhash=" << digest.ToString() << std::endl;
 
