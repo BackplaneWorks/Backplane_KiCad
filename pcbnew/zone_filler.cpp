@@ -3561,7 +3561,11 @@ struct ZONE_FILLER::TILED_FILL
     /// The fill in each tile, and what was taken out of it to get there
     std::vector<SHAPE_POLY_SET> result;
     std::vector<HASH_128>       knockoutHash;
+
+    /// RESULT_FINAL for the tiles that no other zone comes near, which only have a result
     std::vector<char>           resultValid;
+
+    enum { RESULT_NONE = 0, RESULT_VALID = 1, RESULT_FINAL = 2 };
 
     /// The fill as a whole, for when nothing changes
     SHAPE_POLY_SET fill;
@@ -3681,7 +3685,7 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
     st.preKnockout.resize( count );
     st.result.resize( count );
     st.knockoutHash.resize( count );
-    st.resultValid.assign( count, 0 );
+    st.resultValid.assign( count, TILED_FILL::RESULT_NONE );
 
     std::vector<std::vector<int>> holes( count );
     std::vector<std::vector<int>> lateHoles( count );
@@ -3704,6 +3708,43 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                      } );
     }
 
+    // Most of a plane is out of reach of the zones that can take copper away from it.  The
+    // tiles there are done with after this step, and need less around them to get there.
+    if( !single )
+    {
+        int  extra_margin = pcbIUScale.mmToIU( ADVANCED_CFG::GetCfg().m_ExtraClearance );
+        int  margin = m_worstClearance + extra_margin + m_maxError + st.reach;
+
+        st.resultValid.assign( count, TILED_FILL::RESULT_FINAL );
+
+        forEachBoardAndFootprintZone(
+                m_board,
+                [&]( ZONE* aOther )
+                {
+                    if( aOther == aZone || aOther->GetIsRuleArea() || !aOther->GetLayerSet().test( aLayer ) )
+                        return;
+
+                    if( !aOther->HigherPriority( aZone ) || aOther->SameNet( aZone ) )
+                        return;
+
+                    if( !zoneKnockoutMayInteract( aZone, aOther ) )
+                        return;
+
+                    // A fill stays within the outline of its zone
+                    POLY_RECT_CLIPPER outline( *aOther->Outline() );
+
+                    st.ForTiles( aOther->GetBoundingBox(), margin,
+                                 [&]( int aTile )
+                                 {
+                                     if( st.resultValid[aTile] == TILED_FILL::RESULT_FINAL
+                                             && outline.Clip( st.Core( aTile ).GetInflated( margin ) ).OutlineCount() > 0 )
+                                     {
+                                         st.resultValid[aTile] = TILED_FILL::RESULT_NONE;
+                                     }
+                                 } );
+                } );
+    }
+
     POLY_RECT_CLIPPER outlineClipper( aOutline );
     POLY_RECT_CLIPPER extentsClipper( aMaxExtents );
 
@@ -3713,8 +3754,11 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                 if( m_progressReporter && m_progressReporter->IsCancelled() )
                     return;
 
-                BOX2I          near = st.Core( aTile ).GetInflated( st.reach );
-                BOX2I          far = st.Core( aTile ).GetInflated( 2 * st.reach );
+                // The pruning needs what is within its reach of where its result counts: of
+                // the tile, or of the tile and what the second step needs around it
+                const bool     final = st.resultValid[aTile] == TILED_FILL::RESULT_FINAL;
+                BOX2I          target = final ? st.Core( aTile ) : st.Core( aTile ).GetInflated( st.reach );
+                BOX2I          far = target.GetInflated( st.reach );
                 SHAPE_POLY_SET fill = single ? aOutline.CloneDropTriangulation()
                                              : outlineClipper.Clip( far );
 
@@ -3726,7 +3770,11 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                 for( int idx : holes[aTile] )
                     knockouts.AddPolygon( aClearanceHoles.CPolygon( idx ) );
 
-                knockouts.Simplify();
+                if( single )
+                    knockouts.Simplify();
+                else
+                    knockouts.BooleanAdd( SHAPE_POLY_SET() );
+
                 fill.BooleanSubtract( knockouts );
 
                 // Features which are min_width should survive pruning; features that are *less*
@@ -3743,26 +3791,38 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                 dropSmallPolygons( fill, minThickness );
 
                 // Connect nearby polygons with zero-width lines in order to ensure correct
-                // re-inflation.
-                fill.Fracture();
+                // re-inflation.  What comes out of the deflating has no overlaps to resolve.
+                fill.Fracture( single );
                 connect_nearby_polys( fill, minThickness );
 
+                // What the inflating leaves over itself goes when the knockouts are taken out
                 fill.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS,
-                              m_maxError, true );
-
-                // Ensure additive changes (thermal stubs and inflating acute corners) do not
-                // add copper outside the zone boundary or inside the clearance holes
-                fill.BooleanIntersection( single ? aMaxExtents : extentsClipper.Clip( far ) );
+                              m_maxError, single );
 
                 for( int idx : lateHoles[aTile] )
                     knockouts.AddPolygon( aLateHoles.CPolygon( idx ) );
 
+                // Ensure additive changes (thermal stubs and inflating acute corners) do not
+                // add copper outside the zone boundary or inside the clearance holes
+                if( single )
+                {
+                    fill.BooleanIntersection( aMaxExtents );
+                }
+                else
+                {
+                    // Outside the zone and outside the tile are just more to keep clear of
+                    SHAPE_POLY_SET outside = boxPolygon( target.GetInflated( 4 * st.reach ) );
+
+                    outside.BooleanSubtract( extentsClipper.Clip( target ) );
+                    knockouts.Append( outside );
+                }
+
                 fill.BooleanSubtract( knockouts );
 
-                if( !single )
-                    fill.BooleanIntersection( boxPolygon( near ) );
-
-                st.preKnockout[aTile] = std::move( fill );
+                if( final )
+                    st.result[aTile] = std::move( fill );
+                else
+                    st.preKnockout[aTile] = std::move( fill );
             };
 
     if( single )
@@ -3972,6 +4032,9 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
                 if( m_progressReporter && m_progressReporter->IsCancelled() )
                     return;
 
+                if( st.resultValid[aTile] == TILED_FILL::RESULT_FINAL )
+                    return;
+
                 BOX2I core = st.Core( aTile );
                 BOX2I near = core.GetInflated( st.reach );
 
@@ -4046,7 +4109,7 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
 
                 st.result[aTile] = std::move( fill );
                 st.knockoutHash[aTile] = knockoutHash;
-                st.resultValid[aTile] = 1;
+                st.resultValid[aTile] = TILED_FILL::RESULT_VALID;
             };
 
     if( single )
@@ -4166,6 +4229,7 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
 
     if( aPrepareOnly && !canTile )
         return false;
+
 
     std::vector<BOARD_ITEM*>     thermalConnectionPads;
     std::vector<PAD*>            noConnectionPads;
