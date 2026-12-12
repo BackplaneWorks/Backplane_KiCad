@@ -108,7 +108,7 @@ private:
     void buildCopperItemClearances( const ZONE* aZone, PCB_LAYER_ID aLayer,
                                     const std::vector<PAD*>& aNoConnectionPads,
                                     SHAPE_POLY_SET& aHoles,
-                                    bool aIncludeZoneClearances = true );
+                                    bool aIncludeZoneClearances = true, bool aSimplify = true );
 
     /**
      * Build clearance knockout holes for higher-priority zones on different nets.
@@ -134,7 +134,8 @@ private:
      */
     bool mayHoldOutOfBoardCopper( const ZONE* aZone ) const;
 
-    void subtractHigherPriorityZones( const ZONE* aZone, PCB_LAYER_ID aLayer,
+    /// @return true if there was anything to subtract
+    bool subtractHigherPriorityZones( const ZONE* aZone, PCB_LAYER_ID aLayer,
                                       SHAPE_POLY_SET& aRawFill );
 
     /**
@@ -148,7 +149,8 @@ private:
      */
     bool fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LAYER_ID aDebugLayer,
                          const SHAPE_POLY_SET& aSmoothedOutline,
-                         const SHAPE_POLY_SET& aMaxExtents, SHAPE_POLY_SET& aFillPolys );
+                         const SHAPE_POLY_SET& aMaxExtents, SHAPE_POLY_SET& aFillPolys,
+                         bool aPrepareOnly = false );
 
     bool fillNonCopperZone( const ZONE* candidate, PCB_LAYER_ID aLayer,
                             const SHAPE_POLY_SET& aSmoothedOutline, SHAPE_POLY_SET& aFillPolys );
@@ -198,7 +200,8 @@ private:
      * aFillPolys are polygons that will be drawn on screen and plotted
      * @return true if OK, false if the solid polygons cannot be built
      */
-    bool fillSingleZone( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aFillPolys );
+    bool fillSingleZone( ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aFillPolys,
+                         bool aPrepareOnly = false );
 
     /**
      * for zones having the ZONE_FILL_MODE::ZONE_FILL_MODE::HATCH_PATTERN, create a grid pattern
@@ -291,6 +294,40 @@ private:
     /// Index the static board items once per fill.
     void buildItemIndexes();
 
+    /**
+     * A fill that is worked out tile by tile, in two steps.
+     *
+     * The first step gives the copper that the zone would pour were it not for the fills of
+     * other zones, and needs none of them.  The second takes those out, tile by tile as well,
+     * and keeps what it got for a tile until the fills around that tile change.
+     */
+    struct TILED_FILL;
+
+    /**
+     * The first step of a tiled fill.
+     *
+     * @param aOutline is the outline to fill, with the thermal spokes.
+     * @param aClearanceHoles are the shapes to keep clear of, which may overlap.
+     * @param aLateHoles are shapes that only bound what the minimum width pruning adds.
+     */
+    std::shared_ptr<TILED_FILL> buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer,
+                                                const SHAPE_POLY_SET& aOutline,
+                                                const SHAPE_POLY_SET& aClearanceHoles,
+                                                const SHAPE_POLY_SET& aLateHoles,
+                                                const SHAPE_POLY_SET& aSmoothedOutline,
+                                                const SHAPE_POLY_SET& aMaxExtents );
+
+    /**
+     * The second step of a tiled fill: takes the fills of the higher priority zones out.
+     *
+     * @param aSnapshot holds the fills to go by, or is null to use what the zones have now.
+     * @param aInitial is true for the first fill, for which the higher priority zones of the
+     *                 same net count by their outlines instead of their fills.
+     */
+    bool finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED_FILL& aState,
+                          const FillSnapshot* aSnapshot, bool aInitial,
+                          SHAPE_POLY_SET& aFillPolys );
+
     BOARD*                m_board;
     SHAPE_POLY_SET        m_boardOutline;       // the board outlines, if exists
     bool                  m_brdOutlinesValid;   // true if m_boardOutline is well-formed
@@ -334,6 +371,9 @@ private:
     // their copper after the fill's trims.  The refill adds those that land (issue 24175).
     std::map<std::pair<const ZONE*, PCB_LAYER_ID>, std::pair<SHAPE_POLY_SET, SHAPE_POLY_SET>>
                                                                    m_rejectedSpokeCache;
+
+    std::map<std::pair<const ZONE*, PCB_LAYER_ID>, std::shared_ptr<TILED_FILL>> m_tiledFills;
+
     mutable std::mutex                                             m_cacheMutex;
 };
 

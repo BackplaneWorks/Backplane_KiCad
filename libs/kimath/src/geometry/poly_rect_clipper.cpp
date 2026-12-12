@@ -162,3 +162,202 @@ SHAPE_POLY_SET POLY_RECT_CLIPPER::Clip( const BOX2I& aRect ) const
     addPolygons( tree, result );
     return result;
 }
+
+
+namespace
+{
+/// An outline of the stitched set that holes may still have to be handed to
+struct STITCHED_OUTLINE
+{
+    const Clipper2Lib::PolyPath64*   node;
+    Clipper2Lib::Rect64              bounds;
+    int                              polygon;
+    std::vector<Clipper2Lib::Rect64> holeBounds;
+};
+
+
+void addStitched( const Clipper2Lib::PolyPath64& aParent, SHAPE_POLY_SET& aPolys,
+                  std::vector<STITCHED_OUTLINE>& aOutlines )
+{
+    for( const std::unique_ptr<Clipper2Lib::PolyPath64>& outline : aParent )
+    {
+        int    idx = aPolys.AddOutline( toChain( outline->Polygon() ) );
+        size_t entry = aOutlines.size();
+
+        aOutlines.push_back( { outline.get(), Clipper2Lib::GetBounds( outline->Polygon() ), idx, {} } );
+
+        for( const std::unique_ptr<Clipper2Lib::PolyPath64>& hole : *outline )
+        {
+            aPolys.AddHole( toChain( hole->Polygon() ), idx );
+            aOutlines[entry].holeBounds.push_back( Clipper2Lib::GetBounds( hole->Polygon() ) );
+
+            addStitched( *hole, aPolys, aOutlines );
+        }
+    }
+}
+
+
+bool isInside( const STITCHED_OUTLINE& aOutline, const Clipper2Lib::Point64& aPoint )
+{
+    using namespace Clipper2Lib;
+
+    if( PointInPolygon( aPoint, aOutline.node->Polygon() ) == PointInPolygonResult::IsOutside )
+        return false;
+
+    size_t ii = 0;
+
+    for( const std::unique_ptr<PolyPath64>& hole : *aOutline.node )
+    {
+        if( aOutline.holeBounds[ii++].Contains( aPoint )
+                && PointInPolygon( aPoint, hole->Polygon() ) == PointInPolygonResult::IsInside )
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+} // namespace
+
+
+SHAPE_POLY_SET POLY_RECT_CLIPPER::Stitch( const std::vector<SHAPE_POLY_SET>& aParts,
+                                          const std::vector<BOX2I>&          aRects )
+{
+    using namespace Clipper2Lib;
+
+    struct OPEN_PART
+    {
+        const SHAPE_POLY_SET::POLYGON* polygon;
+        Rect64                         bounds;
+    };
+
+    SHAPE_POLY_SET         result;
+    Paths64                rings;
+    std::vector<OPEN_PART> withHoles;
+
+    std::vector<const SHAPE_POLY_SET::POLYGON*> closed;
+
+    for( size_t ii = 0; ii < aParts.size(); ++ii )
+    {
+        const BOX2I& rect = aRects[ii];
+
+        for( int jj = 0; jj < aParts[ii].OutlineCount(); ++jj )
+        {
+            const SHAPE_POLY_SET::POLYGON& polygon = aParts[ii].CPolygon( jj );
+            const SHAPE_LINE_CHAIN&        outline = polygon.front();
+
+            if( outline.PointCount() < 3 )
+                continue;
+
+            BOX2I bbox = outline.BBox();
+
+            if( bbox.GetX() > rect.GetX() && bbox.GetRight() < rect.GetRight()
+                    && bbox.GetY() > rect.GetY() && bbox.GetBottom() < rect.GetBottom() )
+            {
+                closed.push_back( &polygon );
+                continue;
+            }
+
+            Path64 ring;
+            ring.reserve( outline.PointCount() );
+
+            for( const VECTOR2I& pt : outline.CPoints() )
+                ring.emplace_back( pt.x, pt.y );
+
+            if( !IsPositive( ring ) )
+                std::reverse( ring.begin(), ring.end() );
+
+            rings.push_back( std::move( ring ) );
+
+            if( polygon.size() > 1 )
+            {
+                withHoles.push_back( { &polygon, Rect64( bbox.GetX(), bbox.GetY(), bbox.GetRight(),
+                                                         bbox.GetBottom() ) } );
+            }
+        }
+    }
+
+    std::vector<STITCHED_OUTLINE> outlines;
+
+    if( !rings.empty() )
+    {
+        Clipper64  merger;
+        PolyTree64 tree;
+
+        merger.PreserveCollinear( false );
+        merger.AddSubject( rings );
+        merger.Execute( ClipType::Union, FillRule::NonZero, tree );
+
+        addStitched( tree, result, outlines );
+
+        for( const OPEN_PART& part : withHoles )
+        {
+            // A part lies in one outline, which is rarely in doubt: only when its box is in
+            // that of several outlines or in that of a hole that the merge made, in which
+            // there may be another outline
+            const STITCHED_OUTLINE* owner = nullptr;
+            bool                    certain = true;
+
+            for( const STITCHED_OUTLINE& candidate : outlines )
+            {
+                if( !candidate.bounds.Contains( part.bounds ) )
+                    continue;
+
+                if( owner )
+                    certain = false;
+
+                owner = &candidate;
+
+                for( const Rect64& hole : candidate.holeBounds )
+                {
+                    if( hole.Contains( part.bounds ) )
+                    {
+                        certain = false;
+                        break;
+                    }
+                }
+
+                if( !certain )
+                    break;
+            }
+
+            if( !certain )
+            {
+                const VECTOR2I& probe = ( *part.polygon )[1].CPoint( 0 );
+
+                owner = nullptr;
+
+                for( const STITCHED_OUTLINE& candidate : outlines )
+                {
+                    if( candidate.bounds.Contains( part.bounds )
+                            && isInside( candidate, Point64( probe.x, probe.y ) ) )
+                    {
+                        owner = &candidate;
+                        break;
+                    }
+                }
+            }
+
+            if( !owner )
+            {
+                // Can't happen, but a plain union is always right
+                result.RemoveAllContours();
+
+                for( const SHAPE_POLY_SET& partSet : aParts )
+                    result.Append( partSet );
+
+                result.Simplify();
+                return result;
+            }
+
+            SHAPE_POLY_SET::POLYGON& target = result.Polygon( owner->polygon );
+
+            target.insert( target.end(), part.polygon->begin() + 1, part.polygon->end() );
+        }
+    }
+
+    for( const SHAPE_POLY_SET::POLYGON* polygon : closed )
+        result.AddPolygon( *polygon );
+
+    return result;
+}

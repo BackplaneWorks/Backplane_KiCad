@@ -25,6 +25,7 @@
 #define POLY_RECT_CLIPPER_H
 
 #include <memory>
+#include <vector>
 
 #include <math/box2.h>
 
@@ -53,6 +54,22 @@ public:
      * @return the part of the polygon set inside \a aRect, as outlines with holes.
      */
     SHAPE_POLY_SET Clip( const BOX2I& aRect ) const;
+
+    /**
+     * Puts the parts of a polygon set back together that were cut out of it, or worked out
+     * for it, rectangle by rectangle.
+     *
+     * Only the outlines that reach the border of their rectangle are merged.  The holes inside
+     * a part are those of the whole and go over as they are, as do the outlines that stay
+     * clear of the border, so the cost follows what crosses the borders rather than the size
+     * of the polygon set.
+     *
+     * @param aParts are outlines with holes, each within the rectangle of the same index.
+     * @param aRects are the rectangles, which may share borders but must not overlap.
+     * @return the union of the parts, as outlines with holes that don't need simplifying.
+     */
+    static SHAPE_POLY_SET Stitch( const std::vector<SHAPE_POLY_SET>& aParts,
+                                  const std::vector<BOX2I>&          aRects );
 
 private:
     struct IMPL;
