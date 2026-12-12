@@ -1701,6 +1701,9 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
             std::vector<std::pair<ZONE*, PCB_LAYER_ID>> zonesToRefill;
             std::set<std::pair<ZONE*, PCB_LAYER_ID>>    zonesToRefillSet;
 
+            // Candidates picked because of a change in another zone
+            std::set<std::pair<ZONE*, PCB_LAYER_ID>>    dependentZoneLayers;
+
             for( const auto& [changedZone, changedLayer] : changedZoneLayers )
             {
                 BOX2I bbox = changedZone->GetBoundingBox();
@@ -1753,7 +1756,34 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
                     if( zonesToRefillSet.insert( fillItem ).second )
                         zonesToRefill.push_back( fillItem );
+
+                    if( zone != changedZone )
+                        dependentZoneLayers.insert( fillItem );
                 }
+            }
+
+            // After the first wave every changed fill is itself the product of a refill.  Its
+            // knockouts are the fills of other zones and its islands follow from the copper of
+            // its net, so when none of those changed in that wave and none are about to be
+            // refilled in this one, refilling it again rebuilds the same polygons and removes
+            // the same islands.  Without this each fill that settles costs a whole extra wave
+            // just to find out that it did.
+            if( iteration > 0 )
+            {
+                std::set<std::pair<ZONE*, PCB_LAYER_ID>> active( changedZoneLayers );
+                active.insert( zonesToRefill.begin(), zonesToRefill.end() );
+
+                std::map<int, int> activePerNet;
+
+                for( const auto& [zone, layer] : active )
+                    activePerNet[zone->GetNetCode()]++;
+
+                std::erase_if( zonesToRefill,
+                               [&]( const std::pair<ZONE*, PCB_LAYER_ID>& aFillItem )
+                               {
+                                   return !dependentZoneLayers.contains( aFillItem )
+                                          && activePerNet[aFillItem.first->GetNetCode()] == 1;
+                               } );
             }
 
             if( zonesToRefill.empty() )
