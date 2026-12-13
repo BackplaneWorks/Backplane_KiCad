@@ -42,6 +42,7 @@
 #include <router/pns_routing_settings.h>
 #include <router/pns_arc.h>
 #include <router/pns_line.h>
+#include <router/pns_line_placer.h>
 #include <router/pns_item.h>
 #include <router/pns_kicad_iface.h>
 #include <router/pns_node.h>
@@ -2594,4 +2595,87 @@ BOOST_AUTO_TEST_CASE( PNSNodeFreesHolesOfItsViasAndSolids )
     }
 
     BOOST_CHECK_EQUAL( holesAlive, 0 );
+}
+
+
+namespace
+{
+// A track of another net that comes in diagonally and carries on horizontally along y = 0
+class PARALLEL_TRACK_IFACE : public MOCK_PNS_KICAD_IFACE
+{
+public:
+    PARALLEL_TRACK_IFACE( PNS_TEST_FIXTURE* aFixture ) :
+            MOCK_PNS_KICAD_IFACE( aFixture )
+    {
+    }
+
+    void SyncWorld( PNS::NODE* aWorld ) override
+    {
+        aWorld->SetMaxClearance( 10000000 );
+        aWorld->SetRuleResolver( GetRuleResolver() );
+
+        for( const SEG& seg : { SEG( VECTOR2I( -40000000, 50000000 ), VECTOR2I( 10000000, 0 ) ),
+                                SEG( VECTOR2I( 10000000, 0 ), VECTOR2I( 60000000, 0 ) ) } )
+        {
+            auto track = std::make_unique<PNS::SEGMENT>( seg, (PNS::NET_HANDLE) 2 );
+            track->SetWidth( 127000 );
+            track->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+            aWorld->Add( std::move( track ) );
+        }
+    }
+};
+} // namespace
+
+
+// A track routed in walkaround mode along another one has to stay with the cursor while the
+// cursor is over that other track, instead of now and then being cut back to where it started
+// to follow it.
+BOOST_FIXTURE_TEST_CASE( PNSWalkaroundHeadFollowsCursorOverObstacle, PNS_TEST_FIXTURE )
+{
+    PARALLEL_TRACK_IFACE  iface( this );
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    PNS::SIZES_SETTINGS   sizes;
+
+    settings.SetMode( PNS::RM_Walkaround );
+    m_router->SetInterface( &iface );
+    m_router->LoadSettings( &settings );
+    m_router->SetMode( PNS::PNS_MODE_ROUTE_SINGLE );
+
+    sizes.SetTrackWidth( 127000 );
+    sizes.SetBoardMinTrackWidth( 100000 );
+    m_router->UpdateSizes( sizes );
+
+    m_ruleResolver.m_defaultClearance = 90000;
+    m_router->SyncWorld();
+
+    // As close as the centre of the new track gets to that of the other one
+    const int reach = 127000 + m_ruleResolver.m_defaultClearance;
+    const int cursorX = 30000000;
+
+    BOOST_REQUIRE( m_router->StartRouting( VECTOR2I( -1000000, 10000000 ), nullptr, F_Cu ) );
+
+    auto routedEnd = [&]( const VECTOR2I& aCursor )
+    {
+        m_router->Move( aCursor, nullptr );
+        return m_router->Placer()->CurrentEnd();
+    };
+
+    // Come alongside the other track, above it
+    BOOST_CHECK( routedEnd( VECTOR2I( 12000000, -500000 ) ) == VECTOR2I( 12000000, -500000 ) );
+    BOOST_CHECK( routedEnd( VECTOR2I( cursorX, -400000 ) ) == VECTOR2I( cursorX, -400000 ) );
+
+    // Then move the cursor down onto it and across
+    for( int y = -reach + 5000; y < reach - 5000; y += 5000 )
+    {
+        BOOST_TEST_CONTEXT( "cursor at y = " << y )
+        {
+            VECTOR2I end = routedEnd( VECTOR2I( cursorX, y ) );
+
+            BOOST_CHECK_EQUAL( end.x, cursorX );
+            BOOST_CHECK_LE( end.y, -reach );
+            BOOST_CHECK_GE( end.y, -reach - 10000 );
+        }
+    }
+
+    m_router->StopRouting();
 }
