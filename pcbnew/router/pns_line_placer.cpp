@@ -29,6 +29,7 @@
 #include "pns_arc.h"
 #include "pns_debug_decorator.h"
 #include "pns_line_placer.h"
+#include "time_limit.h"
 #include "pns_node.h"
 #include "pns_pad_entry.h"
 #include "pns_router.h"
@@ -568,6 +569,7 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
     walkaround.SetIterationLimit( Settings().WalkaroundIterationLimit() );
     walkaround.SetItemMask( aCollisionMask );
     walkaround.SetAllowedPolicies( { WALKAROUND::WP_CCW, WALKAROUND::WP_CW } );
+    walkaround.SetTimeLimit( m_moveTimeLimit );
 
     int round = 0;
 
@@ -722,7 +724,7 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
         }
 
         PNS_DBGN( Dbg(), EndGroup );
-    } while( round < 2 && m_placingVia );
+    } while( round < 2 && m_placingVia && !( m_moveTimeLimit && m_moveTimeLimit->Expired() ) );
 
 
     if( l1.EndsWithVia() )
@@ -973,7 +975,9 @@ bool LINE_PLACER::rhShoveOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTai
 
     m_shove->ClearHeads();
     m_shove->AddHeads( newHead, SHOVE::SHP_SHOVE );
+    m_shove->SetExternalTimeLimit( m_moveTimeLimit );
     bool shoveOk = m_shove->Run() == SHOVE::SH_OK;
+    m_shove->SetExternalTimeLimit( nullptr );
 
     m_currentNode = m_shove->CurrentNode();
 
@@ -1028,6 +1032,9 @@ bool LINE_PLACER::rhShoveOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTai
     }
     else
     {
+        if( m_moveTimeLimit && m_moveTimeLimit->Expired() )
+            return false;
+
         return rhWalkOnly( aP, aNewHead, aNewTail );
     }
 
@@ -1132,6 +1139,27 @@ void LINE_PLACER::routeStep( const VECTOR2I& aP )
 
     int i, n_iter = 1;
 
+    // Share one deadline across all retries, walkaround passes, and SHOVE::Run() calls in a
+    // single interactive Move() so self-intersection/pullback retries cannot multiply the cap.
+    TIME_LIMIT moveDeadline = Settings().ShoveTimeLimit();
+
+    struct MOVE_DEADLINE_GUARD
+    {
+        const TIME_LIMIT*& slot;
+        const TIME_LIMIT*  prev;
+        ~MOVE_DEADLINE_GUARD() { slot = prev; }
+    };
+
+    const TIME_LIMIT* prevLimit = m_moveTimeLimit;
+
+    if( Settings().Mode() == RM_Shove )
+    {
+        moveDeadline.Restart();
+        m_moveTimeLimit = &moveDeadline;
+    }
+
+    MOVE_DEADLINE_GUARD deadlineGuard{ m_moveTimeLimit, prevLimit };
+
 
     PNS_DBG( Dbg(), Message, wxString::Format( "routeStep: direction: %s head: %d, tail: %d shapes" ,
                                                m_direction.Format(),
@@ -1145,6 +1173,9 @@ void LINE_PLACER::routeStep( const VECTOR2I& aP )
 
     for( i = 0; i < n_iter; i++ )
     {
+        if( i > 0 && m_moveTimeLimit && m_moveTimeLimit->Expired() )
+            break;
+
         LINE prevTail( m_tail );
         LINE prevHead( m_head );
         LINE newHead, newTail;

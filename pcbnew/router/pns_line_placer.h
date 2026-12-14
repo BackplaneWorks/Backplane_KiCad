@@ -38,6 +38,8 @@
 
 namespace PNS {
 
+class TIME_LIMIT;
+
 class ROUTER;
 class SHOVE;
 class OPTIMIZER;
@@ -409,6 +411,7 @@ private:
 
     FIXED_TAIL     m_fixedTail;
     MOUSE_TRAIL_TRACER m_mouseTrailTracer;
+    const TIME_LIMIT* m_moveTimeLimit = nullptr;
 };
 
 }

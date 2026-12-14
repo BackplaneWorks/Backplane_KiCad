@@ -1876,12 +1876,23 @@ SHOVE::SHOVE_STATUS SHOVE::shoveMainLoop()
                                                m_currentNode->JointCount() ) );
 
     int iterLimit = Settings().ShoveIterationLimit();
-    TIME_LIMIT timeLimit = Settings().ShoveTimeLimit();
+    TIME_LIMIT localTimeLimit = Settings().ShoveTimeLimit();
+    const TIME_LIMIT* activeLimit = m_externalTimeLimit;
+
+    if( !activeLimit )
+    {
+        localTimeLimit.Restart();
+        activeLimit = &localTimeLimit;
+    }
 
     m_iter = 0;
+    m_activeTimeLimit = activeLimit;
 
-    timeLimit.Restart();
-    m_activeTimeLimit = &timeLimit;
+    if( activeLimit->Expired() )
+    {
+        m_activeTimeLimit = nullptr;
+        return SH_INCOMPLETE;
+    }
 
     if( m_lineStack.empty() && m_draggedVia )
     {
@@ -1899,10 +1910,10 @@ SHOVE::SHOVE_STATUS SHOVE::shoveMainLoop()
 
         m_iter++;
 
-        if( st == SH_INCOMPLETE || timeLimit.Expired() || m_iter >= iterLimit )
+        if( st == SH_INCOMPLETE || activeLimit->Expired() || m_iter >= iterLimit )
         {
             PNS_DBG( Dbg(), Message, wxString::Format( "Fail [time limit expired: %d iter %d iter limit %d",
-                                               timeLimit.Expired()?1:0, m_iter, iterLimit ) );
+                                               activeLimit->Expired()?1:0, m_iter, iterLimit ) );
             st = SH_INCOMPLETE;
             break;
         }
@@ -2089,6 +2100,9 @@ void SHOVE::runOptimizer( NODE* aNode )
 
         for( int i = 0; i < (int) m_optimizerQueue.size(); i++ )
         {
+            if( pass > 0 && m_externalTimeLimit && m_externalTimeLimit->Expired() )
+                return;
+
             LINE& lineToOpt = m_optimizerQueue[i];
             LINE* rootLine = nullptr;
             auto rootEntry = findRootLine( lineToOpt );
