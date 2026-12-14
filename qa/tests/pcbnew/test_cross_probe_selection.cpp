@@ -182,4 +182,34 @@ BOOST_AUTO_TEST_CASE( SpecsResolveInRequestOrder )
 }
 
 
+BOOST_AUTO_TEST_CASE( MixedRequestsKeepAllMatchingPadsAndReferences )
+{
+    SyncSelection request;
+    BOOST_CHECK( Resolve( request ).empty() );
+
+    FOOTPRINT* fp = m_board->FindFootprintByReference( "C4" );
+    FOOTPRINT* other = m_board->FindFootprintByReference( "C5" );
+    BOOST_REQUIRE( fp && other );
+    BOOST_REQUIRE_EQUAL( fp->Pads().size(), 2 );
+
+    for( PAD* pad : fp->Pads() )
+        pad->SetNumber( "A1" );
+
+    other->SetReference( "C4" );
+    auto* pin = request.add_items()->mutable_pad();
+    pin->set_reference( "C4" );
+    pin->set_number( "A1" );
+    request.add_items()->mutable_footprint()->set_reference( "missing" );
+    request.add_items()->mutable_footprint()->set_reference( "C4" );
+    *request.add_items() = request.items( 0 );
+
+    std::vector<BOARD_ITEM*> items = Resolve( request );
+    BOOST_REQUIRE_EQUAL( items.size(), 6 );
+    BOOST_CHECK( items[0] == fp->Pads().front() );
+    BOOST_CHECK( items[1] == fp->Pads().back() );
+    BOOST_CHECK( ( items[2] == fp && items[3] == other ) || ( items[2] == other && items[3] == fp ) );
+    BOOST_CHECK( items[4] == items[0] && items[5] == items[1] );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

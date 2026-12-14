@@ -796,7 +796,8 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
     if( !m_wires.empty() )
         segment = m_wires.back();
 
-    VECTOR2I contextMenuPos;
+    VECTOR2I                contextMenuPos;
+    std::optional<VECTOR2I> previewPosition;
 
     // Main loop: keep receiving events
     while( TOOL_EVENT* evt = Wait() )
@@ -827,6 +828,11 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
 
         VECTOR2I cursorPos = grid.ResolveSnap( eventPosition, gridType, segment ).position;
         controls->ForceCursorPosition( true, cursorPos );
+
+        // Consecutive motion samples often resolve to the same grid point. Keep
+        // snapping live but reuse the wire ghosts and junctions until geometry changes.
+        if( !evt->IsMotion() || currentMode != lastMode )
+            previewPosition.reset();
 
         // Need to handle change in H/V mode while drawing
         if( currentMode != lastMode )
@@ -994,6 +1000,10 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
         //
         else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
         {
+            if( previewPosition == cursorPos )
+                continue;
+
+            previewPosition = cursorPos;
             m_view->ClearPreview();
 
             // Update the bus unfold posture based on the mouse movement
@@ -1041,18 +1051,16 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
                     segment->SetEndPoint( cursorPos );
             }
 
-            for( SCH_LINE* wire : m_wires )
-            {
-                if( !wire->IsNull() )
-                    m_view->AddToPreview( wire->Clone() );
-            }
-
             std::vector<SCH_ITEM*> previewItems;
+            previewItems.reserve( m_wires.size() + 1 );
 
             for( SCH_LINE* wire : m_wires )
             {
                 if( !wire->IsNull() )
+                {
+                    m_view->AddToPreview( wire->Clone() );
                     previewItems.push_back( wire );
+                }
             }
 
             if( m_busUnfold.entry )
