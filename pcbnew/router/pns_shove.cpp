@@ -2090,6 +2090,9 @@ void SHOVE::runOptimizer( NODE* aNode )
             && ( cornerMode == DIRECTION_45::MITERED_45 || cornerMode == DIRECTION_45::ROUNDED_45 ) )
     {
         optFlags |= OPTIMIZER::SMART_PADS;
+
+        if( Settings().GetOrthogonalPadEntry() )
+            optFlags |= OPTIMIZER::ORTHO_PAD_EXITS;
     }
 
 

@@ -351,6 +351,19 @@ private:
 
     bool buildInitialLine( const VECTOR2I& aP, LINE& aHead, PNS::PNS_MODE aMode, bool aForceNoVia = false );
 
+    /**
+     * With "Orthogonal pad entry/exit" on: the pad the line being placed leaves (while its start
+     * has not been fixed away from the pad yet), or null.
+     */
+    const ITEM* orthoExitPad() const;
+
+    /// With "Orthogonal pad entry/exit" on: the pad aLine ends in (the end item), or null.
+    const ITEM* orthoEntryPad( const LINE& aLine ) const;
+
+    /// Make aLine leave and enter pads cleanly when "Orthogonal pad entry/exit" is on.
+    bool applyOrthogonalPadEntry( LINE& aLine, const ITEM* aExitPad, NODE* aNode,
+                                  bool aAllowColliding ) const;
+
 
     DIRECTION_45   m_direction;         ///< current routing direction
     DIRECTION_45   m_initial_direction; ///< routing direction for new traces

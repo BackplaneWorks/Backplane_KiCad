@@ -350,6 +350,9 @@ public:
     static TOOL_ACTION routerWalkaroundMode;
     static TOOL_ACTION cycleRouterMode;
 
+    /// Toggle "Orthogonal pad entry/exit" in the interactive router settings
+    static TOOL_ACTION routerOrthogonalPadEntry;
+
     /// Activation of the Push and Shove router (inline dragging mode)
     static TOOL_ACTION routerInlineDrag;
 

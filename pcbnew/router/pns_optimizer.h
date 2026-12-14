@@ -110,6 +110,8 @@ public:
         REQUIRE_OBTUSE_ANGLES = 0x400,  ///< Try to prevent 90-degree or acute corners in a drag
         DP_PAD_EXITS          = 0x800,  ///< fit coupled gateways for pad/via diff pair connections
         PRESERVE_SEGMENTS     = 0x1000, ///< do not remove segments from a restricted set
+        ORTHO_PAD_EXITS       = 0x2000, ///< with SMART_PADS: break pads out only along their
+                                        ///< own axes, past the pad edge (orthogonal pad entry)
     };
 
     OPTIMIZER( NODE* aWorld );

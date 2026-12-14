@@ -32,6 +32,7 @@
 #include "pns_node.h"
 #include "pns_solid.h"
 #include "pns_optimizer.h"
+#include "pns_pad_entry.h"
 
 #include "pns_utils.h"
 #include "pns_router.h"
@@ -1170,8 +1171,18 @@ int OPTIMIZER::smartPadsSingle( LINE* aLine, ITEM* aPad, bool aEnd, int aEndVert
     if( aPad->Kind() == ITEM::VIA_T )
         return -1;
 
-    BREAKOUT_LIST    breakouts = computeBreakouts( aLine->Width(), aPad, true );
     SHAPE_LINE_CHAIN line = ( aEnd ? aLine->CLine().Reverse() : aLine->CLine() );
+    BREAKOUT_LIST    breakouts;
+
+    if( m_effortLevel & ORTHO_PAD_EXITS )
+    {
+        // Straight out along one of the pad's own axes, from where the line meets the pad
+        breakouts = PAD_ENTRY::Breakouts( aPad, aLine->Layer(), line.CPoint( 0 ), aLine->Width() );
+    }
+    else
+    {
+        breakouts = computeBreakouts( aLine->Width(), aPad, true );
+    }
     int              p_end = std::min( aEndVertex, std::min( 3, line.PointCount() - 1 ) );
 
     // Start at 1 to find a potentially better breakout (0 is the pad connection)

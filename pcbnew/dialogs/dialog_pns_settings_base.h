@@ -42,6 +42,7 @@ class DIALOG_PNS_SETTINGS_BASE : public DIALOG_SHIM
 		wxRadioButton* m_rbWalkaround;
 		wxCheckBox* m_removeLoops;
 		wxCheckBox* m_smartPads;
+		wxCheckBox* m_orthogonalPadEntry;
 		wxCheckBox* m_autoPosture;
 		wxCheckBox* m_fixAllSegments;
 		wxCheckBox* m_suggestEnding;
