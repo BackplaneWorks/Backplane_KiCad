@@ -92,6 +92,16 @@ const int DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 const int DY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 
 
+// A 20 mm segment sampled every 0.1 mm already overflows a 32-bit
+// intermediate.  Keep the interpolation in IU until after the division.
+VECTOR2I sampleSegment( const SEG& aSeg, int aIndex, int aCount )
+{
+    const VECTOR2L start( aSeg.A );
+    const VECTOR2L delta = VECTOR2L( aSeg.B ) - start;
+    return VECTOR2I( start + delta * aIndex / aCount );
+}
+
+
 int64_t nowMs()
 {
     using namespace std::chrono;
@@ -2462,6 +2472,8 @@ NODE* SKETCH_ROUTER::Route( NODE* aWorld, const std::vector<SKETCH_CONNECTION>& 
 
     m_stats = SKETCH_ROUTER_STATS();
     m_stats.m_connections = (int) aConnections.size();
+    m_progressDone = 0;
+    m_progressTotal = m_stats.m_connections;
     m_fields.clear();
     m_passChanges.clear();
     m_deadline = start + std::max( 1, m_options.m_timeLimitMs );
@@ -3014,8 +3026,16 @@ void SKETCH_ROUTER::assignLanes( const std::vector<SKETCH_CONNECTION>& aConnecti
     const VECTOR2D g0( m_guide.CPoint( 0 ) );
     const VECTOR2D gN( m_guide.CLastPoint() );
 
-    std::vector<double> key( aConnections.size() );
-    std::vector<double> lateral( aConnections.size() );
+    struct LANE
+    {
+        int    m_index;
+        double m_start;
+        double m_end;
+        double m_lateral;
+    };
+
+    std::vector<LANE> rank;
+    rank.reserve( aBundle.m_members.size() );
 
     for( int i : aBundle.m_members )
     {
@@ -3024,38 +3044,33 @@ void SKETCH_ROUTER::assignLanes( const std::vector<SKETCH_CONNECTION>& aConnecti
         const VECTOR2D           a = VECTOR2D( rev ? conn.m_endPos : conn.m_startPos ) - g0;
         const VECTOR2D           b = VECTOR2D( rev ? conn.m_startPos : conn.m_endPos ) - gN;
 
-        double startKey = 0.0;
-        double endKey = 0.0;
+        // A stroke can extend past a pad row.  Measuring the angle behind the row
+        // would reverse the order on each side of the stroke and split the centre
+        // at +pi/-pi.  Project those pads to one pitch outside the fanout instead.
+        const double lateralA = d0.Cross( a );
+        const double lateralB = dN.Cross( b );
+        const double start = std::atan2( lateralA, std::max( double( m_lanePitch ), -d0.Dot( a ) ) );
+        const double end = std::atan2( lateralB, std::max( double( m_lanePitch ), dN.Dot( b ) ) );
 
-        if( a.EuclideanNorm() > 0 )
-        {
-            double phi = std::atan2( d0.Cross( a ), d0.Dot( a ) );
-            startKey = phi > 0 ? M_PI - phi : -M_PI - phi;
-        }
-
-        if( b.EuclideanNorm() > 0 )
-            endKey = std::atan2( dN.Cross( b ), dN.Dot( b ) );
-
-        key[i] = startKey + endKey;
-        lateral[i] = d0.Cross( a ) + dN.Cross( b );
+        rank.push_back( { i, start, end, lateralA + lateralB } );
     }
 
-    std::vector<int> rank = aBundle.m_members;
-
+    // Every pair whose ends agree must keep that order.  A disagreeing pair
+    // requires one crossover whichever lane comes first.  Sorting by the sum
+    // preserves every agreement and puts the crossover at the smaller angular
+    // separation.  Use strict keys: an epsilon comparison is not transitive.
     std::stable_sort( rank.begin(), rank.end(),
-                      [&]( int aA, int aB )
+                      []( const LANE& a, const LANE& b )
                       {
-                          if( std::abs( key[aA] - key[aB] ) > 1e-6 )
-                              return key[aA] < key[aB];
-
-                          return lateral[aA] < lateral[aB];
+                          return std::tuple( a.m_start + a.m_end, a.m_lateral, a.m_start )
+                                 < std::tuple( b.m_start + b.m_end, b.m_lateral, b.m_start );
                       } );
 
     // offsetPolyline() moves toward (-dy, dx), which is the side with positive cross products
     const double center = ( rank.size() - 1 ) / 2.0;
 
     for( size_t r = 0; r < rank.size(); r++ )
-        m_laneOffsets[rank[r]] = ( r - center ) * m_lanePitch;
+        m_laneOffsets[rank[r].m_index] = ( r - center ) * m_lanePitch;
 }
 
 
@@ -3245,7 +3260,7 @@ SHAPE_LINE_CHAIN SKETCH_ROUTER::laneCorridor( const SKETCH_CONNECTION& aConn, do
         const int    samples = std::max( 1, int( len / step ) );
 
         for( int j = 0; j <= samples; j++ )
-            joins.push_back( { seg.A + ( seg.B - seg.A ) * j / samples, i, total + len * j / samples } );
+            joins.push_back( { sampleSegment( seg, j, samples ), i, total + len * j / samples } );
 
         for( const VECTOR2I& pad : { lane.CPoint( 0 ), lane.CLastPoint() } )
         {
@@ -3354,7 +3369,7 @@ SHAPE_LINE_CHAIN SKETCH_ROUTER::laneCorridor( const SKETCH_CONNECTION& aConn, do
 
                                 for( int j = 0; j <= samples; j++ )
                                 {
-                                    const VECTOR2I pt = seg.A + ( seg.B - seg.A ) * j / samples;
+                                    const VECTOR2I pt = sampleSegment( seg, j, samples );
                                     double         d = std::numeric_limits<double>::max();
 
                                     for( int k = 0; k < body.SegmentCount(); k++ )
@@ -4336,6 +4351,41 @@ bool SKETCH_ROUTER::routeConnection( NODE* aNode, const SKETCH_CONNECTION& aConn
             }
             laneHalfWidth = std::max( m_lanePitch * 3 / 4, 3 * finePitch );
 
+            // A fitted lane already includes the pad fanouts.  If it is legal as
+            // drawn, avoid searching the fine grid along its entire length.  A
+            // corridor can also contain arbitrary-angle fallback lines, or fold
+            // over itself on an inside bend, so never assume it is valid copper.
+            if( !m_softMode && preferred >= 0 && !noTracks[preferred]
+                    && startMask[preferred] && endMask[preferred] && !cancelled() )
+            {
+                const SHAPE_LINE_CHAIN path = simplifyExact( lane );
+
+                if( path.PointCount() >= 2 && path.CPoint( 0 ) == s && path.CLastPoint() == t
+                        && isRouteShapeValid( path ) && exitsRespected( path, &strictStart, &strictEnd )
+                        && ( m_options.m_boundary.GetWidth() <= 0
+                             || m_options.m_boundary.Contains( path.BBox() ) )
+                        && !path.SelfIntersecting() )
+                {
+                    // Keep optimization on the centreline while adjacent lanes
+                    // are unoccupied.  commitPath rechecks the final copper with
+                    // PNS and leaves the branch untouched on collision.
+                    m_corridor = &lane;
+                    m_corridorHalfWidth = finePitch;
+                    m_corridorStartRoom = m_corridorEndRoom = finePitch;
+                    const bool committed = commitPath( aNode, aConn, width, clearance, { path },
+                                                       { layers[preferred] }, {}, {}, strictStart, strictEnd,
+                                                       sizes.GetHoleToHole(), aVias, aLength );
+                    m_corridor = nullptr;
+
+                    if( committed )
+                    {
+                        aCost = path.Length() + ( path.SegmentCount() - 1 ) * m_options.m_bendCost * finePitch;
+                        ++m_stats.m_directLanes;
+                        return true;
+                    }
+                }
+            }
+
             // Which side of this lane the lanes with larger offsets are on
             const SHAPE_LINE_CHAIN own = orientedCorridor( aConn, aLaneOffset );
             const SHAPE_LINE_CHAIN plus = orientedCorridor( aConn, aLaneOffset + m_lanePitch );
@@ -4890,7 +4940,7 @@ bool SKETCH_ROUTER::insideCorridor( const SHAPE_LINE_CHAIN& aChain ) const
 
         for( int j = 0; j <= samples; j++ )
         {
-            if( !inside( seg.A + ( seg.B - seg.A ) * j / samples ) )
+            if( !inside( sampleSegment( seg, j, samples ) ) )
                 return false;
         }
     }

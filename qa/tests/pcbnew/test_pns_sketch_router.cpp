@@ -590,6 +590,97 @@ BOOST_AUTO_TEST_CASE( FollowsSketchPath )
 }
 
 
+// A stroke swept over both rows extends beyond the pads.  Even when the
+// ratsnest is collected out of order, the centre pad belongs in the middle.
+BOOST_AUTO_TEST_CASE( OvershotBusKeepsLaneOrder )
+{
+    for( bool reverse : { false, true } )
+    {
+        SYNTHETIC_BOARD                    sb;
+        std::vector<BOARD_CONNECTED_ITEM*> pads;
+
+        for( int row : { 2, 0, 1 } )
+        {
+            NETINFO_ITEM* net = sb.AddNet( wxString::Format( wxT( "D%d" ), row ) );
+            pads.push_back( sb.AddPad( mm( 9, 14 + row ), net ) );
+            pads.push_back( sb.AddPad( mm( 31, 14 + row ), net ) );
+        }
+
+        sb.Finish();
+
+        auto configure =
+                [&]( PNS::SKETCH_ROUTER_OPTIONS& aOpts )
+                {
+                    aOpts.m_guide.Append( mm( reverse ? 38 : 2, 15 ) );
+                    aOpts.m_guide.Append( mm( reverse ? 2 : 38, 15 ) );
+                    aOpts.m_allowVias = false;
+                    aOpts.m_maxPasses = 1;
+                };
+
+        SKETCH_ROUTE_OUTCOME result = runSketchRouter( sb.m_board.get(), pads,
+                                                        DIRECTION_45::MITERED_45, configure );
+
+        BOOST_REQUIRE_EQUAL( result.m_stats.m_routed, 3 );
+        BOOST_CHECK_GT( result.m_stats.m_directLanes, 0 );
+        BOOST_CHECK_EQUAL( countVias( result.m_added ), 0 );
+        BOOST_CHECK_EQUAL( sb.m_board->GetConnectivity()->GetUnconnectedCount( false ), 0 );
+        BOOST_CHECK( routingViolations( sb.m_board.get(), result.m_added ).empty() );
+
+        // An A* fallback could repair a bad order.  Check the planned lanes too.
+        std::map<int, int> middle;
+
+        for( const SHAPE_LINE_CHAIN& lane : result.m_stats.m_lanes )
+            middle[lane.CPoint( 0 ).y] = lane.PointAlong( int( lane.Length() / 2 ) ).y;
+
+        BOOST_REQUIRE_EQUAL( middle.size(), 3 );
+        BOOST_CHECK_LT( middle.at( mm( 9, 14 ).y ), middle.at( mm( 9, 15 ).y ) );
+        BOOST_CHECK_LT( middle.at( mm( 9, 15 ).y ), middle.at( mm( 9, 16 ).y ) );
+    }
+}
+
+
+// Cancelling a bundle must release the unvisited pads' reserved exit stubs.
+BOOST_AUTO_TEST_CASE( CancelAfterFirstLane )
+{
+    SYNTHETIC_BOARD      sb;
+    SKETCH_ROUTE_REQUEST request;
+
+    for( int row : { 14, 16 } )
+    {
+        NETINFO_ITEM* net = sb.AddNet( wxString::Format( wxT( "D%d" ), row ) );
+        request.m_items.push_back( sb.AddPad( mm( 5, row ), net ) );
+        request.m_items.push_back( sb.AddPad( mm( 35, row ), net ) );
+    }
+
+    sb.Finish();
+    request.m_guide.Append( mm( 10, 15 ) );
+    request.m_guide.Append( mm( 30, 15 ) );
+    request.m_allowVias = false;
+    request.m_progress = []( int done, int total )
+    {
+        BOOST_CHECK_EQUAL( total, 2 );
+        return done == 0;
+    };
+
+    SKETCH_ROUTE_RESULT result = RouteSketchOnBoard( sb.m_board.get(), request, nullptr );
+
+    BOOST_REQUIRE( result.m_stats.m_cancelled );
+    BOOST_REQUIRE_EQUAL( result.m_stats.m_routed, 1 );
+    BOOST_REQUIRE_EQUAL( result.m_failures.size(), 1 );
+    BOOST_REQUIRE( !result.m_added.empty() );
+
+    for( BOARD_ITEM* item : result.m_added )
+    {
+        BOOST_REQUIRE_EQUAL( item->Type(), PCB_TRACE_T );
+        BOOST_CHECK( static_cast<PCB_TRACK*>( item )->GetNetname() != result.m_failures[0].m_net );
+    }
+
+    sb.m_board->BuildConnectivity();
+    BOOST_CHECK_EQUAL( sb.m_board->GetConnectivity()->GetUnconnectedCount( false ), 1 );
+    BOOST_CHECK( routingViolations( sb.m_board.get(), result.m_added ).empty() );
+}
+
+
 /**
  * A bus of parallel connections squeezed through a gap between two blockages.  All of them have
  * to be routed without overlapping.
