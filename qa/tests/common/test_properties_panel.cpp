@@ -46,10 +46,14 @@ BOOST_AUTO_TEST_CASE( MultiTokenRequiresAllTokensAcrossFields )
 {
     BOOST_CHECK( PROPERTIES_PANEL::MatchesFilter( wxS( "Position X" ), wxS( "Geometry" ),
                                                   wxS( "12.5 mm" ), wxS( "pos x" ) ) );
+    BOOST_CHECK( PROPERTIES_PANEL::MatchesFilter( wxS( "Position Y" ), wxS( "Geometry" ),
+                                                  wxS( "12.5 mm" ), wxS( "pos y" ) ) );
     BOOST_CHECK( PROPERTIES_PANEL::MatchesFilter( wxS( "Position X" ), wxS( "Geometry" ),
                                                   wxS( "12.5 mm" ), wxS( "geom 12.5" ) ) );
     BOOST_CHECK( !PROPERTIES_PANEL::MatchesFilter( wxS( "Position X" ), wxS( "Geometry" ),
                                                    wxS( "12.5 mm" ), wxS( "pos y" ) ) );
+    BOOST_CHECK( !PROPERTIES_PANEL::MatchesFilter( wxS( "Text" ), wxS( "Basic Properties" ),
+                                                   wxS( "Hello" ), wxS( "x" ) ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
