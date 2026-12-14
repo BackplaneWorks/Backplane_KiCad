@@ -24,6 +24,7 @@
 #include <layer_pair_ux.h>
 #include <tools/pcb_midpoint.h>
 #include <project/board_project_settings_params.h>
+#include <router/hdi_via_span.h>
 #include <settings/json_settings.h>
 #include <zone_fill_grid.h>
 
@@ -172,6 +173,43 @@ BOOST_AUTO_TEST_CASE( QuickPairsKeepPresetPriorityAndOneActiveEntry )
     BOOST_CHECK( extra.back().m_Kind == SPAN_KIND::BLIND );
     BOOST_CHECK( ClassifyPairSpan( B_Cu, F_Cu, 2 ) == SPAN_KIND::THROUGH );
     BOOST_CHECK( ClassifyPairSpan( In3_Cu, In1_Cu, 6 ) == SPAN_KIND::BURIED );
+}
+
+
+BOOST_AUTO_TEST_CASE( MatrixToolbarAndRouterAgreeOnPhysicalPairs )
+{
+    using LAYER_PAIR_UX::SPAN_KIND;
+    for( int count : { 2, 4, 6, 12, MAX_CU_LAYERS } )
+    {
+        const LSEQ stack = LSET::AllCuMask( count ).CuStack();
+        BOOST_REQUIRE_EQUAL( stack.size(), static_cast<size_t>( count ) );
+
+        for( int row = 0; row < count; ++row )
+        {
+            for( int col = 0; col < count; ++col )
+            {
+                if( row == col )
+                    continue;
+
+                const auto badge = LAYER_PAIR_UX::ClassifyPairSpan( stack[row], stack[col], count );
+                const auto via = ClassifyViaSpan( stack[row], stack[col], count );
+                const auto span = HDI::Span( row, col, count );
+
+                BOOST_TEST_CONTEXT( count << " copper layers, row " << row << ", column " << col )
+                {
+                    if( HDI::MicroviaPair( row, col, count ) )
+                        BOOST_CHECK( badge == SPAN_KIND::MICROVIA && via == VIATYPE::MICROVIA );
+                    else if( span == HDI::SPAN::THROUGH )
+                        BOOST_CHECK( badge == SPAN_KIND::THROUGH && via == VIATYPE::THROUGH );
+                    else if( span == HDI::SPAN::BLIND )
+                        BOOST_CHECK( badge == SPAN_KIND::BLIND && via == VIATYPE::BLIND );
+                    else
+                        BOOST_CHECK( span == HDI::SPAN::BURIED && badge == SPAN_KIND::BURIED
+                                     && via == VIATYPE::BURIED );
+                }
+            }
+        }
+    }
 }
 
 
