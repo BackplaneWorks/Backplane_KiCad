@@ -57,6 +57,7 @@ set( KIAPI_PROTO_SRCS
 
     backplane/structure.proto
     backplane/sketch_route.proto
+    backplane/optimize_tracks.proto
 
     schematic/schematic_types.proto
     schematic/schematic_commands.proto

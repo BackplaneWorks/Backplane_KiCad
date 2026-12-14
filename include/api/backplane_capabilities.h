@@ -73,6 +73,9 @@ inline constexpr auto CAPABILITIES = std::to_array<const char*>( {
                        // made like the board's), keeps tracks off plane layers, holds to rules that
                        // depend on the place, leaves a boxed-in pad any free way, takes routes up and
                        // tries again, and takes min_track_width (answers narrowed)
+    "optimize-tracks", // kiapi.backplane.OptimizeTracks: the router's Optimize Selected Tracks on given
+                       // track ids (or the selection), headless, in one commit; skips differential
+                       // pairs, arcs and locked lines; zones are left for RefillZones
     // Runtime traits the host keys an update on before installing (in the manifest on purpose:
     // they describe the runtime, not a session; GetFrames advertises them too):
     "embed-autopanels",  // embedded side panels follow the frame's width (EmbedAutoPanels)

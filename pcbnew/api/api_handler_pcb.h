@@ -27,6 +27,7 @@
 #include <api/backplane/structure.pb.h>
 #include <api/backplane/assembly.pb.h>
 #include <api/backplane/sketch_route.pb.h>
+#include <api/backplane/optimize_tracks.pb.h>
 #include <api/backplane/plan.pb.h>
 #include <api/board/board_jobs.pb.h>
 #include <api/board/board_tasks.pb.h>
@@ -172,6 +173,10 @@ private:
 
     HANDLER_RESULT<kiapi::backplane::SketchRouteResponse> handleSketchRoute(
             const HANDLER_CONTEXT<kiapi::backplane::SketchRoute>& aCtx );
+
+    // api_pcb_optimize_tracks.cpp
+    HANDLER_RESULT<kiapi::backplane::OptimizeTracksResponse> handleOptimizeTracks(
+            const HANDLER_CONTEXT<kiapi::backplane::OptimizeTracks>& aCtx );
 
     // Routing plan (docs/backplane/floorplanner.md), api_pcb_plan.cpp
     HANDLER_RESULT<kiapi::backplane::plan::PlanResponse> handleGetPlan(
