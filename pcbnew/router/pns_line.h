@@ -243,7 +243,16 @@ public:
     void SetBlockingObstacle( ITEM* aObstacle ) { m_blockingObstacle = aObstacle; }
     ITEM* GetBlockingObstacle() const { return m_blockingObstacle; }
 
-    void DragSegment( const VECTOR2I& aP, int aIndex, bool aFreeAngle = false );
+    /**
+     * Drag segment aIndex to aP, keeping its direction.
+     *
+     * The ends of the line normally stay where they are (they are assumed to be attached to
+     * something), so dragging the first or the last segment adds a jog leading back to the old
+     * end point.  Set aLooseStart / aLooseEnd for an end that isn't attached to anything, and the
+     * end will follow the segment instead.
+     */
+    void DragSegment( const VECTOR2I& aP, int aIndex, bool aFreeAngle = false,
+                      bool aLooseStart = false, bool aLooseEnd = false );
     void DragCorner( const VECTOR2I& aP, int aIndex, bool aFreeAngle = false,
                      DIRECTION_45 aPreferredEndingDirection = DIRECTION_45() );
 
@@ -272,7 +281,7 @@ public:
     SEGMENT* FindLinkContainingVertex( const VECTOR2I& aP ) const;
 
 private:
-    void dragSegment45( const VECTOR2I& aP, int aIndex );
+    void dragSegment45( const VECTOR2I& aP, int aIndex, bool aLooseStart, bool aLooseEnd );
     void dragCorner45( const VECTOR2I& aP, int aIndex, DIRECTION_45 aPreferredEndingDirection );
     void dragSegmentFree( const VECTOR2I& aP, int aIndex );
     void dragCornerFree( const VECTOR2I& aP, int aIndex );

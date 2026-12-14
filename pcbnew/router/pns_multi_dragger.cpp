@@ -213,6 +213,35 @@ bool MULTI_DRAGGER::reconstructOriginalDpCoupling( DIFF_PAIR& aOrigDP, PNS::ITEM
 }
 
 
+// A line end is loose when it's the end of a single track that doesn't touch anything else
+// (a pad, a via, another track...)
+bool MULTI_DRAGGER::isLooseEnd( const LINE& aLine, const VECTOR2I& aP ) const
+{
+    const JOINT* jt = m_world->FindJoint( aP, &aLine );
+
+    if( !jt || !jt->IsTrivialEndpoint() )
+        return false;
+
+    const ITEM_SET hits = m_world->HitTest( aP );
+
+    for( const ITEM* item : hits.CItems() )
+    {
+        if( !item->Layers().Overlaps( aLine.Layers() ) )
+            continue;
+
+        if( item->OfKind( ITEM::SEGMENT_T | ITEM::ARC_T )
+                && aLine.ContainsLink( static_cast<const LINKED_ITEM*>( item ) ) )
+        {
+            continue;
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+
 // here we initialize everything that's needed for multidrag. this means:
 bool MULTI_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
 {
@@ -492,6 +521,12 @@ bool MULTI_DRAGGER::Start( const VECTOR2I& aP, ITEM_SET& aPrimitives )
                 m_dragMode = DM_SEGMENT; // fallback to segment mode if non-trivial endpoints found
             }
         }
+    }
+
+    for( auto& l : m_mdragLines )
+    {
+        l.looseStart = isLooseEnd( l.originalLine, l.originalLine.CPoint( 0 ) );
+        l.looseEnd = isLooseEnd( l.originalLine, l.originalLine.CLastPoint() );
     }
 
     for( auto& l : m_mdragLines )
@@ -1052,7 +1087,8 @@ bool MULTI_DRAGGER::Drag( const VECTOR2I& aP )
 
             primaryDragged->SetSnapThreshhold( snapThreshold );
             PNS_DBG( Dbg(), AddItem, &primaryDragged.value(), GREEN, 30000, "primary-orig" );
-            primaryDragged->DragSegment( aP, primaryLine->leaderSegIndex );
+            primaryDragged->DragSegment( aP, primaryLine->leaderSegIndex, false,
+                                         primaryLine->looseStart, primaryLine->looseEnd );
             PNS_DBG( Dbg(), AddItem, &primaryDragged.value(), GREEN, 30000, "primary-dragged" );
 
             perp = (primaryLine->midSeg.B - primaryLine->midSeg.A).Perpendicular();
@@ -1164,7 +1200,8 @@ bool MULTI_DRAGGER::Drag( const VECTOR2I& aP )
                                 l.draggedLine = l.preDragLine;
                                 l.draggedLine.ClearLinks();
                                 l.draggedLine.SetSnapThreshhold( snapThreshold );
-                                l.draggedLine.DragSegment( projected, l.leaderSegIndex, false );
+                                l.draggedLine.DragSegment( projected, l.leaderSegIndex, false,
+                                                           l.looseStart, l.looseEnd );
                                 completed.push_back( l );
                                 PNS_DBG( Dbg(), AddItem, &l.draggedLine, LIGHTBLUE, 100000,
                                          "dragged" );
