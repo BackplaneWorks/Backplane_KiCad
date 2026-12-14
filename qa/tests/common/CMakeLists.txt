@@ -111,6 +111,7 @@ set( QA_COMMON_SRCS
     test_notifications_manager.cpp
     test_paged_dialog.cpp
     test_project_archiver.cpp
+    test_properties_panel.cpp
     test_property.cpp
     test_svg_plotter.cpp
     test_property_holder.cpp
