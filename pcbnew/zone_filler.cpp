@@ -1716,7 +1716,7 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
 
                                         // Held while notifying so that the waiter can't miss it
                                         // or let the locals go out of scope under this task
-                                        std::lock_guard<std::mutex> lock( doneMutex );
+                                        std::lock_guard<std::mutex> doneLock( doneMutex );
                                         inFlight.fetch_sub( 1, std::memory_order_acq_rel );
                                         doneCv.notify_all();
                                     } );
@@ -1754,22 +1754,22 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                 // detached tasks capture the locals above by reference, so every one of them has
                 // to have fully unwound before we return (issue 24758).  Not tp.wait(), which
                 // waits on the whole pool.
-                std::unique_lock<std::mutex> lock( doneMutex );
+                std::unique_lock<std::mutex> waitLock( doneMutex );
 
                 while( inFlight.load( std::memory_order_acquire ) > 0 )
                 {
                     if( m_progressReporter )
                     {
-                        lock.unlock();
+                        waitLock.unlock();
                         m_progressReporter->KeepRefreshing();
 
                         if( m_progressReporter->IsCancelled() )
                             cancelled = true;
 
-                        lock.lock();
+                        waitLock.lock();
                     }
 
-                    doneCv.wait_for( lock, std::chrono::milliseconds( 20 ),
+                    doneCv.wait_for( waitLock, std::chrono::milliseconds( 20 ),
                                      [&]()
                                      {
                                          return inFlight.load( std::memory_order_acquire ) == 0;
@@ -2144,7 +2144,7 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                         // are still islands is up to what the rest of its net did in this wave.
                         if( unchanged )
                         {
-                            std::lock_guard<std::mutex> lock( sameAsBeforeMutex );
+                            std::lock_guard<std::mutex> sameLock( sameAsBeforeMutex );
                             sameAsBefore[aFillItem] = std::move( fillPolys );
                             return 0;
                         }
