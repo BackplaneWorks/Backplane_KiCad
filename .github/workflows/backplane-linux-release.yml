@@ -472,8 +472,8 @@ jobs:
         if: always() && env.archive_root != ''
         shell: bash
         env:
-          STOCK_KICAD_DEB: https://ppa.launchpadcontent.net/kicad/kicad-10.0-releases/ubuntu/pool/main/k/kicad/kicad_10.0.8~ubuntu26.04.1_amd64.deb
-          STOCK_KICAD_SHA256: eb8e81d7e9fc468ba26264debb5ce089fc078d5f91025790ecc92f51b91e536c
+          STOCK_KICAD_DEB: https://ppa.launchpadcontent.net/kicad/kicad-10.0-releases/ubuntu/pool/main/k/kicad/kicad_10.0.9~ubuntu26.04.1_amd64.deb
+          STOCK_KICAD_SHA256: 337d2aa35f927fe380910664864d34d51006e04c6e18dc9db2175bee162b1265
         run: |
           set -euo pipefail
           unset LD_LIBRARY_PATH

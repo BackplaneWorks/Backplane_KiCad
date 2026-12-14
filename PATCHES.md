@@ -47,7 +47,7 @@ release archives must identify their own source and version rather than replace 
 | Sketch router | Use `SetFixedClearanceOverride` for fixed values, including zero | Upstream `5ae319d9a2` changed the override into a function; assigning zero would clear it. |
 | Structure IPC viewer | Use `GetOur3DViewerFrame` for the internal frame | Upstream `2947344d3e` renamed the accessor when adding external viewer shutdown; all three fork calls follow it. |
 | IPC export regression | Exercise Specctra DSN with structural output checks | Upstream `e6e8b6bf5f` added the job; retain the guard against untested export jobs. |
-| Stock KiCad hand-off | Pin official PPA 10.0.8~ubuntu26.04.1 and its SHA-256 | The previous 10.0.7 URL was removed. Preserve actual stock round-trip and checksum verification. |
+| Stock KiCad hand-off | Pin official PPA 10.0.9~ubuntu26.04.1 and its SHA-256 | The previous 10.0.8 URL was removed (10.0.7 before it). Preserve actual stock round-trip and checksum verification. |
 
 Upstream now supplies the schematic polyline `custom_property` parser case; the merge keeps one upstream case.
 
