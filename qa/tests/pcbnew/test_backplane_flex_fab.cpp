@@ -22,6 +22,7 @@
 #include <pcbnew/pcb_io/ipc2581/pcb_io_ipc2581.h>
 #include <pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_shape.h>
+#include <pcb_track.h>
 #include <reporter.h>
 #include <settings/settings_manager.h>
 
@@ -72,7 +73,8 @@ void collect( wxXmlNode* aNode, const wxString& aName, std::vector<wxXmlNode*>& 
     }
 }
 
-std::map<int, int> runFlexDrc( BOARD& aBoard )
+std::map<int, int> runFlexDrc(
+        BOARD& aBoard, std::vector<std::shared_ptr<DRC_ITEM>>* aStructureErrors = nullptr )
 {
     BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
 
@@ -93,6 +95,9 @@ std::map<int, int> runFlexDrc( BOARD& aBoard )
                  const std::function<void( PCB_MARKER* )>& )
             {
                 counts[aItem->GetErrorCode()]++;
+
+                if( aStructureErrors && aItem->GetErrorCode() == DRCE_FLEX_STRUCTURE )
+                    aStructureErrors->push_back( aItem );
             } );
     bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
     return counts;
@@ -260,6 +265,38 @@ BOOST_AUTO_TEST_CASE( FixtureLoadsWithStructure )
     BOOST_CHECK_EQUAL( s.bends.size(), 2u );
     BOOST_CHECK_EQUAL( s.films.size(), 2u );
     BOOST_CHECK( s.rules.require_teardrops );
+}
+
+
+BOOST_AUTO_TEST_CASE( ViaSpanMustFitRegionalStackEvenWithoutUnusedPads )
+{
+    std::unique_ptr<BOARD> board = loadWithCompanion( FIXTURE );
+    auto addVia = [&]( int x, VIATYPE type, PCB_LAYER_ID top, PCB_LAYER_ID bottom )
+    {
+        PCB_VIA* via = new PCB_VIA( board.get() );
+        via->SetViaType( type );
+        via->SetPosition( VECTOR2I( x, 85000000 ) );
+        via->SetLayerPair( top, bottom );
+        via->SetWidth( PADSTACK::ALL_LAYERS, 600000 );
+        via->SetDrill( 300000 );
+        via->Padstack().SetUnconnectedLayerMode( UNCONNECTED_LAYER_MODE::REMOVE_ALL );
+        board->Add( via );
+        return via;
+    };
+
+    // The bridge carries only In1 and In2.  The rigid island carries all four.
+    addVia( 80000000, VIATYPE::THROUGH, F_Cu, B_Cu );
+    addVia( 99000000, VIATYPE::BURIED, In1_Cu, In2_Cu );
+    PCB_VIA* bad = addVia( 101000000, VIATYPE::THROUGH, F_Cu, B_Cu );
+
+    std::vector<std::shared_ptr<DRC_ITEM>> errors;
+    runFlexDrc( *board, &errors );
+    BOOST_REQUIRE_EQUAL( errors.size(), 1u );
+    BOOST_CHECK( errors.front()->GetMainItemID() == bad->m_Uuid );
+    const wxString message = errors.front()->GetErrorMessage( false );
+    BOOST_CHECK( message.Contains( board->GetLayerName( F_Cu ) ) );
+    BOOST_CHECK( message.Contains( board->GetLayerName( B_Cu ) ) );
+    BOOST_CHECK( message.Contains( wxS( "Flex_2L" ) ) );
 }
 
 
