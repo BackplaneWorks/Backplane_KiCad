@@ -56,14 +56,20 @@ namespace PNS {
 static std::unordered_set<const NODE*> allocNodes;
 #endif
 
-NODE::NODE()
+NODE::NODE() :
+    NODE( new INDEX )
+{
+}
+
+
+NODE::NODE( INDEX* aIndex )
 {
     m_depth = 0;
     m_root = this;
     m_parent = nullptr;
     m_maxClearance = 800000;    // fixme: depends on how thick traces are.
     m_ruleResolver = nullptr;
-    m_index = new INDEX;
+    m_index = aIndex;
 
 #ifdef DEBUG
     allocNodes.insert( this );
@@ -175,7 +181,9 @@ int NODE::GetClearance( const ITEM* aA, const ITEM* aB, bool aUseClearanceEpsilo
 
 NODE* NODE::Branch()
 {
-    NODE* child = new NODE;
+    // Immediate offspring of the root branch needs not copy anything. For the rest, clone
+    // the spatial index, joints, and overridden item maps directly without allocating a throwaway INDEX.
+    NODE* child = isRoot() ? new NODE() : new NODE( m_index->Clone().release() );
 
     m_children.insert( child );
 
@@ -185,13 +193,8 @@ NODE* NODE::Branch()
     child->m_root = isRoot() ? this : m_root;
     child->m_maxClearance = m_maxClearance;
 
-    // Immediate offspring of the root branch needs not copy anything. For the rest, clone
-    // the spatial index, joints, and overridden item maps.
     if( !isRoot() )
     {
-        delete child->m_index;
-        child->m_index = m_index->Clone().release();
-
         child->m_joints = m_joints;
         child->m_override = m_override;
     }
@@ -336,31 +339,118 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
     if( obstacleSet.empty() )
         return OPT_OBSTACLE();
 
-    // Convert to indexed vector for parallel access.
-    std::vector<OBSTACLE> obstacles( obstacleSet.begin(), obstacleSet.end() );
-    const int             numObstacles = (int) obstacles.size();
-
+    const int      numObstacles = static_cast<int>( obstacleSet.size() );
     const int      layer = aLine->Layer();
     RULE_RESOLVER* ruleResolver = GetRuleResolver();
     const bool     simplifyHull = ( cornerMode == DIRECTION_45::MITERED_90
                                     || cornerMode == DIRECTION_45::ROUNDED_90 );
     const bool     hasVia = aLine->EndsWithVia();
+    const SHAPE_LINE_CHAIN& linePath = aLine->CLine();
+
+    auto makeSimplifiedHull = []( const SHAPE_LINE_CHAIN& cachedHull ) -> SHAPE_LINE_CHAIN
+    {
+        BOX2I            bbox = cachedHull.BBox();
+        SHAPE_LINE_CHAIN hull;
+        hull.Append( bbox.GetLeft(),  bbox.GetTop()    );
+        hull.Append( bbox.GetRight(), bbox.GetTop()    );
+        hull.Append( bbox.GetRight(), bbox.GetBottom() );
+        hull.Append( bbox.GetLeft(),  bbox.GetBottom() );
+        hull.SetClosed( true );
+        return hull;
+    };
+
+    // Each task submission locks the thread pool's priority queue mutex, and thread wakeup
+    // latency is ~5-20µs. With too few items per block the synchronization cost exceeds the
+    // geometry work. For small obstacle sets (the common case), run sequentially with zero
+    // hull copies and immediate early-out on dist == 0.
+    constexpr int MIN_OBSTACLES_PER_BLOCK = 8;
+    constexpr int PARALLEL_THRESHOLD      = MIN_OBSTACLES_PER_BLOCK;
+
+    OBSTACLE nearest;
+    nearest.m_head = nullptr;
+    nearest.m_item = nullptr;
+    nearest.m_distFirst = INT_MAX;
+    nearest.m_maxFanoutWidth = 0;
+
+    if( numObstacles <= PARALLEL_THRESHOLD )
+    {
+        std::vector<SHAPE_LINE_CHAIN::INTERSECTION> ips;
+        ips.reserve( 8 );
+
+        auto testHull = [&]( const SHAPE_LINE_CHAIN& aHull, int& aBestDist, VECTOR2I& aBestIp )
+        {
+            ips.clear();
+            HullIntersection( aHull, linePath, ips );
+
+            for( const SHAPE_LINE_CHAIN::INTERSECTION& ip : ips )
+            {
+                if( !ip.valid )
+                    continue;
+
+                int dist = linePath.PathLength( ip.p, ip.index_their );
+
+                if( dist < aBestDist )
+                {
+                    aBestDist = dist;
+                    aBestIp = ip.p;
+                }
+            }
+        };
+
+        for( const OBSTACLE& obstacle : obstacleSet )
+        {
+            int      bestDist = nearest.m_distFirst;
+            VECTOR2I bestIp;
+
+            int clearance = GetClearance( obstacle.m_item, aLine, aOpts.m_useClearanceEpsilon, aOpts )
+                                + aLine->Width() / 2;
+
+            const SHAPE_LINE_CHAIN& cachedLineHull = ruleResolver->HullCache( obstacle.m_item,
+                                                                              clearance, 0, layer );
+
+            if( simplifyHull )
+                testHull( makeSimplifiedHull( cachedLineHull ), bestDist, bestIp );
+            else
+                testHull( cachedLineHull, bestDist, bestIp );
+
+            if( hasVia && bestDist > 0 )
+            {
+                const VIA& via = aLine->Via();
+                int viaClearance = GetClearance( obstacle.m_item, &via, aOpts.m_useClearanceEpsilon, aOpts )
+                                   + via.Diameter( layer ) / 2;
+
+                const SHAPE_LINE_CHAIN& cachedViaHull = ruleResolver->HullCache( obstacle.m_item,
+                                                                                 viaClearance, 0, layer );
+
+                if( simplifyHull )
+                    testHull( makeSimplifiedHull( cachedViaHull ), bestDist, bestIp );
+                else
+                    testHull( cachedViaHull, bestDist, bestIp );
+            }
+
+            if( bestDist < nearest.m_distFirst )
+            {
+                nearest = obstacle;
+                nearest.m_distFirst = bestDist;
+                nearest.m_ipFirst = bestIp;
+
+                if( bestDist == 0 )
+                    break;
+            }
+        }
+
+        if( nearest.m_distFirst == INT_MAX )
+            nearest = *obstacleSet.begin();
+
+        return nearest;
+    }
+
+    // Convert to indexed vector for parallel access.
+    std::vector<OBSTACLE> obstacles( obstacleSet.begin(), obstacleSet.end() );
 
     auto makeHull = [&]( const SHAPE_LINE_CHAIN& cachedHull ) -> SHAPE_LINE_CHAIN
     {
-        if( simplifyHull )
-        {
-            BOX2I            bbox = cachedHull.BBox();
-            SHAPE_LINE_CHAIN hull;
-            hull.Append( bbox.GetLeft(),  bbox.GetTop()    );
-            hull.Append( bbox.GetRight(), bbox.GetTop()    );
-            hull.Append( bbox.GetRight(), bbox.GetBottom() );
-            hull.Append( bbox.GetLeft(),  bbox.GetBottom() );
-            hull.SetClosed( true );
-            return hull;
-        }
-
-        return cachedHull;
+        return simplifyHull ? makeSimplifiedHull( cachedHull ) : cachedHull;
     };
 
     // The first step here is sequential since GetClearance() and HullCache() are not thread-safe.
@@ -388,14 +478,14 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
         {
             const VIA& via = aLine->Via();
             int viaClearance = GetClearance( obstacle.m_item, &via, aOpts.m_useClearanceEpsilon, aOpts )
-                               + via.Diameter( aLine->Layer() ) / 2;
+                               + via.Diameter( layer ) / 2;
 
             hullData[i].viaHull = makeHull( ruleResolver->HullCache( obstacle.m_item,
                                                                       viaClearance, 0, layer ) );
         }
     }
 
-    // Run the obstacle finding in parallel and bring the results together afte
+    // Run the obstacle finding in parallel and bring the results together after
     struct ObstacleResult
     {
         int      dist = INT_MAX;
@@ -403,7 +493,6 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
     };
 
     std::vector<ObstacleResult> results( numObstacles );
-    const SHAPE_LINE_CHAIN&     linePath = aLine->CLine();
 
     auto processObstacle = [&]( int i )
     {
@@ -447,33 +536,12 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
         }
     };
 
-    // Each task submission locks the thread pool's priority queue mutex, and thread wakeup
-    // latency is ~5-20µs. With too few items per block the synchronization cost exceeds the
-    // geometry work. Use a minimum chunk size so blocks are always worth dispatching, while
-    // still entering the parallel path at a lower obstacle count than a flat threshold allows.
-    constexpr int MIN_OBSTACLES_PER_BLOCK = 8;
-    constexpr int PARALLEL_THRESHOLD      = MIN_OBSTACLES_PER_BLOCK;
+    thread_pool& tp       = GetKiCadThreadPool();
+    std::size_t numBlocks = std::max<std::size_t>( 1, numObstacles / MIN_OBSTACLES_PER_BLOCK );
 
-    if( numObstacles > PARALLEL_THRESHOLD )
-    {
-        thread_pool& tp       = GetKiCadThreadPool();
-        std::size_t numBlocks = std::max<std::size_t>( 1, numObstacles / MIN_OBSTACLES_PER_BLOCK );
-
-        auto futures = tp.submit_loop( 0, numObstacles, [&]( int i ) { processObstacle( i ); },
-                                       numBlocks );
-        futures.wait();
-    }
-    else
-    {
-        for( int i = 0; i < numObstacles; i++ )
-            processObstacle( i );
-    }
-
-    OBSTACLE nearest;
-    nearest.m_head = nullptr;
-    nearest.m_item = nullptr;
-    nearest.m_distFirst = INT_MAX;
-    nearest.m_maxFanoutWidth = 0;
+    auto futures = tp.submit_loop( 0, numObstacles, [&]( int i ) { processObstacle( i ); },
+                                   numBlocks );
+    futures.wait();
 
     for( int i = 0; i < numObstacles; i++ )
     {
@@ -561,13 +629,13 @@ NODE::OPT_OBSTACLE NODE::CheckColliding( const ITEM* aItemA, const COLLISION_SEA
 
 struct HIT_VISITOR : public OBSTACLE_VISITOR
 {
-    ITEM_SET& m_items;
-    const VECTOR2I& m_point;
+    ITEM_SET&          m_items;
+    const SHAPE_CIRCLE m_pointShape;
 
     HIT_VISITOR( ITEM_SET& aTab, const VECTOR2I& aPoint ) :
         OBSTACLE_VISITOR( nullptr ),
         m_items( aTab ),
-        m_point( aPoint )
+        m_pointShape( aPoint, 0 )
     {}
 
     virtual ~HIT_VISITOR()
@@ -576,12 +644,11 @@ struct HIT_VISITOR : public OBSTACLE_VISITOR
 
     bool operator()( ITEM* aItem ) override
     {
-        SHAPE_CIRCLE cp( m_point, 0 );
-
-        int cl = 0;
+        if( visit( aItem ) )
+            return true;
 
         // TODO(JE) padstacks -- this may not work
-        if( aItem->Shape( -1 )->Collide( &cp, cl ) )
+        if( aItem->Shape( -1 )->Collide( &m_pointShape, 0 ) )
             m_items.Add( aItem );
 
         return true;
@@ -593,25 +660,16 @@ const ITEM_SET NODE::HitTest( const VECTOR2I& aPoint ) const
 {
     ITEM_SET items;
 
-    // fixme: we treat a point as an infinitely small circle - this is inefficient.
-    SHAPE_CIRCLE s( aPoint, 0 );
     HIT_VISITOR visitor( items, aPoint );
     visitor.SetWorld( this, nullptr );
 
-    m_index->Query( &s, m_maxClearance, visitor );
+    // Point hit-test only collides with items whose bbox contains aPoint (distance 0).
+    m_index->Query( &visitor.m_pointShape, 0, visitor );
 
-    if( !isRoot() )    // fixme: could be made cleaner
+    if( !isRoot() )
     {
-        ITEM_SET items_root;
-        visitor.SetWorld( m_root, nullptr );
-        HIT_VISITOR  visitor_root( items_root, aPoint );
-        m_root->m_index->Query( &s, m_maxClearance, visitor_root );
-
-        for( ITEM* item : items_root.Items() )
-        {
-            if( !Overrides( item ) )
-                items.Add( item );
-        }
+        visitor.SetWorld( m_root, this );
+        m_root->m_index->Query( &visitor.m_pointShape, 0, visitor );
     }
 
     return items;
@@ -1302,6 +1360,13 @@ void NODE::FinalizeBulkAdd()
 {
     m_index->SetDeferred( false );
     m_index->BuildSpatialIndex();
+}
+
+
+void NODE::Reserve( size_t aItemCount )
+{
+    m_index->Reserve( aItemCount );
+    m_joints.reserve( aItemCount );
 }
 
 

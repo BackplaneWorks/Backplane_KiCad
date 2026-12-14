@@ -293,6 +293,7 @@ void CN_CONNECTIVITY_ALGO::searchConnections( COMMIT* aCommit )
 
     thread_pool& tp = GetKiCadThreadPool();
     std::vector<CN_ITEM*> dirtyItems;
+    dirtyItems.reserve( 64 );
     std::copy_if( m_itemList.begin(), m_itemList.end(), std::back_inserter( dirtyItems ),
                   [] ( CN_ITEM* aItem )
                   {
@@ -797,7 +798,106 @@ void CN_CONNECTIVITY_ALGO::PropagateNets( BOARD_COMMIT* aCommit )
     if( m_itemList.IsDirty() )
         searchConnections( aCommit );
 
-    m_connClusters = SearchClusters( CSM_PROPAGATE );
+    // Build propagation clusters only for connected components whose members do not all
+    // already share the same net.  Uniform-net components are guaranteed no-ops in
+    // propagateConnections(), so skipping CN_CLUSTER allocation for them avoids thousands
+    // of heap allocations on every interactive edit.
+    const size_t          totalItems = m_itemList.Size();
+    std::vector<CN_ITEM*> members;
+    std::vector<int>      memberOf( totalItems, -1 );
+    members.reserve( totalItems );
+
+    for( CN_ITEM* item : m_itemList )
+    {
+        if( item->Valid() && item->Parent()->Type() != PCB_ZONE_T )
+        {
+            memberOf[item->ListIndex()] = static_cast<int>( members.size() );
+            members.push_back( item );
+        }
+    }
+
+    if( m_progressReporter && m_progressReporter->IsCancelled() )
+        return;
+
+    KI_UNION_FIND forest( members.size() );
+
+    for( size_t ii = 0; ii < members.size(); ++ii )
+    {
+        CN_ITEM* item = members[ii];
+
+        for( CN_ITEM* neighbour : item->ConnectedItems() )
+        {
+            int listIndex = neighbour->ListIndex();
+
+            if( listIndex < 0 || listIndex >= static_cast<int>( memberOf.size() ) )
+                continue;
+
+            int index = memberOf[listIndex];
+
+            if( index < 0 )
+                continue;
+
+            forest.Unite( ii, static_cast<size_t>( index ) );
+        }
+    }
+
+    if( m_progressReporter && m_progressReporter->IsCancelled() )
+        return;
+
+    std::vector<int>     rootNet( members.size(), -1 );
+    std::vector<uint8_t> rootMixed( members.size(), 0 );
+    std::vector<size_t>  roots( members.size() );
+    bool                 anyMixed = false;
+
+    for( size_t ii = 0; ii < members.size(); ++ii )
+    {
+        size_t root = forest.FindCompress( ii );
+        roots[ii] = root;
+        int net = members[ii]->Net();
+
+        if( rootNet[root] < 0 )
+        {
+            rootNet[root] = net;
+        }
+        else if( rootNet[root] != net )
+        {
+            rootMixed[root] = 1;
+            anyMixed = true;
+        }
+    }
+
+    m_connClusters.clear();
+
+    if( !anyMixed )
+        return;
+
+    std::vector<int> clusterOf( members.size(), -1 );
+
+    for( size_t ii = 0; ii < members.size(); ++ii )
+    {
+        size_t root = roots[ii];
+
+        if( !rootMixed[root] )
+            continue;
+
+        if( clusterOf[root] < 0 )
+        {
+            clusterOf[root] = static_cast<int>( m_connClusters.size() );
+            m_connClusters.push_back( std::make_shared<CN_CLUSTER>() );
+        }
+
+        m_connClusters[clusterOf[root]]->Add( members[ii] );
+    }
+
+    if( m_connClusters.size() > 1 )
+    {
+        std::sort( m_connClusters.begin(), m_connClusters.end(),
+                   []( const std::shared_ptr<CN_CLUSTER>& a, const std::shared_ptr<CN_CLUSTER>& b )
+                   {
+                       return a->OriginNet() < b->OriginNet();
+                   } );
+    }
+
     propagateConnections( aCommit );
 }
 
@@ -960,6 +1060,74 @@ const CN_CONNECTIVITY_ALGO::CLUSTERS& CN_CONNECTIVITY_ALGO::GetClusters()
 {
     m_ratsnestClusters = SearchClusters( CSM_RATSNEST );
     return m_ratsnestClusters;
+}
+
+
+CN_CONNECTIVITY_ALGO::CLUSTERS CN_CONNECTIVITY_ALGO::SearchDirtyRatsnestClusters()
+{
+    CLUSTERS clusters;
+
+    if( m_itemList.IsDirty() )
+        searchConnections();
+
+    const size_t          totalItems = m_itemList.Size();
+    std::vector<CN_ITEM*> members;
+    std::vector<int>      memberOf( totalItems, -1 );
+
+    for( CN_ITEM* item : m_itemList )
+    {
+        if( item->Valid() && item->Net() > 0 && IsNetDirty( item->Net() ) )
+        {
+            memberOf[item->ListIndex()] = static_cast<int>( members.size() );
+            members.push_back( item );
+        }
+    }
+
+    if( members.empty() || ( m_progressReporter && m_progressReporter->IsCancelled() ) )
+        return clusters;
+
+    KI_UNION_FIND forest( members.size() );
+
+    for( size_t ii = 0; ii < members.size(); ++ii )
+    {
+        CN_ITEM* item = members[ii];
+        const int net = item->Net();
+
+        for( CN_ITEM* neighbour : item->ConnectedItems() )
+        {
+            int listIndex = neighbour->ListIndex();
+
+            if( listIndex < 0 || listIndex >= static_cast<int>( memberOf.size() ) )
+                continue;
+
+            int index = memberOf[listIndex];
+
+            if( index < 0 || neighbour->Net() != net )
+                continue;
+
+            forest.Unite( ii, static_cast<size_t>( index ) );
+        }
+    }
+
+    if( m_progressReporter && m_progressReporter->IsCancelled() )
+        return CLUSTERS();
+
+    std::vector<int> clusterOf( members.size(), -1 );
+
+    for( size_t ii = 0; ii < members.size(); ++ii )
+    {
+        size_t root = forest.FindCompress( ii );
+
+        if( clusterOf[root] < 0 )
+        {
+            clusterOf[root] = static_cast<int>( clusters.size() );
+            clusters.push_back( std::make_shared<CN_CLUSTER>() );
+        }
+
+        clusters[clusterOf[root]]->Add( members[ii] );
+    }
+
+    return clusters;
 }
 
 
@@ -1177,6 +1345,32 @@ bool CN_VISITOR::operator()( CN_ITEM* aCandidate )
         return true;
     }
 
+    // Fast path for straight track-to-track pairs: both live on a single copper layer and
+    // most touching segments share an endpoint, avoiding LSET construction and SHAPE allocations.
+    if( parentA->Type() == PCB_TRACE_T && parentB->Type() == PCB_TRACE_T )
+    {
+        const PCB_LAYER_ID layer = parentA->GetLayer();
+
+        if( parentB->GetLayer() != layer )
+            return true;
+
+        if( const BOARD* board = parentA->GetBoard(); board && !board->GetEnabledLayers()[layer] )
+            return true;
+
+        const auto* trA = static_cast<const PCB_TRACK*>( parentA );
+        const auto* trB = static_cast<const PCB_TRACK*>( parentB );
+
+        if( trA->GetStart() == trB->GetStart() || trA->GetStart() == trB->GetEnd()
+            || trA->GetEnd() == trB->GetStart() || trA->GetEnd() == trB->GetEnd()
+            || ItemsTouchOnLayer( parentA, parentB, layer ) )
+        {
+            m_item->Connect( aCandidate );
+            aCandidate->Connect( m_item );
+        }
+
+        return true;
+    }
+
     LSET commonLayers = parentA->GetLayerSet() & parentB->GetLayerSet();
 
     if( const BOARD* board = parentA->GetBoard() )
@@ -1213,7 +1407,8 @@ void CN_CONNECTIVITY_ALGO::SetProgressReporter( PROGRESS_REPORTER* aReporter )
 
 void CN_CONNECTIVITY_ALGO::updateJumperPads()
 {
-    // Map of footprint -> map of pad number -> list of CN_ITEMs for pads with that number
+    // Map of footprint -> map of pad number -> list of CN_ITEMs for pads with that number.
+    // Skip footprints without duplicate-pad jumpers or jumper pad groups (the 99.9% case).
     std::map<FOOTPRINT*, std::map<wxString, std::vector<CN_ITEM*>>> padsByFootprint;
 
     for( CN_ITEM* item : m_itemList )
@@ -1221,9 +1416,11 @@ void CN_CONNECTIVITY_ALGO::updateJumperPads()
         if( !item->Valid() || item->Parent()->Type() != PCB_PAD_T )
             continue;
 
-        auto pad = static_cast<const PAD*>( item->Parent() );
-
+        auto       pad = static_cast<const PAD*>( item->Parent() );
         FOOTPRINT* fp = pad->GetParentFootprint();
+
+        if( !fp || ( !fp->GetDuplicatePadNumbersAreJumpers() && fp->JumperPadGroups().GetAll().empty() ) )
+            continue;
 
         padsByFootprint[fp][ pad->GetNumber() ].emplace_back( item );
     }
@@ -1236,7 +1433,7 @@ void CN_CONNECTIVITY_ALGO::updateJumperPads()
             {
                 for( size_t i = 0; i < padsList.size(); ++i )
                 {
-                    for( size_t j = 1; j < padsList.size(); ++j )
+                    for( size_t j = i + 1; j < padsList.size(); ++j )
                     {
                         padsList[i]->Connect( padsList[j] );
                         padsList[j]->Connect( padsList[i] );
@@ -1254,7 +1451,7 @@ void CN_CONNECTIVITY_ALGO::updateJumperPads()
 
             for( size_t i = 0; i < toConnect.size(); ++i )
             {
-                for( size_t j = 1; j < toConnect.size(); ++j )
+                for( size_t j = i + 1; j < toConnect.size(); ++j )
                 {
                     toConnect[i]->Connect( toConnect[j] );
                     toConnect[j]->Connect( toConnect[i] );

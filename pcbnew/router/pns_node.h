@@ -310,6 +310,11 @@ public:
      */
     void FinalizeBulkAdd();
 
+    /**
+     * Pre-allocate internal index and joint buckets for bulk population.
+     */
+    void Reserve( size_t aItemCount );
+
     /// Set the worst-case clearance between any pair of items.
     void SetMaxClearance( int aClearance )
     {
@@ -627,6 +632,8 @@ private:
                      bool aAllowSegmentSizeMismatch );
 
 private:
+    explicit NODE( INDEX* aIndex );
+
     struct DEFAULT_OBSTACLE_VISITOR;
     typedef std::unordered_multimap<JOINT::HASH_TAG, JOINT, JOINT::JOINT_TAG_HASH> JOINT_MAP;
     typedef JOINT_MAP::value_type TagJointPair;

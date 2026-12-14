@@ -1000,36 +1000,48 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
 
     PNS::CONSTRAINT constraint;
     int             rv = 0;
-    PNS_LAYER_RANGE     layers;
-
-    if( !aB )
-        layers = aA->Layers();
-    else if( isEdge( aA ) )
-        layers = aB->Layers();
-    else if( isEdge( aB ) )
-        layers = aA->Layers();
-    else
-        layers = aA->Layers().Intersection( aB->Layers() );
-
-    // Normalize layer range (no -1 magic numbers)
-    layers = layers.Intersection( PNS_LAYER_RANGE( PCBNEW_LAYER_ID_START, PCB_LAYER_ID_COUNT - 1 ) );
-
     const bool sameNet = aA && aB && aA->Net() && aA->Net() == aB->Net();
     const bool freePad = aA && aB && ( aA->IsFreePad() || aB->IsFreePad() );
+    const bool hasPhysical = HasUserDefinedPhysicalConstraint();
+    const bool bothDrilledHoles = IsDrilledHole( aA ) && IsDrilledHole( aB );
+    const bool eitherEdge = isEdge( aA ) || isEdge( aB );
 
-    for( int layer = layers.Start(); layer <= layers.End(); ++layer )
+    // Fast path: same-net or free-pad pairs without physical constraints, drilled-hole pairs, or board edges
+    // always resolve to -1 without querying the DRC rule engine.
+    if( ( sameNet || freePad ) && !hasPhysical && !bothDrilledHoles && !eitherEdge )
     {
-        if( IsDrilledHole( aA ) && IsDrilledHole( aB ) )
+        rv = -1;
+    }
+    else
+    {
+        PNS_LAYER_RANGE layers;
+
+        if( !aB )
+            layers = aA->Layers();
+        else if( isEdge( aA ) )
+            layers = aB->Layers();
+        else if( isEdge( aB ) )
+            layers = aA->Layers();
+        else
+            layers = aA->Layers().Intersection( aB->Layers() );
+
+        // Normalize layer range (no -1 magic numbers)
+        layers = layers.Intersection( PNS_LAYER_RANGE( PCBNEW_LAYER_ID_START, PCB_LAYER_ID_COUNT - 1 ) );
+
+        const bool eitherHole = isHole( aA ) || isHole( aB );
+        const bool copperPair = isCopper( aA ) && ( !aB || isCopper( aB ) ) && !sameNet && !freePad;
+
+        for( int layer = layers.Start(); layer <= layers.End(); ++layer )
         {
-            if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_TO_HOLE, aA, aB, layer, &constraint ) )
+            if( bothDrilledHoles )
             {
-                if( constraint.m_Value.Min() > rv )
-                    rv = constraint.m_Value.Min();
+                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_TO_HOLE, aA, aB, layer, &constraint ) )
+                {
+                    if( constraint.m_Value.Min() > rv )
+                        rv = constraint.m_Value.Min();
+                }
             }
-        }
-        else if( isHole( aA ) || isHole( aB ) )
-        {
-            if( !sameNet )
+            else if( eitherHole && !sameNet )
             {
                 if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_CLEARANCE, aA, aB, layer, &constraint ) )
                 {
@@ -1037,12 +1049,9 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
                         rv = constraint.m_Value.Min();
                 }
             }
-        }
 
-        // No 'else'; plated holes get both HOLE_CLEARANCE and CLEARANCE
-        if( isCopper( aA ) && ( !aB || isCopper( aB ) ) && !sameNet && !freePad )
-        {
-            if( !sameNet && !freePad )
+            // No 'else'; plated holes get both HOLE_CLEARANCE and CLEARANCE
+            if( copperPair )
             {
                 if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_CLEARANCE, aA, aB, layer, &constraint ) )
                 {
@@ -1050,37 +1059,40 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
                         rv = constraint.m_Value.Min();
                 }
             }
-        }
 
-        if( isEdge( aA ) || isEdge( aB ) )
-        {
-            if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_EDGE_CLEARANCE, aA, aB, layer, &constraint ) )
+            if( eitherEdge )
             {
-                if( constraint.m_Value.Min() > rv )
-                    rv = constraint.m_Value.Min();
+                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_EDGE_CLEARANCE, aA, aB, layer, &constraint ) )
+                {
+                    if( constraint.m_Value.Min() > rv )
+                        rv = constraint.m_Value.Min();
+                }
+            }
+
+            // Physical clearances are net-blind: only query when the board actually defines physical rules.
+            if( hasPhysical )
+            {
+                if( eitherHole )
+                {
+                    if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_HOLE_CLEARANCE, aA, aB, layer, &constraint ) )
+                    {
+                        if( constraint.m_Value.Min() > rv )
+                            rv = constraint.m_Value.Min();
+                    }
+                }
+
+                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_CLEARANCE, aA, aB, layer, &constraint ) )
+                {
+                    if( constraint.m_Value.Min() > rv )
+                        rv = constraint.m_Value.Min();
+                }
             }
         }
 
-        // Physical clearances are net-blind: a physical_clearance rule applies regardless
-        if( isHole( aA ) || isHole( aB ) )
-        {
-            if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_HOLE_CLEARANCE, aA, aB, layer, &constraint ) )
-            {
-                if( constraint.m_Value.Min() > rv )
-                    rv = constraint.m_Value.Min();
-            }
-        }
-
-        if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_CLEARANCE, aA, aB, layer, &constraint ) )
-        {
-            if( constraint.m_Value.Min() > rv )
-                rv = constraint.m_Value.Min();
-        }
+        // Same-net pairs short-circuit clearance unless a physical_clearance rule gave a positive value
+        if( ( sameNet || freePad ) && rv == 0 )
+            rv = -1;
     }
-
-    // Same-net pairs short-circuit clearance unless a physical_clearance rule gave a positive value
-    if( ( sameNet || freePad ) && rv == 0 )
-        rv = -1;
 
     if( aUseClearanceEpsilon && rv > 0 )
         rv = std::max( 0, rv - m_clearanceEpsilon );
@@ -2462,6 +2474,16 @@ void PNS_KICAD_IFACE_BASE::SyncWorld( PNS::NODE *aWorld )
     int worstClearance = m_board->GetMaxClearanceValue();
 
     m_world = aWorld;
+
+    {
+        size_t estimatedItems = m_board->Tracks().size() + m_board->Zones().size() + m_board->Drawings().size();
+
+        for( const FOOTPRINT* fp : m_board->Footprints() )
+            estimatedItems += fp->Pads().size();
+
+        if( estimatedItems > 0 )
+            aWorld->Reserve( estimatedItems );
+    }
 
     for( BOARD_ITEM* gitem : m_board->Drawings() )
     {
