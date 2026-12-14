@@ -841,7 +841,7 @@ void MB_SCH_FRAME::OnAddConnection( wxCommandEvent& )
     for( size_t i = 0; i < m_schematic.modules.size(); ++i )
     {
         const auto& m = m_schematic.modules[i];
-        const wxString label = wxString::FromUTF8( m.id + " — " + m.name );
+        const wxString label = wxString::FromUTF8( m.title.empty() ? m.id : ( m.id + " — " + m.title ) );
         fromModChoice->Append( label );
         toModChoice->Append( label );
         if( m.id == m_selectedModuleId )

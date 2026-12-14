@@ -811,4 +811,231 @@ BOOST_FIXTURE_TEST_CASE( RectangleInteriorDoesNotCaptureCursor, PCB_SNAP_FIXTURE
 }
 
 
+namespace
+{
+/// Two off-grid pads to brush over, and a segment far from both to carry around
+struct SMART_GUIDE_FIXTURE : PCB_SNAP_FIXTURE
+{
+    const VECTOR2I first{ 2300000, 2300000 };
+    const VECTOR2I second{ 10300000, 5300000 };
+    PCB_SHAPE*     moving = nullptr;
+    int            nudge = 0;
+
+    SMART_GUIDE_FIXTURE()
+    {
+        AddFootprintPads( { first } );
+        AddFootprintPads( { second } );
+        moving = AddSegment( { 30 * MM, 40 * MM }, { 31 * MM, 40 * MM } );
+        view.SetViewport( BOX2D( { 0, 0 }, { 50 * MM, 50 * MM } ) );
+
+        // Well inside the default snap distance, and far less than the grid pitch
+        nudge = KiROUND( view.ToWorld( 3 ) );
+        BOOST_REQUIRE_GT( nudge, 0 );
+        BOOST_REQUIRE_LT( nudge, MM / 4 );
+
+        // The dwell is wall-clock time, which a test must not wait on
+        helper->SmartGuides().SetDwell( SNAP_SMART_GUIDES::CLOCK::duration::zero() );
+    }
+
+    SNAP_RESULT DragTo( const VECTOR2I& aCursor )
+    {
+        return helper->ResolveSnap( aCursor, LSET( { F_SilkS } ), GRID_CURRENT, { moving }, moving->GetStart() );
+    }
+
+    void BrushBothPads()
+    {
+        DragTo( first );
+        DragTo( second );
+    }
+
+    static bool Accepted( const SNAP_RESULT& aResult, SNAP_ID_KIND aKind )
+    {
+        return std::any_of( aResult.accepted.begin(), aResult.accepted.end(),
+                            [&]( const SNAP_STABLE_ID& aId )
+                            {
+                                return aId.kind == aKind;
+                            } );
+    }
+
+    static bool AnySmartGuide( const SNAP_RESULT& aResult )
+    {
+        return std::any_of( aResult.accepted.begin(), aResult.accepted.end(), SNAP_SMART_GUIDES::IsSmartGuide );
+    }
+};
+} // namespace
+
+
+BOOST_FIXTURE_TEST_CASE( SmartGuidesNeedTheCallerToAskForThem, SMART_GUIDE_FIXTURE )
+{
+    BOOST_REQUIRE( settings.m_SnapInference.smartGuides );
+
+    BrushBothPads();
+    SNAP_RESULT result = DragTo( { first.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( helper->SmartGuides().References().empty() );
+    BOOST_CHECK( !AnySmartGuide( result ) );
+    BOOST_CHECK( !helper->SnapManager().GetViewItem().HasInference() );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( SmartGuidesHonourThePreference, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    settings.m_SnapInference.smartGuides = false;
+
+    BrushBothPads();
+    SNAP_RESULT result = DragTo( { first.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( helper->SmartGuides().References().empty() );
+    BOOST_CHECK( !AnySmartGuide( result ) );
+    BOOST_CHECK( !helper->SnapManager().GetViewItem().HasInference() );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( BrushedPadsOfferGuidesFarFromThemselves, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BrushBothPads();
+
+    const std::vector<SNAP_SMART_GUIDE_REFERENCE>& references = helper->SmartGuides().References();
+
+    BOOST_REQUIRE_EQUAL( references.size(), 2u );
+    BOOST_CHECK_EQUAL( references[0].position, second );
+    BOOST_CHECK_EQUAL( references[1].position, first );
+
+    // Nearly 28 mm below the first pad, where nothing else could explain an off-grid x
+    SNAP_RESULT vertical = DragTo( { first.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( Accepted( vertical, SNAP_ID_KIND::SMART_GUIDE_X ) );
+    BOOST_CHECK_EQUAL( vertical.position.x, first.x );
+
+    // The same pad's horizontal, far to its right
+    SNAP_RESULT horizontal = DragTo( { 40 * MM, first.y - nudge } );
+
+    BOOST_CHECK( Accepted( horizontal, SNAP_ID_KIND::SMART_GUIDE_Y ) );
+    BOOST_CHECK_EQUAL( horizontal.position.y, first.y );
+
+    // Where one pad's vertical crosses the other's horizontal, both hold at once
+    SNAP_RESULT crossing = DragTo( { first.x - nudge, second.y + nudge } );
+
+    BOOST_CHECK( Accepted( crossing, SNAP_ID_KIND::SMART_GUIDE_X ) );
+    BOOST_CHECK( Accepted( crossing, SNAP_ID_KIND::SMART_GUIDE_Y ) );
+    BOOST_CHECK_EQUAL( crossing.position, VECTOR2I( first.x, second.y ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( BrushedPadsOfferTheirMidpoint, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BrushBothPads();
+
+    const VECTOR2I midpoint = SNAP_SMART_GUIDES::Midpoint( first, second );
+
+    SNAP_RESULT vertical = DragTo( { midpoint.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( Accepted( vertical, SNAP_ID_KIND::SMART_MIDPOINT_X ) );
+    BOOST_CHECK_EQUAL( vertical.position.x, midpoint.x );
+
+    SNAP_RESULT both = DragTo( { midpoint.x - nudge, midpoint.y + nudge } );
+
+    BOOST_CHECK( Accepted( both, SNAP_ID_KIND::SMART_MIDPOINT_X ) );
+    BOOST_CHECK( Accepted( both, SNAP_ID_KIND::SMART_MIDPOINT_Y ) );
+    BOOST_CHECK_EQUAL( both.position, midpoint );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( SmartGuideOverlayShowsReferencesAndTheActiveGuide, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BrushBothPads();
+
+    const KIGFX::CONSTRUCTION_GEOM& overlay = helper->SnapManager().GetViewItem();
+
+    // Away from every guide: the references are marked, nothing else is drawn
+    DragTo( { 20 * MM + nudge * 20, 20 * MM + nudge * 20 } );
+    BOOST_CHECK_EQUAL( overlay.InferenceReferences().size(), 2u );
+    BOOST_CHECK( overlay.InferenceGuides().empty() );
+
+    // On a guide: one dashed line along x = first.x, reaching from the pad to the moving item
+    DragTo( { first.x + nudge, 30 * MM } );
+    BOOST_REQUIRE_EQUAL( overlay.InferenceGuides().size(), 1u );
+
+    const SEG& guide = overlay.InferenceGuides().front().Segment;
+
+    BOOST_CHECK( !overlay.InferenceGuides().front().Span );
+    BOOST_CHECK_EQUAL( guide.A.x, first.x );
+    BOOST_CHECK_EQUAL( guide.B.x, first.x );
+    BOOST_CHECK_LE( std::min( guide.A.y, guide.B.y ), first.y );
+    BOOST_CHECK_GE( std::max( guide.A.y, guide.B.y ), 30 * MM );
+
+    // On a midpoint guide the span between the two pads is drawn as well
+    const VECTOR2I midpoint = SNAP_SMART_GUIDES::Midpoint( first, second );
+
+    DragTo( { midpoint.x + nudge, 30 * MM } );
+    BOOST_CHECK( std::any_of( overlay.InferenceGuides().begin(), overlay.InferenceGuides().end(),
+                              []( const KIGFX::CONSTRUCTION_GEOM::INFERENCE_GUIDE& aGuide )
+                              {
+                                  return aGuide.Span;
+                              } ) );
+
+    helper->ClearSnapFeedback();
+    BOOST_CHECK( !overlay.HasInference() );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( SuspendingSnapHidesGuidesButKeepsReferences, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BrushBothPads();
+
+    // What holding Shift does during a move
+    helper->SetSnap( false );
+
+    SNAP_RESULT suspended = DragTo( { first.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( !AnySmartGuide( suspended ) );
+    BOOST_CHECK( !helper->SnapManager().GetViewItem().HasInference() );
+    BOOST_CHECK_EQUAL( helper->SmartGuides().References().size(), 2u );
+
+    helper->SetSnap( true );
+
+    SNAP_RESULT resumed = DragTo( { first.x + nudge, 30 * MM } );
+
+    BOOST_CHECK( Accepted( resumed, SNAP_ID_KIND::SMART_GUIDE_X ) );
+    BOOST_CHECK_EQUAL( resumed.position.x, first.x );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( SmartGuideToleranceFollowsThePreference, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BrushBothPads();
+
+    // 12 px from the guide: outside the tightest setting, inside the loosest
+    const VECTOR2I cursor( first.x + KiROUND( view.ToWorld( 12 ) ), 30 * MM );
+
+    settings.m_SnapInference.smartGuideTolerance = SNAP_SMART_GUIDE_TOLERANCE_MIN;
+    BOOST_CHECK( !AnySmartGuide( DragTo( cursor ) ) );
+
+    settings.m_SnapInference.smartGuideTolerance = SNAP_SMART_GUIDE_TOLERANCE_MAX;
+
+    SNAP_RESULT loose = DragTo( cursor );
+
+    BOOST_CHECK( Accepted( loose, SNAP_ID_KIND::SMART_GUIDE_X ) );
+    BOOST_CHECK_EQUAL( loose.position.x, first.x );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TheMovingItemsOwnPointsAreNotAcquired, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+
+    // Resting on the carried segment's own end must not make it a reference for itself
+    DragTo( moving->GetStart() );
+    DragTo( moving->GetEnd() );
+
+    BOOST_CHECK( helper->SmartGuides().References().empty() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

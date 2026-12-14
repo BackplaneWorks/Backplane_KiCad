@@ -679,8 +679,10 @@ void APPEARANCE_CONTROLS::createControls()
     wxFont   infoFont = KIUI::GetInfoFont( this );
 
     // Instant Focus Mode & Live Dimming strip at top of Layers tab
+    auto* focusOuter = new wxBoxSizer( wxVERTICAL );
+    auto* dimRow = new wxBoxSizer( wxHORIZONTAL );
+
     {
-        auto* focusOuter = new wxBoxSizer( wxVERTICAL );
         auto* focusBtns  = new wxBoxSizer( wxHORIZONTAL );
 
         hotkey = PCB_ACTIONS::highContrastModeCycle.GetHotKey();
@@ -705,7 +707,6 @@ void APPEARANCE_CONTROLS::createControls()
 
         focusOuter->Add( focusBtns, 0, wxEXPAND | wxBOTTOM, FromDIP( 2 ) );
 
-        auto* dimRow = new wxBoxSizer( wxHORIZONTAL );
         auto* dimLbl = new wxStaticText( m_panelLayers, wxID_ANY, _( "Dim:" ) );
         dimLbl->SetFont( infoFont );
         dimLbl->SetToolTip( _( "Inactive layer dimming intensity (drags live)" ) );
@@ -829,6 +830,8 @@ void APPEARANCE_CONTROLS::createControls()
 
     // Structure is a companion-model presentation section.  Keep it beside
     // native layers instead of manufacturing pseudo PCB layers for it.
+    wxButton* shortcut = nullptr;
+
     if( !m_isFpEditor )
     {
         auto* structurePage = new wxScrolledWindow( m_notebook, wxID_ANY );
@@ -878,11 +881,33 @@ void APPEARANCE_CONTROLS::createControls()
         structurePageSizer->Add( help, 0, wxEXPAND | wxALL, 8 );
         const size_t structureTab = m_notebook->GetPageCount();
         m_notebook->AddPage( structurePage, _( "Structure" ) );
-        auto* shortcut = new wxButton( m_panelLayers, wxID_ANY, _( "Rigid-flex tools…" ) );
+        shortcut = new wxButton( m_panelLayers, wxID_ANY, _( "Rigid-flex tools…" ) );
         shortcut->Bind( wxEVT_BUTTON, [this, structureTab]( wxCommandEvent& )
         { m_notebook->SetSelection( structureTab ); } );
         m_panelLayersSizer->Add( shortcut, 0, wxEXPAND | wxALL, 5 );
     }
+
+    // On short docks the fixed rows can consume the entire scrollable layer list.
+    // Structure and contrast remain accessible via their tab and display options.
+    m_panelLayers->Bind( wxEVT_SIZE, [this, shortcut, focusOuter, dimRow]( wxSizeEvent& aEvent )
+    {
+        const int height = m_panelLayers->GetClientSize().y;
+        const int available = height - m_paneLayerDisplayOptions->GetBestSize().y;
+        const bool showFocus = available >= FromDIP( 90 );
+        const bool showDim = available >= FromDIP( 130 );
+        const bool showShortcut = available >= FromDIP( 190 );
+
+        if( m_btnFocusNormal->IsShown() != showFocus )
+            focusOuter->ShowItems( showFocus );
+
+        if( m_dimSlider->IsShown() != showDim )
+            dimRow->ShowItems( showDim );
+
+        if( shortcut && shortcut->IsShown() != showShortcut )
+            shortcut->Show( showShortcut );
+
+        aEvent.Skip();
+    } );
 
     // Create net display options
 
@@ -2073,7 +2098,7 @@ void APPEARANCE_CONTROLS::buildPresetStrip()
             wxEVT_BUTTON, [this]( wxCommandEvent& )
             {
                 passOnFocus();
-                m_frame->GetToolManager()->PostAction( PCB_ACTIONS::selectLayerPair );
+                m_frame->GetToolManager()->RunAction( PCB_ACTIONS::selectLayerPair );
             } );
 
     for( size_t i = 0; i < 3; ++i )
