@@ -305,6 +305,63 @@ BOOST_AUTO_TEST_CASE( StackPresetCutToTheSpan )
 }
 
 
+BOOST_AUTO_TEST_CASE( ExplicitViaCommandsTypeByWhereTheViaEnds )
+{
+    // The blind/buried command between inner layers places a buried via, either way round
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In1_Cu, In3_Cu, 6 ) == VIATYPE::BURIED );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In3_Cu, In1_Cu, 6 ) == VIATYPE::BURIED );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In2_Cu, In3_Cu, 6 ) == VIATYPE::BURIED );
+
+    // From an outer layer it is blind. B_Cu is the last layer of the stack though its id
+    // comes before In1_Cu.
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, F_Cu, In2_Cu, 6 ) == VIATYPE::BLIND );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In2_Cu, F_Cu, 6 ) == VIATYPE::BLIND );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, B_Cu, In3_Cu, 6 ) == VIATYPE::BLIND );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In3_Cu, B_Cu, 6 ) == VIATYPE::BLIND );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BURIED, In4_Cu, B_Cu, 6 ) == VIATYPE::BLIND );
+
+    // Over the whole stack every via is a through via
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, F_Cu, B_Cu, 6 ) == VIATYPE::THROUGH );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::MICROVIA, B_Cu, F_Cu, 2 ) == VIATYPE::THROUGH );
+
+    // What was asked for otherwise stands
+    BOOST_CHECK( ExplicitViaType( VIATYPE::MICROVIA, F_Cu, In1_Cu, 6 ) == VIATYPE::MICROVIA );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::MICROVIA, In2_Cu, In3_Cu, 6 ) == VIATYPE::MICROVIA );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::THROUGH, In1_Cu, In2_Cu, 6 ) == VIATYPE::THROUGH );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, F_Cu, In4_Cu, 4 ) == VIATYPE::BLIND );
+    BOOST_CHECK( ExplicitViaType( VIATYPE::BLIND, In1_Cu, In1_Cu, 6 ) == VIATYPE::BLIND );
+}
+
+
+BOOST_AUTO_TEST_CASE( MicroviaStepsOneLayerTowardThePair )
+{
+    // The default F/B pair: one layer in from whichever side the track is on
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_Cu, F_Cu, B_Cu, 6 ), (int) In1_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( B_Cu, F_Cu, B_Cu, 6 ), (int) In4_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( B_Cu, F_Cu, B_Cu, 4 ), (int) In2_Cu );
+
+    // The pair given bottom first
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( B_Cu, B_Cu, F_Cu, 6 ), (int) In4_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_Cu, B_Cu, F_Cu, 6 ), (int) In1_Cu );
+
+    // An adjacent pair is the pair itself
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( In1_Cu, F_Cu, In1_Cu, 6 ), (int) F_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( In4_Cu, In4_Cu, B_Cu, 6 ), (int) B_Cu );
+
+    // From a layer outside the pair, toward the pair's top
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( In2_Cu, F_Cu, B_Cu, 6 ), (int) In1_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( In1_Cu, In3_Cu, B_Cu, 6 ), (int) In2_Cu );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( B_Cu, In1_Cu, In2_Cu, 6 ), (int) In4_Cu );
+
+    // On a two layer board the only step is across it
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_Cu, F_Cu, B_Cu, 2 ), (int) B_Cu );
+
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_Cu, F_Cu, F_Cu, 6 ), (int) UNDEFINED_LAYER );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_SilkS, F_Cu, B_Cu, 6 ), (int) UNDEFINED_LAYER );
+    BOOST_CHECK_EQUAL( (int) MicroviaTargetLayer( F_Cu, F_Cu, In4_Cu, 4 ), (int) UNDEFINED_LAYER );
+}
+
+
 BOOST_AUTO_TEST_CASE( RegionCopperFollowsTheSubStack )
 {
     BOARD board;

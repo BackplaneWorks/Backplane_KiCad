@@ -111,6 +111,22 @@ HDI_VIA_SPAN ViaSpanForLayerChange( VIA_SPAN_MODE aMode, const std::vector<HDI_V
 std::optional<VIA_STACK_PRESET> StackPresetForSpan( const BOARD& aBoard, const HDI_VIA_SPAN& aSpan );
 
 /**
+ * The type of a via placed by one of the explicit via commands between two layers. A via over
+ * the whole stack is a through via; a blind or buried via is buried when both its layers are
+ * inner layers and blind otherwise. Anything else, and layers not in the stack, keep
+ * @a aRequested.
+ */
+VIATYPE ExplicitViaType( VIATYPE aRequested, PCB_LAYER_ID aStart, PCB_LAYER_ID aEnd, int aCopperCount );
+
+/**
+ * The layer a microvia placed from @a aCurrent goes to when none is named: the next layer
+ * toward the other side of the routing layer pair (toward @a aPairTop from a layer not in the
+ * pair), since a microvia joins adjacent layers. UNDEFINED_LAYER when there is no such layer.
+ */
+PCB_LAYER_ID MicroviaTargetLayer( PCB_LAYER_ID aCurrent, PCB_LAYER_ID aPairTop, PCB_LAYER_ID aPairBottom,
+                                  int aCopperCount );
+
+/**
  * The copper layers present at a point: those of the rigid-flex region there, or every
  * enabled copper layer on a board with no physical structure or outside all its regions.
  */

@@ -320,6 +320,40 @@ std::optional<VIA_STACK_PRESET> StackPresetForSpan( const BOARD& aBoard, const H
 }
 
 
+VIATYPE ExplicitViaType( VIATYPE aRequested, PCB_LAYER_ID aStart, PCB_LAYER_ID aEnd, int aCopperCount )
+{
+    const int start = ViaSpanStackIndex( aStart, aCopperCount );
+    const int end = ViaSpanStackIndex( aEnd, aCopperCount );
+
+    if( aRequested == VIATYPE::THROUGH || start < 0 || end < 0 || start == end )
+        return aRequested;
+
+    const int top = std::min( start, end );
+    const int bottom = std::max( start, end );
+
+    if( top == 0 && bottom == aCopperCount - 1 )
+        return VIATYPE::THROUGH;
+
+    if( aRequested == VIATYPE::BLIND || aRequested == VIATYPE::BURIED )
+        return ( top > 0 && bottom < aCopperCount - 1 ) ? VIATYPE::BURIED : VIATYPE::BLIND;
+
+    return aRequested;
+}
+
+
+PCB_LAYER_ID MicroviaTargetLayer( PCB_LAYER_ID aCurrent, PCB_LAYER_ID aPairTop, PCB_LAYER_ID aPairBottom,
+                                  int aCopperCount )
+{
+    const int current = ViaSpanStackIndex( aCurrent, aCopperCount );
+    const int toward = ViaSpanStackIndex( aCurrent == aPairTop ? aPairBottom : aPairTop, aCopperCount );
+
+    if( current < 0 || toward < 0 || current == toward )
+        return UNDEFINED_LAYER;
+
+    return ViaSpanStackLayer( current + ( toward > current ? 1 : -1 ), aCopperCount );
+}
+
+
 LSET RegionCopperLayers( const BOARD& aBoard, const VECTOR2I& aPoint )
 {
     const LSET             enabled = LSET::AllCuMask( aBoard.GetCopperLayerCount() );

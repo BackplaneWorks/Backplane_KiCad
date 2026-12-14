@@ -1829,7 +1829,16 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
         }
         else
         {
-            if( currentLayer == pairTop || currentLayer == pairBottom )
+            if( viaType == VIATYPE::MICROVIA )
+            {
+                // A microvia joins adjacent layers: step one layer toward the other side of
+                // the layer pair instead of running a microvia through the whole pair
+                targetLayer = MicroviaTargetLayer( currentLayer, pairTop, pairBottom, bds.GetCopperLayerCount() );
+
+                if( targetLayer == UNDEFINED_LAYER )
+                    targetLayer = currentLayer;
+            }
+            else if( currentLayer == pairTop || currentLayer == pairBottom )
             {
                 // the current layer is on the defined layer pair,
                 // swap to the other side
@@ -1853,6 +1862,10 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
             }
         }
     }
+
+    // A blind/buried via is typed by where it ends: buried between inner layers, a through
+    // via over the whole stack
+    viaType = ExplicitViaType( viaType, currentLayer, targetLayer, bds.GetCopperLayerCount() );
 
     // The layers the via runs between. A span picked for a layer change may reach further
     // than the two layers of the change.
