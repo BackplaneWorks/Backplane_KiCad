@@ -2507,6 +2507,22 @@ int PCB_CONTROL::SnapMode( const TOOL_EVENT& aEvent )
 }
 
 
+int PCB_CONTROL::ToggleSmartGuides( const TOOL_EVENT& aEvent )
+{
+    SNAP_INFERENCE_SETTINGS& settings = m_isFootprintEditor ? m_frame->GetFootprintEditorSettings()->m_SnapInference
+                                                            : m_frame->GetPcbNewSettings()->m_SnapInference;
+
+    settings.smartGuides = !settings.smartGuides;
+
+    // A move in progress reads the setting on its next resolve; make that happen now so the
+    // guides appear or vanish under the cursor rather than on the next mouse motion.
+    m_toolMgr->PostAction( ACTIONS::refreshPreview );
+    m_frame->GetCanvas()->Refresh();
+
+    return 0;
+}
+
+
 int PCB_CONTROL::SnapModeFeedback( const TOOL_EVENT& aEvent )
 {
     if( !Pgm().GetCommonSettings()->m_Input.hotkey_feedback )
@@ -3644,6 +3660,7 @@ void PCB_CONTROL::setTransitions()
     Go( &PCB_CONTROL::SnapMode,             PCB_ACTIONS::magneticSnapAllLayers.MakeEvent() );
     Go( &PCB_CONTROL::SnapMode,             PCB_ACTIONS::magneticSnapToggle.MakeEvent() );
     Go( &PCB_CONTROL::SnapModeFeedback,     PCB_EVENTS::SnappingModeChangedByKeyEvent() );
+    Go( &PCB_CONTROL::ToggleSmartGuides,    PCB_ACTIONS::smartGuidesToggle.MakeEvent() );
 
     // Miscellaneous
     Go( &PCB_CONTROL::InteractiveDelete,       ACTIONS::deleteTool.MakeEvent() );

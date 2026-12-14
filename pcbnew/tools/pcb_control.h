@@ -103,6 +103,7 @@ public:
     // Snapping control
     int SnapMode( const TOOL_EVENT& aEvent );
     int SnapModeFeedback( const TOOL_EVENT& aEvent );
+    int ToggleSmartGuides( const TOOL_EVENT& aEvent );
 
     // Miscellaneous
     int InteractiveDelete( const TOOL_EVENT& aEvent );

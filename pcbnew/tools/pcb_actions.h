@@ -314,6 +314,9 @@ public:
     static TOOL_ACTION magneticSnapAllLayers;
     static TOOL_ACTION magneticSnapToggle;
 
+    /// Turn the smart alignment guides shown while moving items on or off
+    static TOOL_ACTION smartGuidesToggle;
+
     // Push and Shove Router Tool
 
     /// Activation of the Push and Shove router

@@ -22,6 +22,9 @@
 #include <config_map.h>
 #include <dialogs/panel_snapping.h>
 
+#include <wx/spinctrl.h>
+#include <wx/stattext.h>
+
 
 std::vector<MAGNETIC_OPTIONS> MagneticSnapOptions( bool aRouting )
 {
@@ -113,6 +116,39 @@ PANEL_SNAPPING::PANEL_SNAPPING( wxWindow* aParent, FRAME_T aFrameType, KIGFX::GR
     m_trackSnapLabel->Show( m_routing );
     m_trackSnapChoice->Show( m_routing );
 
+    if( m_inference && m_magnetics )
+    {
+        m_snapSmartGuides = new wxCheckBox( this, wxID_ANY, _( "Smart alignment guides while moving" ) );
+        m_snapSmartGuides->SetToolTip( _( "While moving items, brush the cursor over a pad, via, footprint or "
+                                          "shape to pick it up as a reference. Guides then appear through the "
+                                          "last three references, and through the midpoint of each pair. Hold "
+                                          "Shift to move freely." ) );
+        m_sizerSnapInference->Add( m_snapSmartGuides, 0, wxTOP | wxRIGHT | wxLEFT, 5 );
+
+        wxBoxSizer*   toleranceSizer = new wxBoxSizer( wxHORIZONTAL );
+        wxStaticText* toleranceLabel = new wxStaticText( this, wxID_ANY, _( "Smart guide snap distance:" ) );
+        wxStaticText* toleranceUnits = new wxStaticText( this, wxID_ANY, _( "pixels" ) );
+
+        m_smartGuideTolerance = new wxSpinCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                                wxSP_ARROW_KEYS, SNAP_SMART_GUIDE_TOLERANCE_MIN,
+                                                SNAP_SMART_GUIDE_TOLERANCE_MAX,
+                                                SNAP_INFERENCE_SETTINGS().smartGuideTolerance );
+        m_smartGuideTolerance->SetToolTip( _( "How close the moving item has to come to a smart guide before it "
+                                              "snaps to it" ) );
+
+        toleranceSizer->Add( toleranceLabel, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 24 );
+        toleranceSizer->Add( m_smartGuideTolerance, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5 );
+        toleranceSizer->Add( toleranceUnits, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5 );
+        m_sizerSnapInference->Add( toleranceSizer, 0, wxTOP | wxRIGHT | wxLEFT, 5 );
+
+        m_snapSmartGuides->Bind( wxEVT_CHECKBOX,
+                                 [this]( wxCommandEvent& aEvent )
+                                 {
+                                     m_smartGuideTolerance->Enable( m_snapSmartGuides->GetValue() );
+                                     aEvent.Skip();
+                                 } );
+    }
+
     m_snapInferenceLabel->Show( m_inference != nullptr );
     m_snapInferenceLine->Show( m_inference != nullptr );
     m_sizerSnapInference->ShowItems( m_inference != nullptr );
@@ -145,6 +181,13 @@ void PANEL_SNAPPING::load( const VALUES& aValues )
         m_snapConstructionExtensions->SetValue( aValues.inference.constructionExtensions );
         m_snapTangentNormal->SetValue( aValues.inference.tangentNormal );
         m_snapAlignmentDistribution->SetValue( aValues.inference.alignmentDistribution );
+
+        if( m_snapSmartGuides )
+        {
+            m_snapSmartGuides->SetValue( aValues.inference.smartGuides );
+            m_smartGuideTolerance->SetValue( aValues.inference.smartGuideTolerance );
+            m_smartGuideTolerance->Enable( aValues.inference.smartGuides );
+        }
     }
 }
 
@@ -188,6 +231,12 @@ bool PANEL_SNAPPING::TransferDataFromWindow()
         m_inference->constructionExtensions = m_snapConstructionExtensions->GetValue();
         m_inference->tangentNormal = m_snapTangentNormal->GetValue();
         m_inference->alignmentDistribution = m_snapAlignmentDistribution->GetValue();
+
+        if( m_snapSmartGuides )
+        {
+            m_inference->smartGuides = m_snapSmartGuides->GetValue();
+            m_inference->smartGuideTolerance = m_smartGuideTolerance->GetValue();
+        }
     }
 
     return true;

@@ -26,7 +26,17 @@ struct SNAP_INFERENCE_SETTINGS
     bool constructionExtensions = true;
     bool tangentNormal = false;
     bool alignmentDistribution = false;
+
+    /// Guides through the points the cursor was brushed over during a drag, and through the
+    /// midpoint of each pair of them.  Board and footprint editors only.
+    bool smartGuides = true;
+
+    /// How close, in screen pixels, the moving object has to come to a smart guide to snap to it.
+    int smartGuideTolerance = 10;
 };
+
+constexpr int SNAP_SMART_GUIDE_TOLERANCE_MIN = 2;
+constexpr int SNAP_SMART_GUIDE_TOLERANCE_MAX = 40;
 
 
 enum class MAGNETIC_OPTIONS
