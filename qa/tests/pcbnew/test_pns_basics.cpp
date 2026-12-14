@@ -1809,28 +1809,6 @@ BOOST_FIXTURE_TEST_CASE( PNSDragArcRejectsNear180, PNS_TEST_FIXTURE )
 }
 
 
-static PNS::SEGMENT* makeTestTrack( const VECTOR2I& aStart, const VECTOR2I& aEnd, PNS::NET_HANDLE aNet )
-{
-    PNS::SEGMENT* track = new PNS::SEGMENT( SEG( aStart, aEnd ), aNet );
-
-    track->SetWidth( 250000 );
-    track->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
-
-    return track;
-}
-
-
-static std::unique_ptr<PNS::NODE> makeTestWorld( PNS::RULE_RESOLVER* aResolver )
-{
-    std::unique_ptr<PNS::NODE> world( new PNS::NODE );
-
-    world->SetMaxClearance( 10000000 );
-    world->SetRuleResolver( aResolver );
-
-    return world;
-}
-
-
 // In walkaround mode a drag that cannot be solved at the cursor, here because the dragged track
 // end lands inside another net's clearance, must leave the track at the closest point that can be
 // solved instead of throwing the drag away and showing the original track again.
