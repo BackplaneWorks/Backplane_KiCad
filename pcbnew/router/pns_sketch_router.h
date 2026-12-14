@@ -194,6 +194,7 @@ struct SKETCH_ROUTER_STATS
     int              m_narrowed = 0;      ///< Connections routed narrower than their net asks
     int              m_passes = 0;
     long long        m_length = 0;
+    int              m_directLanes = 0;  ///< Lanes committed without grid search across all passes
     long long        m_expansions = 0;
     long long        m_collisionChecks = 0;
     double           m_elapsedMs = 0.0;
