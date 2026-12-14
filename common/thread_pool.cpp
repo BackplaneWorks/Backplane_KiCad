@@ -21,6 +21,12 @@
 #include <pgm_base.h>
 #include <thread_pool.h>
 
+#include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <mutex>
+
 static thread_pool* tp = nullptr;
 static bool         tp_owned = false;  // True if we created the thread pool ourselves
 
@@ -44,6 +50,82 @@ thread_pool& GetKiCadThreadPool()
     tp_owned = true;
 
     return *tp;
+}
+
+
+void ParallelForIdle( int aCount, const std::function<void( int )>& aBody )
+{
+    if( aCount <= 0 )
+        return;
+
+    if( aCount == 1 )
+    {
+        aBody( 0 );
+        return;
+    }
+
+    struct STATE
+    {
+        std::atomic<int>                  next{ 0 };
+        std::atomic<int>                  done{ 0 };
+        int                               count = 0;
+        const std::function<void( int )>* body = nullptr;
+        std::exception_ptr                exception;
+        std::mutex                        mutex;
+        std::condition_variable           finished;
+
+        void Work()
+        {
+            for( int idx = next++; idx < count; idx = next++ )
+            {
+                try
+                {
+                    ( *body )( idx );
+                }
+                catch( ... )
+                {
+                    std::lock_guard<std::mutex> lock( mutex );
+                    exception = std::current_exception();
+                }
+
+                if( ++done == count )
+                {
+                    std::lock_guard<std::mutex> lock( mutex );
+                    finished.notify_all();
+                }
+            }
+        }
+    };
+
+    // Shared with the helpers, as one that only gets to run after the caller has left must
+    // still find the counters that tell it so.  The body is only called for an index that was
+    // taken, which the caller waits for.
+    std::shared_ptr<STATE> state = std::make_shared<STATE>();
+
+    state->count = aCount;
+    state->body = &aBody;
+
+    thread_pool& pool = GetKiCadThreadPool();
+    int          helpers = std::min<int>( aCount - 1, pool.get_thread_count() );
+
+    for( int ii = 0; ii < helpers; ++ii )
+    {
+        pool.detach_task(
+                [state]()
+                {
+                    if( state->next < state->count )
+                        state->Work();
+                },
+                BS::pr::high );
+    }
+
+    state->Work();
+
+    std::unique_lock<std::mutex> lock( state->mutex );
+    state->finished.wait( lock, [&]() { return state->done >= state->count; } );
+
+    if( state->exception )
+        std::rethrow_exception( state->exception );
 }
 
 
