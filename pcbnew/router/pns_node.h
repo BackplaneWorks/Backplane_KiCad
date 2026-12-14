@@ -371,6 +371,14 @@ public:
                                   const COLLISION_SEARCH_OPTIONS& aOpts = COLLISION_SEARCH_OPTIONS() );
 
     /**
+     * Query colliding obstacles in a single spatial pass across the union of \a aPriorityOrder,
+     * then compute the nearest obstacle from the highest-priority non-empty kind bucket.
+     */
+    OPT_OBSTACLE NearestObstacleByPriority( const LINE* aLine,
+                                            const COLLISION_SEARCH_OPTIONS& aOpts,
+                                            std::initializer_list<ITEM::PnsKind> aPriorityOrder );
+
+    /**
      * Check if the item collides with anything else in the world, and if found, returns the
      * obstacle.
      *
@@ -633,6 +641,9 @@ private:
 
 private:
     explicit NODE( INDEX* aIndex );
+
+    OPT_OBSTACLE nearestObstacleFromSet( const LINE* aLine, const OBSTACLES& aObstacleSet,
+                                         const COLLISION_SEARCH_OPTIONS& aOpts );
 
     struct DEFAULT_OBSTACLE_VISITOR;
     typedef std::unordered_multimap<JOINT::HASH_TAG, JOINT, JOINT::JOINT_TAG_HASH> JOINT_MAP;

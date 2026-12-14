@@ -291,7 +291,8 @@ private:
 
     int m_optFlagDisableMask;
 
-    int m_defaultPolicy;
+    int  m_defaultPolicy;
+    bool m_hasIgnoredRootLine;
     OPT_BOX2I                   m_affectedArea;
 };
 
