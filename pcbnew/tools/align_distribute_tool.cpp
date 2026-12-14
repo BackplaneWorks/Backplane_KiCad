@@ -20,11 +20,16 @@
  */
 #include "tool/selection.h"
 #include "align_distribute_tool.h"
+#include "hover_picker.h"
 #include "pcb_actions.h"
+#include "pcb_midpoint.h"
 #include "pcb_selection_tool.h"
 
 #include <ratsnest/ratsnest_data.h>
+#include <tool/actions.h>
 #include <tool/tool_manager.h>
+#include <optional>
+#include <set>
 
 #include <board.h>
 #include <board_commit.h>
@@ -32,8 +37,36 @@
 #include <collectors.h>
 #include <bitmaps.h>
 #include <pcb_edit_frame.h>
+#include <pcb_draw_panel_gal.h>
+#include <pcb_group.h>
+#include <kiplatform/ui.h>
+#include <status_popup.h>
 #include <geometry/distribute.h>
 #include <view/view_controls.h>
+
+
+static TOOL_ACTION centerBetweenXY( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.AlignAndDistribute.centerBetweenXY" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( wxTRANSLATE( "Center Between Two Items (XY)" ) )
+        .Tooltip( wxTRANSLATE( "Move the selection to the midpoint of two reference items" ) )
+        .Icon( BITMAPS::align_items ) );
+
+
+static TOOL_ACTION centerBetweenX( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.AlignAndDistribute.centerBetweenX" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( wxTRANSLATE( "Center Between Two Items (X)" ) )
+        .Tooltip( wxTRANSLATE( "Center the selection horizontally between two reference items" ) )
+        .Icon( BITMAPS::align_items ) );
+
+
+static TOOL_ACTION centerBetweenY( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.AlignAndDistribute.centerBetweenY" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( wxTRANSLATE( "Center Between Two Items (Y)" ) )
+        .Tooltip( wxTRANSLATE( "Center the selection vertically between two reference items" ) )
+        .Icon( BITMAPS::align_items ) );
 
 
 ALIGN_DISTRIBUTE_TOOL::ALIGN_DISTRIBUTE_TOOL() :
@@ -80,8 +113,14 @@ bool ALIGN_DISTRIBUTE_TOOL::Init()
     m_placementMenu->AddItem( PCB_ACTIONS::distributeVerticallyCenters, canDistribute );
     m_placementMenu->AddItem( PCB_ACTIONS::distributeVerticallyGaps, canDistribute );
 
+    const auto canCenter = SELECTION_CONDITIONS::MoreThan( 0 );
+    m_placementMenu->AddSeparator( canAlign );
+    m_placementMenu->AddItem( centerBetweenXY, canCenter );
+    m_placementMenu->AddItem( centerBetweenX, canCenter );
+    m_placementMenu->AddItem( centerBetweenY, canCenter );
+
     CONDITIONAL_MENU& selToolMenu = m_selectionTool->GetToolMenu().GetMenu();
-    selToolMenu.AddMenu( m_placementMenu, SELECTION_CONDITIONS::MoreThan( 1 ), 100 );
+    selToolMenu.AddMenu( m_placementMenu, canCenter, 100 );
 
     return true;
 }
@@ -229,6 +268,236 @@ size_t ALIGN_DISTRIBUTE_TOOL::GetSelections( std::vector<std::pair<BOARD_ITEM*, 
     std::sort( aLockedItems.begin(), aLockedItems.end(), aCompare );
 
     return aItemsToAlign.size();
+}
+
+
+int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
+{
+    using PCB_MIDPOINT::AXIS;
+
+    if( !m_frame->ToolStackIsEmpty() )
+        return 0;
+
+    const AXIS axis = aEvent.IsAction( &centerBetweenX ) ? AXIS::X
+                    : aEvent.IsAction( &centerBetweenY ) ? AXIS::Y : AXIS::XY;
+
+    PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+            []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* aTool )
+            {
+                aTool->FilterCollectorForMarkers( aCollector );
+                aTool->FilterCollectorForTableCells( aCollector );
+                aTool->FilterCollectorForLockedItems( aCollector );
+            } );
+
+    if( selection.Empty() )
+        return 0;
+
+    // Keep the selected pads as anchors even when free pad movement is disabled.
+    // Several selected pads on one footprint still move that footprint just once.
+    const bool freePads = m_selectionTool->IsFootprintEditor()
+                          || m_frame->GetPcbNewSettings()->m_AllowFreePads;
+    const bool     hoverSelection = selection.IsHover();
+    std::set<KIID> targets;
+    BOX2I          bounds;
+    VECTOR2I       origin;
+
+    for( EDA_ITEM* selected : selection )
+    {
+        if( !selected->IsBOARD_ITEM() || selected->IsMoving() )
+            return 0;
+
+        BOARD_ITEM* item = static_cast<BOARD_ITEM*>( selected );
+        origin = item->GetCenter();
+        bounds.Merge( getBoundingBox( item ) );
+
+        if( !freePads && item->Type() == PCB_PAD_T && item->GetParentFootprint() )
+            item = item->GetParentFootprint();
+
+        if( item->IsLocked() && !m_frame->GetOverrideLocks() )
+        {
+            m_frame->ShowInfoBarMsg( _( "The footprint to move is locked." ) );
+            return 0;
+        }
+
+        targets.insert( item->m_Uuid );
+    }
+
+    if( selection.GetSize() > 1 )
+        origin = bounds.GetCenter();
+
+    auto moves = [&]( const EDA_ITEM* aItem )
+    {
+        while( aItem )
+        {
+            if( targets.count( aItem->m_Uuid ) )
+                return true;
+
+            EDA_GROUP* group = aItem->GetParentGroup();
+            aItem = group ? group->AsEdaItem() : aItem->GetParent();
+        }
+
+        return false;
+    };
+
+    auto accepts = [&]( BOARD_ITEM& aItem )
+    {
+        return aItem.Type() != PCB_MARKER_T && aItem.Type() != PCB_TABLECELL_T && !moves( &aItem );
+    };
+
+    HOVER_PICKER        hover( m_toolMgr );
+    STATUS_TEXT_POPUP   prompt( m_frame );
+    std::optional<KIID> first;
+    std::optional<KIID> second;
+    auto*               canvas = m_frame->GetCanvas();
+
+    Activate();
+    m_frame->PushTool( aEvent );
+    getViewControls()->ForceCursorPosition( false );
+    canvas->SetCurrentCursor( KICURSOR::BULLSEYE );
+    prompt.SetText( _( "Pick the first reference pad or item." ) );
+    prompt.Move( KIPLATFORM::UI::GetMousePosition() + wxPoint( 20, 20 ) );
+    prompt.Popup();
+    canvas->SetStatusPopup( prompt.GetPanel() );
+
+    while( TOOL_EVENT* evt = Wait() )
+    {
+        if( evt->IsSelectionEvent() || evt->Matches( EVENTS::SelectedItemsModified )
+            || evt->IsUndoRedo() )
+        {
+            evt->SetPassEvent();
+            break;
+        }
+
+        if( evt->IsCancelInteractive() || evt->IsActivate()
+            || evt->IsClick( BUT_RIGHT ) )
+        {
+            break;
+        }
+
+        const bool click = evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick );
+
+        if( !click && !evt->IsMotion() && !evt->IsAction( &ACTIONS::refreshPreview ) )
+        {
+            if( !evt->IsMouseAction() )
+                evt->SetPassEvent();
+
+            continue;
+        }
+
+        prompt.Move( KIPLATFORM::UI::GetMousePosition() + wxPoint( 20, 20 ) );
+        const VECTOR2I pos = getViewControls()->GetMousePosition();
+        BOARD_ITEM* hit = hover.Pick( pos, accepts );
+        // Hierarchy filtering may have promoted a child to its group.
+        if( hit && !accepts( *hit ) )
+            hit = nullptr;
+
+        BOARD_ITEM* ref = first ? m_frame->GetBoard()->ResolveItem( *first, true ) : nullptr;
+
+        if( first && !ref )
+            break;
+
+        std::vector<BOARD_ITEM*> lit;
+
+        if( ref )
+            lit.push_back( ref );
+
+        if( hit && hit != ref )
+            lit.push_back( hit );
+
+        hover.BrightenOnly( lit );
+
+        if( !click || !hit || hit == ref )
+            continue;
+
+        if( !first )
+        {
+            first = hit->m_Uuid;
+            prompt.SetText( _( "Pick the second reference pad or item." ) );
+        }
+        else
+        {
+            second = hit->m_Uuid;
+            break;
+        }
+    }
+
+    hover.ClearBrightening();
+    canvas->SetStatusPopup( nullptr );
+    prompt.Hide();
+    canvas->SetCurrentCursor( KICURSOR::ARROW );
+    m_frame->PopTool( aEvent );
+
+    if( hoverSelection && selection.IsHover() )
+        m_toolMgr->RunAction( ACTIONS::selectionClear );
+
+    if( !second )
+        return 0;
+
+    BOARD*      board = m_frame->GetBoard();
+    BOARD_ITEM* a = board->ResolveItem( *first, true );
+    BOARD_ITEM* b = board->ResolveItem( *second, true );
+
+    if( !a || !b )
+        return 0;
+
+    VECTOR2I delta;
+
+    try
+    {
+        delta = PCB_MIDPOINT::Delta( origin, a->GetCenter(), b->GetCenter(), axis );
+    }
+    catch( const std::overflow_error& )
+    {
+        m_frame->ShowInfoBarMsg( _( "The move exceeds the coordinate range." ) );
+        return 0;
+    }
+
+    if( delta == VECTOR2I( 0, 0 ) )
+        return 0;
+
+    std::vector<BOARD_ITEM*> items;
+
+    for( const KIID& id : targets )
+    {
+        BOARD_ITEM* item = board->ResolveItem( id, true );
+
+        if( !item )
+            return 0;
+
+        if( moves( item->GetParent() )
+            || ( item->GetParentGroup() && moves( item->GetParentGroup()->AsEdaItem() ) ) )
+        {
+            continue;
+        }
+
+        // Check the full moving geometry, including promoted footprints, before
+        // staging any changes. A representable delta can still move an edge off-canvas.
+        const BOX2I box = item->GetBoundingBox();
+
+        if( int64_t( box.GetLeft() ) + delta.x < std::numeric_limits<int>::min()
+            || int64_t( box.GetRight() ) + delta.x > std::numeric_limits<int>::max()
+            || int64_t( box.GetTop() ) + delta.y < std::numeric_limits<int>::min()
+            || int64_t( box.GetBottom() ) + delta.y > std::numeric_limits<int>::max() )
+        {
+            m_frame->ShowInfoBarMsg( _( "The move exceeds the coordinate range." ) );
+            return 0;
+        }
+
+        items.push_back( item );
+    }
+
+    BOARD_COMMIT commit( m_frame );
+
+    for( BOARD_ITEM* item : items )
+    {
+        commit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
+        item->Move( delta );
+    }
+
+    commit.Push( _( "Center Between Two Items" ) );
+    m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
+    canvas->Refresh();
+    return 0;
 }
 
 
@@ -638,6 +907,9 @@ void ALIGN_DISTRIBUTE_TOOL::doDistributeCenters( bool aIsXAxis,
 
 void ALIGN_DISTRIBUTE_TOOL::setTransitions()
 {
+    Go( &ALIGN_DISTRIBUTE_TOOL::CenterBetween,          centerBetweenXY.MakeEvent() );
+    Go( &ALIGN_DISTRIBUTE_TOOL::CenterBetween,          centerBetweenX.MakeEvent() );
+    Go( &ALIGN_DISTRIBUTE_TOOL::CenterBetween,          centerBetweenY.MakeEvent() );
     Go( &ALIGN_DISTRIBUTE_TOOL::AlignTop,               PCB_ACTIONS::alignTop.MakeEvent() );
     Go( &ALIGN_DISTRIBUTE_TOOL::AlignBottom,            PCB_ACTIONS::alignBottom.MakeEvent() );
     Go( &ALIGN_DISTRIBUTE_TOOL::AlignLeft,              PCB_ACTIONS::alignLeft.MakeEvent() );

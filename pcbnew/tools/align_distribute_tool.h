@@ -88,6 +88,8 @@ public:
     /// Set up handlers for various events.
     void setTransitions() override;
 
+    int CenterBetween( const TOOL_EVENT& aEvent );
+
 private:
     /**
      * Populate two vectors with the sorted selection and sorted locked items.
