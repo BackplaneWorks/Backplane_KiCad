@@ -20,6 +20,7 @@
 #include "hdi_via_span.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 
 #include <board.h>
@@ -105,6 +106,10 @@ std::vector<HDI_VIA_SPAN> CollectBoardViaSpans( const BOARD& aBoard )
     const int                 count = aBoard.GetCopperLayerCount();
     std::vector<HDI_VIA_SPAN> spans;
 
+    // A board can contain thousands of copies of the same few spans. Index by
+    // physical endpoints and type, preserving first-seen order for equal spans.
+    std::array<std::array<unsigned, MAX_CU_LAYERS>, MAX_CU_LAYERS> seen{};
+
     auto add =
             [&]( PCB_LAYER_ID aStart, PCB_LAYER_ID aEnd, VIATYPE aType )
             {
@@ -123,8 +128,20 @@ std::vector<HDI_VIA_SPAN> CollectBoardViaSpans( const BOARD& aBoard )
                 if( std::min( start, end ) == 0 && std::max( start, end ) == count - 1 )
                     span.m_Type = VIATYPE::THROUGH;
 
-                if( std::find( spans.begin(), spans.end(), span ) == spans.end() )
-                    spans.push_back( span );
+                const int top = std::min( start, end );
+                const int bottom = std::max( start, end );
+                const unsigned type = static_cast<unsigned>( span.m_Type );
+
+                if( bottom >= MAX_CU_LAYERS || type > static_cast<unsigned>( VIATYPE::THROUGH ) )
+                    return;
+
+                const unsigned bit = 1u << type;
+
+                if( seen[top][bottom] & bit )
+                    return;
+
+                seen[top][bottom] |= bit;
+                spans.push_back( span );
             };
 
     add( F_Cu, B_Cu, VIATYPE::THROUGH );

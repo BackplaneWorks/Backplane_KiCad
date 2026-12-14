@@ -774,13 +774,16 @@ private:
 
         m_matrix = new wxGrid( this, wxID_ANY );
         m_matrix->CreateGrid( count, count );
+        wxGridUpdateLocker batch( m_matrix );
         m_matrix->EnableEditing( false );
         m_matrix->DisableDragGridSize();
         m_matrix->SetDefaultCellAlignment( wxALIGN_CENTER, wxALIGN_CENTER );
         m_matrix->SetRowLabelSize( FromDIP( 104 ) );
         m_matrix->SetDefaultColSize( FromDIP( 66 ), true );
         m_matrix->SetMinSize( FromDIP( wxSize( 420, 60 + 24 * std::min( count, 6 ) ) ) );
-        m_matrix->SetToolTip( _( "Select the first layer by row and the second by column. "
+        m_matrix->GetGridWindow()->SetToolTip(
+                              _( "Select the first layer by row and the second by column. "
+                                 "Double-click to accept the pair. "
                                  "The matrix shows geometry. Routing settings and board rules "
                                  "determine which via is placed." ) );
         section->Add( m_matrix, 1, wxEXPAND );
@@ -879,6 +882,20 @@ private:
             }
 
             aEvent.Skip();
+        } );
+
+        m_matrix->Bind( wxEVT_GRID_CELL_LEFT_DCLICK, [this]( wxGridEvent& aEvent )
+        {
+            if( aEvent.GetRow() < 0 || aEvent.GetCol() < 0 || aEvent.GetRow() == aEvent.GetCol() )
+                return;
+
+            m_dialogPairSettings.SetCurrentLayerPair(
+                    { m_copper[aEvent.GetRow()], m_copper[aEvent.GetCol()] } );
+
+            // Use the ordinary OK path, including validation and transfer of edited presets.
+            wxCommandEvent accept( wxEVT_BUTTON, wxID_OK );
+            accept.SetEventObject( m_sdbSizerOK );
+            wxPostEvent( this, accept );
         } );
 
         m_dialogPairSettings.Bind( PCB_CURRENT_LAYER_PAIR_CHANGED, [this]( wxCommandEvent& aEvent )

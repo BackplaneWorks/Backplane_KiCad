@@ -1865,8 +1865,14 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
     if( layerCommand && spanMode != VIA_SPAN_MODE::THROUGH && m_router->RoutingInProgress() )
     {
-        const HDI_VIA_SPAN span = ViaSpanForLayerChange( spanMode, CollectBoardViaSpans( *brd ), currentLayer,
-                                                         targetLayer, bds.GetCopperLayerCount(), regionLayers );
+        // Smallest span depends only on the requested layers and the local stack.
+        std::vector<HDI_VIA_SPAN> spans;
+
+        if( spanMode == VIA_SPAN_MODE::BOARD_SPANS )
+            spans = CollectBoardViaSpans( *brd );
+
+        const HDI_VIA_SPAN span = ViaSpanForLayerChange( spanMode, spans, currentLayer, targetLayer,
+                                                         bds.GetCopperLayerCount(), regionLayers );
 
         if( span.m_Type != VIATYPE::THROUGH )
         {
