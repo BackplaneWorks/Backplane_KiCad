@@ -21,6 +21,7 @@
 
 #include <board.h>
 #include <hdi_layer_sets.h>
+#include <layer_pair_ux.h>
 #include <tools/pcb_midpoint.h>
 #include <project/board_project_settings_params.h>
 #include <settings/json_settings.h>
@@ -131,6 +132,40 @@ BOOST_AUTO_TEST_CASE( ViaSpanUsesPhysicalStackOrder )
     BOOST_CHECK( Span( 3, 3, 6 ) == SPAN::NONE );
     BOOST_CHECK( Span( -1, 0, 6 ) == SPAN::NONE );
     BOOST_CHECK( !MicroviaPair( 5, 6, 6 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( QuickPairsKeepPresetPriorityAndOneActiveEntry )
+{
+    using namespace LAYER_PAIR_UX;
+    const LSEQ stack = LSET::AllCuMask( 4 ).CuStack();
+    const std::vector<LAYER_PAIR_INFO> presets{
+        { LAYER_PAIR( In1_Cu, F_Cu ), true, wxS( "Fanout" ) },
+        { LAYER_PAIR( F_Cu, In1_Cu ), true, wxS( "Reverse" ) },
+        { LAYER_PAIR( F_Cu, In2_Cu ), false, wxS( "Disabled" ) },
+        { LAYER_PAIR( F_Cu, In3_Cu ), true, wxS( "Old stack" ) }
+    };
+
+    const auto pairs = BuildQuickLayerPairs( stack, presets, LAYER_PAIR( F_Cu, In1_Cu ) );
+    BOOST_REQUIRE_EQUAL( pairs.size(), 4u ); // through plus three adjacent pairs
+    BOOST_CHECK( pairs.front().m_IsPreset );
+    BOOST_CHECK_EQUAL( pairs.front().m_PresetName, wxS( "Fanout" ) );
+    BOOST_CHECK( pairs.front().m_Kind == SPAN_KIND::MICROVIA );
+    BOOST_CHECK( pairs.front().m_IsActive );
+
+    for( size_t i = 1; i < pairs.size(); ++i )
+    {
+        BOOST_CHECK( !pairs[i].m_IsActive );
+        BOOST_CHECK( !pairs[i].m_IsPreset );
+    }
+
+    // Keep an active non-adjacent span visible even without a saved preset.
+    const auto extra = BuildQuickLayerPairs( stack, {}, LAYER_PAIR( In2_Cu, F_Cu ) );
+    BOOST_REQUIRE_EQUAL( extra.size(), 5u );
+    BOOST_CHECK( extra.back().m_IsActive );
+    BOOST_CHECK( extra.back().m_Kind == SPAN_KIND::BLIND );
+    BOOST_CHECK( ClassifyPairSpan( B_Cu, F_Cu, 2 ) == SPAN_KIND::THROUGH );
+    BOOST_CHECK( ClassifyPairSpan( In3_Cu, In1_Cu, 6 ) == SPAN_KIND::BURIED );
 }
 
 
