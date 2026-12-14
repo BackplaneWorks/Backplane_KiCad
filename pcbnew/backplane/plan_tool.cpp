@@ -26,6 +26,7 @@
 #include <netinfo.h>
 #include <pcb_draw_panel_gal.h>
 #include <pcb_edit_frame.h>
+#include <pcbnew_settings.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
@@ -138,6 +139,13 @@ void PLAN_TOOL::Reset( RESET_REASON aReason )
 {
     if( aReason == MODEL_RELOAD )
         m_selected.clear();
+
+    // A new board (or canvas) gets a new plan item: it takes "Show Routing Plan" from the settings
+    if( PLAN_VIEW_ITEM* item = planItem() )
+    {
+        if( PCBNEW_SETTINGS* cfg = editFrame()->GetPcbNewSettings() )
+            item->SetShown( cfg->m_Display.m_ShowRoutingPlan );
+    }
 }
 
 
@@ -700,6 +708,10 @@ int PLAN_TOOL::ToggleShowPlan( const TOOL_EVENT& aEvent )
     if( PLAN_VIEW_ITEM* item = planItem() )
     {
         item->SetShown( !item->IsShown() );
+
+        if( PCBNEW_SETTINGS* cfg = editFrame()->GetPcbNewSettings() )
+            cfg->m_Display.m_ShowRoutingPlan = item->IsShown();
+
         editFrame()->GetCanvas()->RefreshPlan();
     }
 

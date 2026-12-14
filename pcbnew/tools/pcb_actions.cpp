@@ -526,7 +526,10 @@ TOOL_ACTION PCB_ACTIONS::planToggleShow( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Plan.toggleShowPlan" )
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Show Routing Plan" ) )
-        .Tooltip( _( "Show or hide the routing plan overlay" ) ) );
+        .Tooltip( _( "Show or hide the routing plan over the board (corridors, planes, labels and "
+                     "the view-only tag); Routing Plan View still shows it" ) )
+        .Icon( BITMAPS::show_routing_plan )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
 
 TOOL_ACTION PCB_ACTIONS::planEdit( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Plan.edit" )
