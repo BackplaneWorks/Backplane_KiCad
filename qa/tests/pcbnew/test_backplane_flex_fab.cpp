@@ -100,6 +100,7 @@ std::map<int, int> runFlexDrc(
                     aStructureErrors->push_back( aItem );
             } );
     bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+    bds.m_DRCEngine->ClearViolationHandler();
     return counts;
 }
 

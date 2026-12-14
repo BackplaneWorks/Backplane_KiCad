@@ -153,6 +153,12 @@ BOOST_AUTO_TEST_CASE( QuickPairsKeepPresetPriorityAndOneActiveEntry )
     BOOST_CHECK( pairs.front().m_Kind == SPAN_KIND::MICROVIA );
     BOOST_CHECK( pairs.front().m_IsActive );
 
+    const wxString badge = SpanBadge( pairs.front().m_Kind );
+    const wxString tip = FormatLayerPairTooltip( "Inner 1", "Top", pairs.front().m_Kind );
+    BOOST_REQUIRE( !badge.empty() );
+    BOOST_CHECK( tip.Contains( badge ) && tip.Contains( "Inner 1" ) && tip.Contains( "Top" ) );
+    BOOST_CHECK( FormatQuickPairLabel( "Inner 1", "Top", pairs.front() ).Contains( "Fanout" ) );
+
     for( size_t i = 1; i < pairs.size(); ++i )
     {
         BOOST_CHECK( !pairs[i].m_IsActive );
