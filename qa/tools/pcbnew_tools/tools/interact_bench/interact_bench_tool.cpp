@@ -123,7 +123,7 @@ static int interact_bench_main_func( int argc, char** argv )
     if( argc < 2 )
     {
         std::cerr << "Usage: interact_bench <board.kicad_pcb> [iterations] [--json] "
-                     "[--no-route]"
+                     "[--no-route] [--slow <ms>]"
                   << std::endl;
         return KI_TEST::RET_CODES::BAD_CMDLINE;
     }
@@ -132,6 +132,7 @@ static int interact_bench_main_func( int argc, char** argv )
     int      iterations = 5;
     bool     json = false;
     bool     route = true;
+    double   slowMs = 0;
 
     for( int i = 2; i < argc; ++i )
     {
@@ -141,6 +142,8 @@ static int interact_bench_main_func( int argc, char** argv )
             json = true;
         else if( arg == "--no-route" )
             route = false;
+        else if( arg == "--slow" && i + 1 < argc )
+            slowMs = std::atof( argv[++i] );
         else if( std::atoi( argv[i] ) > 0 )
             iterations = std::atoi( argv[i] );
     }
@@ -414,6 +417,20 @@ static int interact_bench_main_func( int argc, char** argv )
 
                         move.samples.push_back(
                                 timeUs( [&]() { ok = router.Move( cursor, nullptr ); } ) );
+
+                        // Name the moves worth a profiler's time
+                        if( slowMs > 0 && move.samples.back() > slowMs * 1000.0 )
+                        {
+                            std::cerr << "slow " << move.name << ": "
+                                      << move.samples.back() / 1000.0 << " ms, net "
+                                      << jobs[j].first->GetNetname().ToStdString() << ", "
+                                      << jobs[j].first->GetParentFootprint()->GetReference().ToStdString()
+                                      << "." << jobs[j].first->GetNumber().ToStdString() << " -> "
+                                      << jobs[j].second->GetParentFootprint()->GetReference().ToStdString()
+                                      << "." << jobs[j].second->GetNumber().ToStdString()
+                                      << ", step " << m << "/" << moves << ", job " << j
+                                      << std::endl;
+                        }
 
                         bool atCursor = router.Placer()
                                         && router.Placer()->CurrentEnd() == cursor;
