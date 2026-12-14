@@ -19,6 +19,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <thread_pool.h>
+
 #include "pns_index.h"
 #include "pns_router.h"
 
@@ -62,8 +65,13 @@ void INDEX::SetDeferred( bool aDeferred )
 
 void INDEX::BuildSpatialIndex()
 {
-    // Group items by sub-index layer
-    std::map<int, std::vector<std::pair<ITEM*, BOX2I>>> layerItems;
+    const size_t numLayers = m_subIndices.size();
+
+    if( numLayers == 0 || m_allItems.empty() )
+        return;
+
+    // Group items by sub-index layer using a flat vector indexed by layer ID
+    std::vector<std::vector<std::pair<ITEM*, BOX2I>>> layerItems( numLayers );
 
     for( ITEM* item : m_allItems )
     {
@@ -71,16 +79,41 @@ void INDEX::BuildSpatialIndex()
 
         for( int i = range.Start(); i <= range.End(); ++i )
         {
-            BOX2I box = boundingBox( item, i );
-            layerItems[i].emplace_back( item, box );
+            if( static_cast<size_t>( i ) < numLayers )
+            {
+                BOX2I box = boundingBox( item, i );
+                layerItems[i].emplace_back( item, box );
+            }
         }
     }
 
-    // Bulk load each sub-index
-    for( auto& [layerId, items] : layerItems )
+    std::vector<size_t> activeLayers;
+    activeLayers.reserve( numLayers );
+
+    for( size_t i = 0; i < numLayers; ++i )
     {
-        if( static_cast<size_t>( layerId ) < m_subIndices.size() )
-            m_subIndices[layerId]->BulkLoad( items );
+        if( !layerItems[i].empty() )
+            activeLayers.push_back( i );
+    }
+
+    // Bulk load each sub-index (parallel across independent layers when worthwhile)
+    if( activeLayers.size() > 1 && m_allItems.size() > 64 )
+    {
+        thread_pool& tp = GetKiCadThreadPool();
+        auto         futures = tp.submit_loop(
+                size_t( 0 ), activeLayers.size(),
+                [&]( const size_t idx )
+                {
+                    const size_t layerId = activeLayers[idx];
+                    m_subIndices[layerId]->BulkLoad( layerItems[layerId] );
+                },
+                activeLayers.size() );
+        futures.wait();
+    }
+    else
+    {
+        for( size_t layerId : activeLayers )
+            m_subIndices[layerId]->BulkLoad( layerItems[layerId] );
     }
 }
 
@@ -106,8 +139,22 @@ void INDEX::Remove( ITEM* aItem )
 
     NET_HANDLE net = aItem->Net();
 
-    if( net && m_netMap.find( net ) != m_netMap.end() )
-        m_netMap[net].remove( aItem );
+    if( net )
+    {
+        auto it = m_netMap.find( net );
+
+        if( it != m_netMap.end() )
+        {
+            NET_ITEMS_LIST& list = it->second;
+            auto            itemIt = std::find( list.begin(), list.end(), aItem );
+
+            if( itemIt != list.end() )
+            {
+                *itemIt = list.back();
+                list.pop_back();
+            }
+        }
+    }
 }
 
 
@@ -120,10 +167,12 @@ void INDEX::Replace( ITEM* aOldItem, ITEM* aNewItem )
 
 INDEX::NET_ITEMS_LIST* INDEX::GetItemsForNet( NET_HANDLE aNet )
 {
-    if( m_netMap.find( aNet ) == m_netMap.end() )
+    auto it = m_netMap.find( aNet );
+
+    if( it == m_netMap.end() )
         return nullptr;
 
-    return &m_netMap[aNet];
+    return &it->second;
 }
 
 };

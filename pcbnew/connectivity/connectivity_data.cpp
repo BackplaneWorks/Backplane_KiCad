@@ -252,7 +252,7 @@ void CONNECTIVITY_DATA::internalRecalculateRatsnest( BOARD_COMMIT* aCommit  )
             m_nets[ii]->Clear();
     }
 
-    const std::vector<std::shared_ptr<CN_CLUSTER>>& clusters = m_connAlgo->GetClusters();
+    const std::vector<std::shared_ptr<CN_CLUSTER>> clusters = m_connAlgo->SearchDirtyRatsnestClusters();
 
     for( int net = 0; net < lastNet; net++ )
     {

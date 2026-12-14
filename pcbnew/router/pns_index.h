@@ -23,9 +23,9 @@
 #define __PNS_INDEX_H
 
 #include <deque>
-#include <list>
-#include <map>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <layer_ids.h>
 #include <geometry/shape_index.h>
@@ -46,11 +46,16 @@ namespace PNS {
 class INDEX
 {
 public:
-    typedef std::list<ITEM*>            NET_ITEMS_LIST;
+    typedef std::vector<ITEM*>          NET_ITEMS_LIST;
     typedef SHAPE_INDEX<ITEM*>          ITEM_SHAPE_INDEX;
     typedef std::unordered_set<ITEM*>   ITEM_SET;
 
     INDEX() : m_deferred( false ) {};
+
+    void Reserve( size_t aItemCount )
+    {
+        m_allItems.reserve( aItemCount );
+    }
 
     /**
      * When deferred, Add() registers items in metadata but skips spatial index
@@ -165,7 +170,7 @@ private:
 
 private:
     std::deque<std::unique_ptr<ITEM_SHAPE_INDEX>> m_subIndices;
-    std::map<NET_HANDLE, NET_ITEMS_LIST> m_netMap;
+    std::unordered_map<NET_HANDLE, NET_ITEMS_LIST> m_netMap;
     ITEM_SET                             m_allItems;
     bool                                 m_deferred;
 };

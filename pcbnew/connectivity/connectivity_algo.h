@@ -227,7 +227,7 @@ public:
 
     bool IsNetDirty( int aNet ) const
     {
-        if( aNet < 0 )
+        if( aNet < 0 || aNet >= (int) m_dirtyNets.size() )
             return false;
 
         return m_dirtyNets[ aNet ];
@@ -281,6 +281,11 @@ public:
                                  bool aConnectivityAlreadyRebuilt, COMMIT* aCommit = nullptr );
 
     const CLUSTERS& GetClusters();
+
+    /**
+     * Build ratsnest clusters only for nets currently marked dirty.
+     */
+    CLUSTERS SearchDirtyRatsnestClusters();
 
     const CN_LIST& ItemList() const
     {
