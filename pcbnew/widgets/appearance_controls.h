@@ -356,6 +356,9 @@ private:
     void rebuildNets();
 
     void loadDefaultLayerPresets();
+    void refreshBoardPresets();
+    void manageLayerPresets();
+    void buildPresetStrip();
 
     void rebuildLayerPresetsWidget( bool aReset );
 
@@ -461,6 +464,9 @@ private:
     LAYER_PRESET*                    m_currentPreset;
     LAYER_PRESET*                    m_lastSelectedUserPreset;
     wxArrayString                    m_presetMRU;
+    std::vector<wxString>            m_userPresetOrder;
+    std::vector<wxString>            m_boardPresetNames;
+    std::vector<wxButton*>           m_quickPresets;
 
     std::map<wxString, VIEWPORT>     m_viewports;
     VIEWPORT*                        m_lastSelectedViewport;

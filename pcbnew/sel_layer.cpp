@@ -22,6 +22,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <map>
 #include <wx/bitmap.h>
 
 #include <bitmaps.h>
@@ -29,6 +30,10 @@
 #include <confirm.h>
 #include <lset.h>
 #include <board.h>
+#include <board_design_settings.h>
+#include <hdi_layer_sets.h>
+#include <wx/settings.h>
+#include <wx/stattext.h>
 #include <pgm_base.h>
 #include <project.h>
 #include <pcb_base_frame.h>
@@ -646,6 +651,9 @@ private:
                     const wxString val = aSelect ? wxT( "1" ) : wxEmptyString;
                     aGrid.SetCellValue( aRow, (int) CU_LAYER_COLNUMS::SELECT, val );
                     aGrid.SetGridCursor( aRow, (int) CU_LAYER_COLNUMS::COLOR );
+
+                    if( aSelect )
+                        aGrid.MakeCellVisible( aRow, (int) CU_LAYER_COLNUMS::COLOR );
                 };
 
         if( m_leftCurrRow != aLeftRow )
@@ -708,6 +716,7 @@ public:
                                      m_presetsGridController.OnDeleteSelectedLayerPairs();
                                  } );
 
+        buildSpanMatrix( *aParent.GetBoard() );
         SetFocus();
 
         GetSizer()->SetSizeHints( this );
@@ -740,6 +749,165 @@ public:
     }
 
 private:
+    void buildSpanMatrix( const BOARD& aBoard )
+    {
+        m_copper = aBoard.GetEnabledLayers().CuStack();
+        const int count = m_copper.size();
+
+        if( count < 2 )
+            return;
+
+        // Keep the original columns scrollable even on 32-layer boards.
+        for( wxGrid* grid : { m_leftGridLayers, m_rightGridLayers } )
+        {
+            grid->SetMinSize( wxSize( grid->GetBestSize().x,
+                                     FromDIP( 30 + 24 * std::min( count, 7 ) ) ) );
+        }
+
+        auto* section = new wxBoxSizer( wxVERTICAL );
+        GetSizer()->Insert( 1, section, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP( 12 ) );
+        m_spanLabel = new wxStaticText( this, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                                        wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END );
+        m_spanLabel->SetFont( GetFont().Bold() );
+        section->Add( m_spanLabel, 0, wxEXPAND | wxBOTTOM, 4 );
+
+        m_matrix = new wxGrid( this, wxID_ANY );
+        m_matrix->CreateGrid( count, count );
+        m_matrix->EnableEditing( false );
+        m_matrix->DisableDragGridSize();
+        m_matrix->SetDefaultCellAlignment( wxALIGN_CENTER, wxALIGN_CENTER );
+        m_matrix->SetRowLabelSize( FromDIP( 104 ) );
+        m_matrix->SetDefaultColSize( FromDIP( 66 ), true );
+        m_matrix->SetMinSize( FromDIP( wxSize( 420, 60 + 24 * std::min( count, 6 ) ) ) );
+        m_matrix->SetToolTip( _( "Select the first layer by row and the second by column. "
+                                 "The matrix shows geometry. Routing settings and board rules "
+                                 "determine which via is placed." ) );
+        section->Add( m_matrix, 1, wxEXPAND );
+        section->Add( new wxStaticText( this, wxID_ANY,
+                      _( "T  Through    B  Blind    I  Buried    µ  Microvia    *  Board Setup stack or hop" ) ),
+                      0, wxTOP | wxBOTTOM, 4 );
+
+        // Keep stack names for feedback on both the full preset and its individual hops.
+        for( const VIA_STACK_PRESET& preset : aBoard.GetDesignSettings().m_ViaStackPresets )
+        {
+            int first = indexOf( preset.m_StartLayer );
+            int last = indexOf( preset.m_EndLayer );
+
+            if( first < 0 || last < 0 || first == last )
+                continue;
+
+            if( first > last )
+                std::swap( first, last );
+
+            auto mark = [&]( int a, int b )
+            {
+                wxString& names = m_stackNames[{ a, b }];
+
+                if( !names.empty() )
+                    names += wxS( ", " );
+
+                names += preset.m_Name;
+            };
+
+            mark( first, last );
+
+            if( last > first + 1 )
+            {
+                for( int i = first; i < last; ++i )
+                    mark( i, i + 1 );
+            }
+        }
+
+        for( int row = 0; row < count; ++row )
+        {
+            const wxString name = aBoard.GetLayerName( m_copper[row] );
+            m_matrix->SetRowLabelValue( row, name );
+            m_matrix->SetColLabelValue( row, name );
+
+            for( int col = 0; col < count; ++col )
+            {
+                wxString symbol;
+
+                switch( HDI::Span( row, col, count ) )
+                {
+                case HDI::SPAN::NONE:
+                    m_matrix->SetCellBackgroundColour( row, col,
+                            wxSystemSettings::GetColour( wxSYS_COLOUR_BTNFACE ) );
+                    continue;
+                case HDI::SPAN::THROUGH: symbol = wxS( "T" ); break;
+                case HDI::SPAN::BLIND:   symbol = wxS( "B" ); break;
+                case HDI::SPAN::BURIED:  symbol = wxS( "I" ); break;
+                }
+
+                if( HDI::MicroviaPair( row, col, count ) )
+                    symbol += wxS( " µ" );
+
+                if( m_stackNames.count( std::minmax( row, col ) ) )
+                {
+                    symbol += wxS( " *" );
+                    m_matrix->SetCellFont( row, col, GetFont().Bold() );
+                }
+
+                m_matrix->SetCellValue( row, col, symbol );
+            }
+        }
+
+        m_matrix->Bind( wxEVT_GRID_SELECT_CELL, [this]( wxGridEvent& aEvent )
+        {
+            if( !m_syncingMatrix && aEvent.GetRow() >= 0 && aEvent.GetCol() >= 0 )
+            {
+                m_dialogPairSettings.SetCurrentLayerPair(
+                        { m_copper[aEvent.GetRow()], m_copper[aEvent.GetCol()] } );
+            }
+
+            aEvent.Skip();
+        } );
+
+        m_dialogPairSettings.Bind( PCB_CURRENT_LAYER_PAIR_CHANGED, [this]( wxCommandEvent& aEvent )
+        {
+            syncMatrix();
+            aEvent.Skip(); // Also update the two legacy layer columns.
+        } );
+
+        syncMatrix();
+    }
+
+    int indexOf( PCB_LAYER_ID aLayer ) const
+    {
+        auto it = std::find( m_copper.begin(), m_copper.end(), aLayer );
+        return it == m_copper.end() ? -1 : int( it - m_copper.begin() );
+    }
+
+    void syncMatrix()
+    {
+        const LAYER_PAIR& pair = m_dialogPairSettings.GetCurrentLayerPair();
+        int row = indexOf( pair.GetLayerA() );
+        int col = indexOf( pair.GetLayerB() );
+
+        if( row < 0 || col < 0 )
+            return;
+
+        wxString label = _( "Routing pair: " ) + m_layerPresentation.getLayerPairName( pair );
+        auto it = m_stackNames.find( std::minmax( row, col ) );
+
+        if( it != m_stackNames.end() )
+            label += wxS( "    ·    " ) + it->second;
+
+        m_spanLabel->SetLabel( label );
+        m_spanLabel->SetToolTip( label );
+        m_syncingMatrix = true;
+        m_matrix->SetGridCursor( row, col );
+        m_matrix->MakeCellVisible( row, col );
+        m_matrix->SelectBlock( row, col, row, col );
+        m_syncingMatrix = false;
+    }
+
+    LSEQ m_copper;
+    std::map<std::pair<int, int>, wxString> m_stackNames;
+    wxGrid* m_matrix = nullptr;
+    wxStaticText* m_spanLabel = nullptr;
+    bool m_syncingMatrix = false;
+
     // The BOARD's pair store to be updated
     LAYER_PAIR_SETTINGS& m_boardPairSettings;
     // A local copy while we modify it

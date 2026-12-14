@@ -22,6 +22,8 @@
 
 #include <bitmaps.h>
 #include <board.h>
+#include <hdi_layer_sets.h>
+#include <wx/listbox.h>
 #include <board_design_settings.h>
 #include <project/net_settings.h>
 #include <pad.h>
@@ -622,6 +624,7 @@ APPEARANCE_CONTROLS::APPEARANCE_CONTROLS( PCB_BASE_FRAME* aParent, wxWindow* aFo
             m_paneNetDisplayOptions->Expand();
     }
 
+    buildPresetStrip();
     loadDefaultLayerPresets();
     rebuildLayerPresetsWidget( true );
     rebuildObjects();
@@ -1143,7 +1146,7 @@ void APPEARANCE_CONTROLS::OnLanguageChanged( wxCommandEvent& aEvent )
     Freeze();
     rebuildLayers();
     rebuildLayerContextMenu();
-    rebuildLayerPresetsWidget( false );
+    rebuildLayerPresetsWidget( true );
     rebuildViewportsWidget();
     rebuildObjects();
     rebuildNets();
@@ -1179,6 +1182,7 @@ void APPEARANCE_CONTROLS::OnBoardChanged()
     syncColorsAndVisibility();
     syncObjectSettings();
     rebuildNets();
+    refreshBoardPresets();
     rebuildLayerPresetsWidget( true );
     syncLayerPresetSelection();
     rebuildViewportsWidget();
@@ -1715,11 +1719,9 @@ std::vector<LAYER_PRESET> APPEARANCE_CONTROLS::GetUserLayerPresets() const
 {
     std::vector<LAYER_PRESET> ret;
 
-    for( const std::pair<const wxString, LAYER_PRESET>& pair : m_layerPresets )
-    {
-        if( !pair.second.readOnly )
-            ret.emplace_back( pair.second );
-    }
+    // The project stores an ordered array. The lookup map sorts by name.
+    for( const wxString& name : m_userPresetOrder )
+        ret.emplace_back( m_layerPresets.at( name ) );
 
     return ret;
 }
@@ -1740,8 +1742,10 @@ void APPEARANCE_CONTROLS::SetUserLayerPresets( std::vector<LAYER_PRESET>& aPrese
 
         m_layerPresets[preset.name] = preset;
 
-        m_presetMRU.Add( preset.name );
+        m_userPresetOrder.push_back( preset.name );
     }
+
+    refreshBoardPresets();
 
     rebuildLayerPresetsWidget( true );
 
@@ -1753,6 +1757,8 @@ void APPEARANCE_CONTROLS::SetUserLayerPresets( std::vector<LAYER_PRESET>& aPrese
 void APPEARANCE_CONTROLS::loadDefaultLayerPresets()
 {
     m_layerPresets.clear();
+    m_userPresetOrder.clear();
+    m_boardPresetNames.clear();
 
     // Load the read-only defaults
     for( const LAYER_PRESET& preset : { presetAllLayers,
@@ -1770,9 +1776,232 @@ void APPEARANCE_CONTROLS::loadDefaultLayerPresets()
 }
 
 
+void APPEARANCE_CONTROLS::refreshBoardPresets()
+{
+    m_currentPreset = nullptr;
+
+    for( const wxString& name : m_boardPresetNames )
+        m_layerPresets.erase( name );
+
+    m_boardPresetNames.clear();
+    BOARD* board = m_frame->GetBoard();
+
+    if( !board || m_isFpEditor )
+        return;
+
+    auto add = [&]( wxString aName, LSET aLayers )
+    {
+        // Older projects can already have a custom set with this name.
+        while( m_layerPresets.count( aName ) )
+            aName += wxS( " +" );
+
+        aLayers.set( Edge_Cuts );
+        m_layerPresets[aName] = LAYER_PRESET( aName, aLayers, false );
+        m_layerPresets[aName].readOnly = true;
+        m_boardPresetNames.push_back( aName );
+    };
+
+    add( _HKI( "Top / Bottom" ), LSET{ F_Cu, B_Cu } );
+    add( _HKI( "Signal Layers" ), HDI::SignalLayers( *board ) );
+    add( _HKI( "Planes" ), HDI::Planes( *board ) );
+    add( _HKI( "Assembly" ), LSET::FrontAssembly() | LSET::BackAssembly() );
+    add( _HKI( "Silkscreen" ), LSET{ F_SilkS, B_SilkS } );
+
+    const LSEQ copper = board->GetEnabledLayers().CuStack();
+
+    for( size_t i = 1; copper.size() > 2 && i < copper.size(); ++i )
+    {
+        add( wxString::Format( wxS( "HDI µVia  %02d–%02d" ), int( i ), int( i + 1 ) ),
+             LSET{ copper[i - 1], copper[i] } );
+    }
+
+    for( const BOARD_STRUCTURE_STACK& stack : board->GetBoardStructure().stacks )
+    {
+        LSET layers;
+
+        for( PCB_LAYER_ID layer : copper )
+        {
+            if( std::find( stack.copper_layers.begin(), stack.copper_layers.end(), layer )
+                != stack.copper_layers.end() )
+                layers.set( layer );
+        }
+
+        if( layers.any() )
+            add( wxS( "Stack / " ) + wxString::FromUTF8( stack.name.empty() ? stack.id : stack.name ),
+                 layers );
+    }
+}
+
+
+void APPEARANCE_CONTROLS::manageLayerPresets()
+{
+    if( m_userPresetOrder.empty() )
+    {
+        DisplayInfoMessage( m_frame, _( "Save a layer set first." ) );
+        return;
+    }
+
+    // Stage all edits, including deletes, until OK.
+    auto sets = GetUserLayerPresets();
+    wxString active = GetActiveLayerPreset();
+    wxDialog dlg( this, wxID_ANY, _( "Manage Layer Sets" ), wxDefaultPosition, wxDefaultSize,
+                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER );
+    auto* root = new wxBoxSizer( wxVERTICAL );
+    auto* row = new wxBoxSizer( wxHORIZONTAL );
+    auto* actions = new wxBoxSizer( wxVERTICAL );
+    auto* list = new wxListBox( &dlg, wxID_ANY, wxDefaultPosition, FromDIP( wxSize( 240, 190 ) ) );
+
+    if( !m_isFpEditor )
+    {
+        root->Add( new wxStaticText( &dlg, wxID_ANY, _( "The first three sets appear on the quick buttons." ) ),
+                   0, wxALL, 8 );
+    }
+
+    root->Add( row, 1, wxEXPAND | wxALL, 8 );
+    row->Add( list, 1, wxEXPAND );
+    row->Add( actions, 0, wxLEFT, 8 );
+
+    for( const auto& set : sets )
+        list->Append( set.name );
+
+    if( !list->SetStringSelection( active ) )
+        list->SetSelection( 0 );
+
+    auto action = [&]( const wxString& aLabel, auto aHandler )
+    {
+        auto* btn = new wxButton( &dlg, wxID_ANY, aLabel );
+        actions->Add( btn, 0, wxEXPAND | wxBOTTOM, 4 );
+        btn->Bind( wxEVT_BUTTON, [list, aHandler]( wxCommandEvent& )
+        {
+            int i = list->GetSelection();
+
+            if( i != wxNOT_FOUND )
+                aHandler( i );
+        } );
+    };
+
+    auto move = [&]( int i, int j )
+    {
+        if( j < 0 || j >= int( sets.size() ) )
+            return;
+
+        std::swap( sets[i], sets[j] );
+        list->SetString( i, sets[i].name );
+        list->SetString( j, sets[j].name );
+        list->SetSelection( j );
+    };
+
+    action( _( "Move Up" ), [&]( int i ) { move( i, i - 1 ); } );
+    action( _( "Move Down" ), [&]( int i ) { move( i, i + 1 ); } );
+    action( _( "Rename..." ), [&]( int i )
+    {
+        wxTextEntryDialog edit( &dlg, _( "Name:" ), _( "Rename Layer Set" ), sets[i].name );
+
+        if( edit.ShowModal() != wxID_OK )
+            return;
+
+        wxString name = edit.GetValue().Trim().Trim( false );
+        int existing = list->FindString( name );
+        int idx = m_cbLayerPresets->FindString( name );
+        auto* preset = idx == wxNOT_FOUND ? nullptr
+                : static_cast<LAYER_PRESET*>( m_cbLayerPresets->GetClientData( idx ) );
+
+        if( name.empty() || ( existing != wxNOT_FOUND && existing != i )
+            || ( idx != wxNOT_FOUND && ( !preset || preset->readOnly ) ) )
+        {
+            wxMessageBox( _( "Enter a unique, non-empty name." ), _( "Layer Sets" ),
+                          wxOK | wxICON_ERROR, &dlg );
+            return;
+        }
+
+        if( active == sets[i].name )
+            active = name;
+
+        sets[i].name = name;
+        list->SetString( i, name );
+        list->SetSelection( i );
+    } );
+
+    action( _( "Delete" ), [&]( int i )
+    {
+        if( active == sets[i].name )
+            active.clear();
+
+        sets.erase( sets.begin() + i );
+        list->Delete( i );
+
+        if( !sets.empty() )
+            list->SetSelection( std::min( i, int( sets.size() ) - 1 ) );
+    } );
+
+    root->Add( dlg.CreateSeparatedButtonSizer( wxOK | wxCANCEL ), 0, wxEXPAND | wxALL, 8 );
+    dlg.SetSizerAndFit( root );
+
+    if( dlg.ShowModal() == wxID_OK )
+    {
+        SetUserLayerPresets( sets );
+
+        if( !active.empty() )
+            updateLayerPresetSelection( active );
+    }
+}
+
+
+void APPEARANCE_CONTROLS::buildPresetStrip()
+{
+    if( m_isFpEditor )
+        return;
+
+    auto* strip = new wxBoxSizer( wxHORIZONTAL );
+    m_cbLayerPresets->GetContainingSizer()->Add( strip, 0, wxEXPAND | wxALL, 2 );
+
+    auto button = [&]( const wxString& aLabel, const wxString& aTip )
+    {
+        auto* btn = new wxButton( this, wxID_ANY, aLabel, wxDefaultPosition, wxDefaultSize,
+                                  wxBU_EXACTFIT );
+        btn->SetToolTip( aTip );
+        strip->Add( btn, 1, wxEXPAND );
+        return btn;
+    };
+
+    button( wxS( "Cu" ), _( "All Copper Layers" ) )->Bind( wxEVT_BUTTON,
+            [this]( wxCommandEvent& ) { ApplyLayerPreset( presetAllCopper.name ); } );
+
+    button( wxS( "HDI" ), _( "Select routing layer pair and inspect via spans" ) )->Bind(
+            wxEVT_BUTTON, [this]( wxCommandEvent& )
+            {
+                passOnFocus();
+                m_frame->GetToolManager()->PostAction( PCB_ACTIONS::selectLayerPair );
+            } );
+
+    for( size_t i = 0; i < 3; ++i )
+    {
+        wxButton* btn = button( wxString::Format( wxS( "%d" ), int( i + 1 ) ), wxEmptyString );
+        m_quickPresets.push_back( btn );
+        btn->Bind( wxEVT_BUTTON, [this, i]( wxCommandEvent& )
+        {
+            if( i < m_userPresetOrder.size() )
+                ApplyLayerPreset( m_userPresetOrder[i] );
+        } );
+    }
+
+    button( wxS( "…" ), _( "Rename, reorder or delete layer sets" ) )->Bind( wxEVT_BUTTON,
+            [this]( wxCommandEvent& ) { manageLayerPresets(); } );
+}
+
+
 void APPEARANCE_CONTROLS::ApplyLayerPreset( const wxString& aPresetName )
 {
+    // Keep the previous preset until the choice handler snapshots object visibility,
+    // just as it would for a mouse selection.
+    LAYER_PRESET* previous = m_currentPreset;
     updateLayerPresetSelection( aPresetName );
+    m_currentPreset = previous;
+
+    int index = m_cbLayerPresets->GetSelection();
+
+    if( index == wxNOT_FOUND || !m_cbLayerPresets->GetClientData( index ) )
+        return;
 
     wxCommandEvent dummy;
     onLayerPresetChanged( dummy );
@@ -2995,51 +3224,51 @@ void APPEARANCE_CONTROLS::rebuildNets()
 
 void APPEARANCE_CONTROLS::rebuildLayerPresetsWidget( bool aReset )
 {
-    m_presetsLabel->SetLabel( wxString::Format( _( "Presets (%s+Tab):" ), KeyNameFromKeyCode( PRESET_SWITCH_KEY ) ) );
+    m_presetsLabel->SetLabel( wxString::Format( _( "Layer Sets (%s+Tab):" ), KeyNameFromKeyCode( PRESET_SWITCH_KEY ) ) );
 
     m_cbLayerPresets->Clear();
 
     if( aReset )
         m_presetMRU.clear();
 
-    // Build the layers preset list.
-    // By default, the presetAllLayers will be selected
-    int idx = 0;
     int default_idx = 0;
-    std::vector<std::pair<wxString, void*>> userPresets;
 
-    // m_layerPresets is alphabetical: m_presetMRU should also be alphabetical, but m_cbLayerPresets
-    // is split into build-in and user sections.
     for( auto& [name, preset] : m_layerPresets )
     {
-        const wxString translatedName = wxGetTranslation( name );
-        void*          userData = static_cast<void*>( &preset );
+        if( !preset.readOnly )
+            continue;
 
-        if( preset.readOnly )
-            m_cbLayerPresets->Append( translatedName, userData );
-        else
-            userPresets.push_back( { name, userData } );
+        const wxString translatedName = wxGetTranslation( name );
+        int idx = m_cbLayerPresets->Append( translatedName, &preset );
 
         if( aReset )
             m_presetMRU.push_back( translatedName );
 
         if( name == presetAllLayers.name )
             default_idx = idx;
-
-        idx++;
     }
 
-    if( !userPresets.empty() )
-    {
+    if( !m_userPresetOrder.empty() )
         m_cbLayerPresets->Append( wxT( "---" ) );
 
-        for( auto& [name, userData] : userPresets )
-            m_cbLayerPresets->Append( name, userData );
+    for( const wxString& name : m_userPresetOrder )
+    {
+        m_cbLayerPresets->Append( name, &m_layerPresets.at( name ) );
+
+        if( aReset )
+            m_presetMRU.push_back( name );
+    }
+
+    for( size_t i = 0; i < m_quickPresets.size(); ++i )
+    {
+        bool assigned = i < m_userPresetOrder.size();
+        m_quickPresets[i]->Enable( assigned );
+        m_quickPresets[i]->SetToolTip( assigned ? m_userPresetOrder[i] : _( "Save a layer set first" ) );
     }
 
     m_cbLayerPresets->Append( wxT( "---" ) );
-    m_cbLayerPresets->Append( _( "Save preset..." ) );
-    m_cbLayerPresets->Append( _( "Delete preset..." ) );
+    m_cbLayerPresets->Append( _( "Save layer set..." ) );
+    m_cbLayerPresets->Append( _( "Manage layer sets..." ) );
 
     // At least the built-in presets should always be present
     wxASSERT( !m_layerPresets.empty() );
@@ -3132,10 +3361,13 @@ void APPEARANCE_CONTROLS::onLayerPresetChanged( wxCommandEvent& aEvent )
             [&]()
             {
                 if( m_currentPreset )
-                    m_cbLayerPresets->SetStringSelection( m_currentPreset->name );
+                    updateLayerPresetSelection( m_currentPreset->name );
                 else
                     m_cbLayerPresets->SetSelection( m_cbLayerPresets->GetCount() - 3 );
             };
+
+    if( index == wxNOT_FOUND )
+        return;
 
     if( index == count - 2 )
     {
@@ -3154,11 +3386,22 @@ void APPEARANCE_CONTROLS::onLayerPresetChanged( wxCommandEvent& aEvent )
             return;
         }
 
-        name = dlg.GetValue();
+        name = dlg.GetValue().Trim().Trim( false );
+
+        if( name.empty() || ( !m_layerPresets.count( name )
+                              && m_cbLayerPresets->FindString( name ) != wxNOT_FOUND ) )
+        {
+            wxMessageBox( _( "Enter a unique, non-empty name." ), _( "Layer Sets" ),
+                          wxOK | wxICON_ERROR, this );
+            resetSelection();
+            return;
+        }
+
         bool exists = m_layerPresets.count( name );
 
         if( !exists )
         {
+            m_userPresetOrder.push_back( name );
             m_layerPresets[name] = LAYER_PRESET( name, getVisibleLayers(), getVisibleObjects(),
                                                  UNSELECTED_LAYER, m_cbFlipBoard->GetValue() );
         }
@@ -3197,6 +3440,7 @@ void APPEARANCE_CONTROLS::onLayerPresetChanged( wxCommandEvent& aEvent )
         }
 
         m_currentPreset = preset;
+        m_lastSelectedUserPreset = preset;
         m_cbLayerPresets->SetSelection( index );
         m_presetMRU.Insert( name, 0 );
 
@@ -3204,47 +3448,7 @@ void APPEARANCE_CONTROLS::onLayerPresetChanged( wxCommandEvent& aEvent )
     }
     else if( index == count - 1 )
     {
-        // Delete a preset
-        wxArrayString headers;
-        std::vector<wxArrayString> items;
-
-        headers.Add( _( "Presets" ) );
-
-        for( std::pair<const wxString, LAYER_PRESET>& pair : m_layerPresets )
-        {
-            if( !pair.second.readOnly )
-            {
-                wxArrayString item;
-                item.Add( pair.first );
-                items.emplace_back( item );
-            }
-        }
-
-        EDA_LIST_DIALOG dlg( m_frame, _( "Delete Preset" ), headers, items );
-        dlg.SetListLabel( _( "Select preset:" ) );
-
-        if( dlg.ShowModal() == wxID_OK )
-        {
-            wxString presetName = dlg.GetTextSelection();
-            int idx = m_cbLayerPresets->FindString( presetName );
-
-            if( idx != wxNOT_FOUND )
-            {
-                if( m_lastSelectedUserPreset && m_lastSelectedUserPreset->name == presetName )
-                    m_lastSelectedUserPreset = nullptr;
-
-                if( m_currentPreset && m_currentPreset->name == presetName )
-                    m_currentPreset = nullptr;
-
-                m_layerPresets.erase( presetName );
-
-                m_cbLayerPresets->Delete( idx );
-            }
-
-            if( m_presetMRU.Index( presetName ) != wxNOT_FOUND )
-                m_presetMRU.Remove( presetName );
-        }
-
+        manageLayerPresets();
         resetSelection();
         return;
     }
@@ -3281,9 +3485,10 @@ void APPEARANCE_CONTROLS::onLayerPresetChanged( wxCommandEvent& aEvent )
         doApplyLayerPreset( curr_layers_choice );
     }
 
-    if( !m_currentPreset->name.IsEmpty() )
+    if( m_currentPreset && !m_currentPreset->name.IsEmpty() )
     {
-        const wxString translatedName = wxGetTranslation( m_currentPreset->name );
+        const wxString translatedName = m_currentPreset->readOnly ? wxGetTranslation( m_currentPreset->name )
+                                                                 : m_currentPreset->name;
 
         if( m_presetMRU.Index( translatedName ) != wxNOT_FOUND )
             m_presetMRU.Remove( translatedName );
