@@ -37,6 +37,7 @@ class EDA_ITEM;
 class PROPERTY_BASE;
 class BITMAP_BUTTON;
 class wxPropertyGridEvent;
+class wxSearchCtrl;
 class wxStaticText;
 
 enum class BITMAPS : unsigned int;
@@ -82,6 +83,18 @@ public:
 
     void SetSplitterProportion( float aProportion );
     float SplitterProportion() const { return m_splitter_key_proportion; }
+
+    /**
+     * Multi-token case-insensitive filter predicate for property rows.
+     * Every whitespace-separated token in aQuery must appear in aLabel, aCategory, or aValue.
+     */
+    static bool MatchesFilter( const wxString& aLabel, const wxString& aCategory,
+                               const wxString& aValue, const wxString& aQuery );
+
+    /**
+     * Format a concise human-readable selection summary caption (e.g. "12 Tracks, 2 Vias").
+     */
+    static wxString FormatSelectionCaption( const SELECTION& aSelection );
 
 protected:
     /**
@@ -170,7 +183,19 @@ protected:
     /// Find the caption row for the given untranslated group name, if present.
     wxPGProperty* categoryForGroup( const wxString& aGroupKey ) const;
 
+    void applyPropertyFilter();
+    void onFilterTextChanged( wxCommandEvent& aEvent );
+    void onFilterCancel( wxCommandEvent& aEvent );
+    void onToggleCollapseAll( wxCommandEvent& aEvent );
+    void updateCollapseAllButton();
+    bool isFilterFocused() const;
+    bool focusFirstVisibleProperty();
+
     wxStaticText*               m_caption;
+    BITMAP_BUTTON*              m_collapseAllBtn;
+    wxSearchCtrl*               m_filterCtrl;
+    wxStaticText*               m_filterCount;
+    bool                        m_allCollapsed = false;
 
 public:
     int                         m_SuppressGridChangeEvents;

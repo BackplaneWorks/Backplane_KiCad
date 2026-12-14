@@ -22,8 +22,30 @@
 #include <tool/tool_manager.h>
 #include <tools/pcb_selection_tool.h>
 #include <widgets/panel_selection_filter.h>
-#include <wx/settings.h>
+#include <wx/button.h>
 #include <wx/dcbuffer.h>
+#include <wx/settings.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
+
+namespace
+{
+enum PCB_FILTER_PRESET
+{
+    PRESET_ALL = 0,
+    PRESET_ROUTE,
+    PRESET_PLACE,
+    PRESET_ZONES,
+    PRESET_NONE
+};
+
+enum PCB_FILTER_CTX_ID
+{
+    CTX_ONLY = wxID_HIGHEST + 50,
+    CTX_INVERT,
+    CTX_RESET_ALL
+};
+} // namespace
 
 
 wxDEFINE_EVENT( EVT_PCB_SELECTION_FILTER_FLASH, PCB_SELECTION_FILTER_EVENT );
@@ -31,7 +53,13 @@ wxDEFINE_EVENT( EVT_PCB_SELECTION_FILTER_FLASH, PCB_SELECTION_FILTER_EVENT );
 PANEL_SELECTION_FILTER::PANEL_SELECTION_FILTER( wxWindow* aParent ) :
         PANEL_SELECTION_FILTER_BASE( aParent ),
         m_frame( dynamic_cast<PCB_BASE_EDIT_FRAME*>( aParent ) ),
-        m_onlyCheckbox( nullptr )
+        m_onlyCheckbox( nullptr ),
+        m_btnPresetAll( nullptr ),
+        m_btnPresetRoute( nullptr ),
+        m_btnPresetPlace( nullptr ),
+        m_btnPresetZones( nullptr ),
+        m_btnPresetNone( nullptr ),
+        m_statusBadge( nullptr )
 {
     wxFont font = KIUI::GetInfoFont( this );
     m_cbLockedItems->SetFont( font );
@@ -49,27 +77,65 @@ PANEL_SELECTION_FILTER::PANEL_SELECTION_FILTER( wxWindow* aParent ) :
     m_cbOtherItems->SetFont( font );
     m_cbAllItems->SetFont( font );
 
+    // Add compact workflow preset strip above the base checkbox grid
+    if( wxSizer* baseSizer = GetSizer() )
+    {
+        SetSizer( nullptr, false );
+
+        wxBoxSizer* outerSizer = new wxBoxSizer( wxVERTICAL );
+        wxBoxSizer* presetSizer = new wxBoxSizer( wxHORIZONTAL );
+
+        auto makePresetBtn =
+                [&]( const wxString& aLabel, const wxString& aTip, int aPresetId ) -> wxButton*
+                {
+                    wxButton* btn = new wxButton( this, wxID_ANY, aLabel, wxDefaultPosition,
+                                                  wxDefaultSize, wxBU_EXACTFIT );
+                    btn->SetFont( font );
+                    btn->SetToolTip( aTip );
+                    btn->Bind( wxEVT_BUTTON,
+                               [this, aPresetId]( wxCommandEvent& )
+                               {
+                                   applyPreset( aPresetId );
+                               } );
+                    presetSizer->Add( btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 2 ) );
+                    return btn;
+                };
+
+        m_btnPresetAll   = makePresetBtn( _( "All" ), _( "Select all item types" ), PRESET_ALL );
+        m_btnPresetRoute = makePresetBtn( _( "Route" ), _( "Tracks, vias, and pads only" ), PRESET_ROUTE );
+        m_btnPresetPlace = makePresetBtn( _( "Place" ), _( "Footprints and text only" ), PRESET_PLACE );
+        m_btnPresetZones = makePresetBtn( _( "Zones" ), _( "Zones and rule areas only" ), PRESET_ZONES );
+        m_btnPresetNone  = makePresetBtn( _( "None" ), _( "Clear all item types" ), PRESET_NONE );
+
+        presetSizer->AddStretchSpacer( 1 );
+
+        m_statusBadge = new wxStaticText( this, wxID_ANY, wxEmptyString );
+        m_statusBadge->SetFont( font );
+        presetSizer->Add( m_statusBadge, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP( 4 ) );
+
+        outerSizer->Add( presetSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP( 4 ) );
+        outerSizer->Add( baseSizer, 1, wxEXPAND );
+
+        SetSizer( outerSizer );
+        Layout();
+    }
+
     SetBorders( true, false, false, false );
 
     wxASSERT( m_frame );
     m_tool = m_frame->GetToolManager()->GetTool<PCB_SELECTION_TOOL>();
     wxASSERT( m_tool );
 
+    for( wxCheckBox* cb : itemCheckboxes() )
+    {
+        cb->SetToolTip( _( "Right-click or Alt+click to solo (Alt+click again to restore)" ) );
+        cb->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
+        cb->Bind( wxEVT_LEFT_DOWN, &PANEL_SELECTION_FILTER::onCheckboxLeftDown, this );
+        cb->Bind( wxEVT_LEFT_DCLICK, &PANEL_SELECTION_FILTER::onCheckboxDClick, this );
+    }
+
     PCB_SELECTION_FILTER_OPTIONS& opts = m_tool->GetFilter();
     SetCheckboxesFromFilter( opts );
-
-    m_cbFootprints->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbText->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbTracks->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbVias->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbPads->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbGraphics->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbZones->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbKeepouts->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbDimensions->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbPoints->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbGridItems->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
-    m_cbOtherItems->Bind( wxEVT_RIGHT_DOWN, &PANEL_SELECTION_FILTER::onRightClick, this );
 
     m_frame->Bind( EDA_LANG_CHANGED, &PANEL_SELECTION_FILTER::OnLanguageChanged, this );
 
@@ -120,6 +186,7 @@ void PANEL_SELECTION_FILTER::SetCheckboxesFromFilter( PCB_SELECTION_FILTER_OPTIO
     m_cbOtherItems->SetValue( aOptions.otherItems );
 
     m_cbAllItems->SetValue( aOptions.All() );
+    updatePresetBarState();
 
     Thaw();
 }
@@ -150,6 +217,7 @@ void PANEL_SELECTION_FILTER::OnFilterChanged( wxCommandEvent& aEvent )
     // If any of the other checkboxes turned off, turn off the All Items checkbox
     bool allChecked = setFilterFromCheckboxes( opts );
     m_cbAllItems->SetValue( allChecked );
+    updatePresetBarState();
 }
 
 
@@ -185,9 +253,12 @@ void PANEL_SELECTION_FILTER::onRightClick( wxMouseEvent& aEvent )
     m_onlyCheckbox = cb;
 
     wxString label;
-    label.Printf( _( "Only %s" ),  cb->GetLabel().Lower() );
+    label.Printf( _( "Only %s" ), cb->GetLabel().Lower() );
 
-    menu.Append( new wxMenuItem( &menu, wxID_ANY, label, wxEmptyString, wxITEM_NORMAL ) );
+    menu.Append( new wxMenuItem( &menu, CTX_ONLY, label, wxEmptyString, wxITEM_NORMAL ) );
+    menu.AppendSeparator();
+    menu.Append( new wxMenuItem( &menu, CTX_INVERT, _( "Invert Filter" ), wxEmptyString, wxITEM_NORMAL ) );
+    menu.Append( new wxMenuItem( &menu, CTX_RESET_ALL, _( "Reset All" ), wxEmptyString, wxITEM_NORMAL ) );
 
     menu.Bind( wxEVT_COMMAND_MENU_SELECTED, &PANEL_SELECTION_FILTER::onPopupSelection, this );
 
@@ -195,30 +266,233 @@ void PANEL_SELECTION_FILTER::onRightClick( wxMouseEvent& aEvent )
 }
 
 
+void PANEL_SELECTION_FILTER::onCheckboxLeftDown( wxMouseEvent& aEvent )
+{
+    if( aEvent.AltDown() )
+    {
+        if( wxCheckBox* cb = dynamic_cast<wxCheckBox*>( aEvent.GetEventObject() ) )
+        {
+            soloCheckbox( cb );
+            return;
+        }
+    }
+
+    aEvent.Skip();
+}
+
+
+void PANEL_SELECTION_FILTER::onCheckboxDClick( wxMouseEvent& aEvent )
+{
+    if( wxCheckBox* cb = dynamic_cast<wxCheckBox*>( aEvent.GetEventObject() ) )
+    {
+        soloCheckbox( cb );
+        return;
+    }
+
+    aEvent.Skip();
+}
+
+
 void PANEL_SELECTION_FILTER::onPopupSelection( wxCommandEvent& aEvent )
 {
-    if( !m_onlyCheckbox )
+    switch( aEvent.GetId() )
+    {
+    case CTX_ONLY:
+        if( m_onlyCheckbox )
+            soloCheckbox( m_onlyCheckbox );
+        break;
+
+    case CTX_INVERT:
+        invertFilter();
+        break;
+
+    case CTX_RESET_ALL:
+        applyPreset( PRESET_ALL );
+        break;
+
+    default:
+        break;
+    }
+
+    m_onlyCheckbox = nullptr;
+}
+
+
+std::vector<wxCheckBox*> PANEL_SELECTION_FILTER::itemCheckboxes() const
+{
+    return { m_cbFootprints, m_cbText,     m_cbTracks,     m_cbVias,
+             m_cbPads,       m_cbGraphics, m_cbZones,      m_cbKeepouts,
+             m_cbDimensions, m_cbPoints,   m_cbGridItems,  m_cbOtherItems };
+}
+
+
+void PANEL_SELECTION_FILTER::soloCheckbox( wxCheckBox* aBox )
+{
+    if( !aBox )
         return;
 
-    m_cbAllItems->SetValue( false );
-    m_cbFootprints->SetValue( false );
-    m_cbText->SetValue( false );
-    m_cbTracks->SetValue( false );
-    m_cbVias->SetValue( false );
-    m_cbPads->SetValue( false );
-    m_cbGraphics->SetValue( false );
-    m_cbZones->SetValue( false );
-    m_cbKeepouts->SetValue( false );
-    m_cbDimensions->SetValue( false );
-    m_cbPoints->SetValue( false );
-    m_cbGridItems->SetValue( false );
-    m_cbOtherItems->SetValue( false );
+    const auto boxes = itemCheckboxes();
+    bool       alreadySolo = aBox->GetValue();
 
-    m_onlyCheckbox->SetValue( true );
-    m_onlyCheckbox = nullptr;
+    if( alreadySolo )
+    {
+        for( wxCheckBox* cb : boxes )
+        {
+            if( cb != aBox && cb->GetValue() )
+            {
+                alreadySolo = false;
+                break;
+            }
+        }
+    }
+
+    Freeze();
+
+    if( alreadySolo && !m_preSoloSnapshot.empty() )
+    {
+        for( wxCheckBox* cb : boxes )
+        {
+            if( auto it = m_preSoloSnapshot.find( cb ); it != m_preSoloSnapshot.end() )
+                cb->SetValue( it->second );
+        }
+
+        m_preSoloSnapshot.clear();
+    }
+    else
+    {
+        m_preSoloSnapshot.clear();
+
+        for( wxCheckBox* cb : boxes )
+        {
+            m_preSoloSnapshot[cb] = cb->GetValue();
+            cb->SetValue( cb == aBox );
+        }
+    }
+
+    Thaw();
 
     wxCommandEvent dummy;
     OnFilterChanged( dummy );
+}
+
+
+void PANEL_SELECTION_FILTER::invertFilter()
+{
+    m_preSoloSnapshot.clear();
+
+    Freeze();
+
+    for( wxCheckBox* cb : itemCheckboxes() )
+        cb->SetValue( !cb->GetValue() );
+
+    Thaw();
+
+    wxCommandEvent dummy;
+    OnFilterChanged( dummy );
+}
+
+
+void PANEL_SELECTION_FILTER::applyPreset( int aPresetId )
+{
+    m_preSoloSnapshot.clear();
+
+    Freeze();
+
+    for( wxCheckBox* cb : itemCheckboxes() )
+        cb->SetValue( aPresetId == PRESET_ALL );
+
+    switch( aPresetId )
+    {
+    case PRESET_ROUTE:
+        m_cbTracks->SetValue( true );
+        m_cbVias->SetValue( true );
+        m_cbPads->SetValue( true );
+        break;
+
+    case PRESET_PLACE:
+        m_cbFootprints->SetValue( true );
+        m_cbText->SetValue( true );
+        break;
+
+    case PRESET_ZONES:
+        m_cbZones->SetValue( true );
+        m_cbKeepouts->SetValue( true );
+        break;
+
+    case PRESET_ALL:
+    case PRESET_NONE:
+    default:
+        break;
+    }
+
+    Thaw();
+
+    wxCommandEvent dummy;
+    OnFilterChanged( dummy );
+}
+
+
+void PANEL_SELECTION_FILTER::updatePresetBarState()
+{
+    if( !m_statusBadge )
+        return;
+
+    const auto boxes = itemCheckboxes();
+    int        enabledCount = 0;
+    const int  totalCount = static_cast<int>( boxes.size() );
+
+    for( wxCheckBox* cb : boxes )
+    {
+        if( cb->GetValue() )
+            ++enabledCount;
+    }
+
+    const bool isAll   = ( enabledCount == totalCount );
+    const bool isNone  = ( enabledCount == 0 );
+    const bool isRoute = ( enabledCount == 3 && m_cbTracks->GetValue() && m_cbVias->GetValue()
+                           && m_cbPads->GetValue() );
+    const bool isPlace = ( enabledCount == 2 && m_cbFootprints->GetValue() && m_cbText->GetValue() );
+    const bool isZones = ( enabledCount == 2 && m_cbZones->GetValue() && m_cbKeepouts->GetValue() );
+
+    const wxFont baseFont = KIUI::GetInfoFont( this );
+    wxFont       boldFont = baseFont;
+    boldFont.MakeBold();
+
+    auto styleBtn =
+            [&]( wxButton* aBtn, bool aActive )
+            {
+                if( !aBtn )
+                    return;
+
+                aBtn->SetFont( aActive ? boldFont : baseFont );
+                aBtn->SetForegroundColour( aActive ? wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT )
+                                                   : wxNullColour );
+                aBtn->Refresh();
+            };
+
+    styleBtn( m_btnPresetAll, isAll );
+    styleBtn( m_btnPresetRoute, isRoute );
+    styleBtn( m_btnPresetPlace, isPlace );
+    styleBtn( m_btnPresetZones, isZones );
+    styleBtn( m_btnPresetNone, isNone );
+
+    if( isAll )
+    {
+        m_statusBadge->SetLabel( _( "All" ) );
+        m_statusBadge->SetFont( baseFont );
+        m_statusBadge->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        m_statusBadge->SetToolTip( _( "All item types selectable" ) );
+    }
+    else
+    {
+        m_statusBadge->SetLabel( wxString::Format( wxS( "%d/%d" ), enabledCount, totalCount ) );
+        m_statusBadge->SetFont( boldFont );
+        m_statusBadge->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT ) );
+        m_statusBadge->SetToolTip( wxString::Format( _( "Selection filter active: %d of %d item types enabled" ),
+                                                     enabledCount, totalCount ) );
+    }
+
+    Layout();
 }
 
 
@@ -240,6 +514,18 @@ void PANEL_SELECTION_FILTER::OnLanguageChanged( wxCommandEvent& aEvent )
     m_cbGridItems->SetLabel( _( "Grid Items" ) );
     m_cbOtherItems->SetLabel( _( "Other items" ) );
 
+    if( m_btnPresetAll )
+        m_btnPresetAll->SetLabel( _( "All" ) );
+    if( m_btnPresetRoute )
+        m_btnPresetRoute->SetLabel( _( "Route" ) );
+    if( m_btnPresetPlace )
+        m_btnPresetPlace->SetLabel( _( "Place" ) );
+    if( m_btnPresetZones )
+        m_btnPresetZones->SetLabel( _( "Zones" ) );
+    if( m_btnPresetNone )
+        m_btnPresetNone->SetLabel( _( "None" ) );
+
+    updatePresetBarState();
     m_cbAllItems->GetParent()->Layout();
 
     aEvent.Skip();

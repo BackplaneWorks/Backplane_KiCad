@@ -24,6 +24,10 @@
 #include <widgets/panel_sch_selection_filter_base.h>
 #include <wx/timer.h>
 #include <map>
+#include <vector>
+
+class wxButton;
+class wxStaticText;
 
 class SCH_BASE_FRAME;
 class SCH_SELECTION_TOOL;
@@ -65,8 +69,16 @@ private:
     bool setFilterFromCheckboxes( SCH_SELECTION_FILTER_OPTIONS& aOptions );
 
     void onRightClick( wxMouseEvent& aEvent );
+    void onCheckboxLeftDown( wxMouseEvent& aEvent );
+    void onCheckboxDClick( wxMouseEvent& aEvent );
 
     void onPopupSelection( wxCommandEvent& aEvent );
+
+    void soloCheckbox( wxCheckBox* aBox );
+    void invertFilter();
+    void applyPreset( int aPresetId );
+    void updatePresetBarState();
+    std::vector<wxCheckBox*> itemCheckboxes() const;
 
     void flashCheckbox( wxCheckBox* aBox );
     wxColour flashColour( int aStep ) const;
@@ -78,6 +90,12 @@ private:
     SCH_BASE_FRAME*                     m_frame;
     SCH_SELECTION_TOOL*                 m_tool;
     wxCheckBox*                         m_onlyCheckbox;
+    wxButton*                           m_btnPresetAll;
+    wxButton*                           m_btnPresetWires;
+    wxButton*                           m_btnPresetSymbols;
+    wxButton*                           m_btnPresetNone;
+    wxStaticText*                       m_statusBadge;
+    std::map<wxCheckBox*, bool>         m_preSoloSnapshot;
     std::map<wxCheckBox*, int>          m_flashCounters;
     wxTimer                             m_flashTimer;
     int                                 m_flashSteps;
