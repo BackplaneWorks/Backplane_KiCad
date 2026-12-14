@@ -67,6 +67,7 @@ set( QA_PCBNEW_SRCS
     test_component_classes.cpp
     test_connectivity_clusters.cpp
     test_via_validation.cpp
+    test_hdi_via_span.cpp
     test_convert_tool.cpp
     test_generator_load_save.cpp
     test_glb_utils.cpp
