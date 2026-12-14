@@ -689,19 +689,19 @@ void APPEARANCE_CONTROLS::createControls()
                                              : wxString();
 
         auto makeFocusBtn =
-                [&]( const wxString& aLabel, const wxString& aTip ) -> wxButton*
+                [&]( const wxString& aLabel, const wxString& aTip, bool aLast = false ) -> wxButton*
                 {
                     auto* btn = new wxButton( m_panelLayers, wxID_ANY, aLabel, wxDefaultPosition,
                                               wxDefaultSize, wxBU_EXACTFIT );
                     btn->SetFont( infoFont );
                     btn->SetToolTip( aTip + hotkeySuffix );
-                    focusBtns->Add( btn, 1, wxEXPAND | wxRIGHT, FromDIP( 2 ) );
+                    focusBtns->Add( btn, 1, wxEXPAND | ( aLast ? 0 : wxRIGHT ), FromDIP( 2 ) );
                     return btn;
                 };
 
         m_btnFocusNormal = makeFocusBtn( _( "Normal" ), _( "Show all layers at full contrast" ) );
         m_btnFocusDim    = makeFocusBtn( _( "Dim" ), _( "Dim inactive layers to focus active layer" ) );
-        m_btnFocusHide   = makeFocusBtn( _( "Hide" ), _( "Hide inactive layers (single-layer focus)" ) );
+        m_btnFocusHide   = makeFocusBtn( _( "Hide" ), _( "Hide inactive layers (single-layer focus)" ), true );
 
         focusOuter->Add( focusBtns, 0, wxEXPAND | wxBOTTOM, FromDIP( 2 ) );
 
@@ -718,7 +718,7 @@ void APPEARANCE_CONTROLS::createControls()
                                      10, 95 );
 
         m_dimSlider = new wxSlider( m_panelLayers, wxID_ANY, initialDim, 10, 95,
-                                    wxDefaultPosition, wxSize( -1, FromDIP( 18 ) ), wxSL_HORIZONTAL );
+                                    wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL );
         m_dimSlider->SetToolTip( _( "Adjust inactive layer dimming live (auto-enables Dim mode)" ) );
         m_dimSlider->Bind( wxEVT_SCROLL_THUMBTRACK,
                            [this]( wxScrollEvent& aEvent )
@@ -735,16 +735,17 @@ void APPEARANCE_CONTROLS::createControls()
 
         m_dimValueLabel = new wxStaticText( m_panelLayers, wxID_ANY,
                                             wxString::Format( wxS( "%d%%" ), initialDim ),
-                                            wxDefaultPosition, wxSize( FromDIP( 30 ), -1 ),
+                                            wxDefaultPosition, wxSize( FromDIP( 32 ), -1 ),
                                             wxALIGN_RIGHT | wxST_NO_AUTORESIZE );
         m_dimValueLabel->SetFont( infoFont );
         m_dimValueLabel->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
         dimRow->Add( m_dimValueLabel, 0, wxALIGN_CENTER_VERTICAL );
 
-        focusOuter->Add( dimRow, 0, wxEXPAND );
+        focusOuter->Add( dimRow, 0, wxEXPAND | wxTOP, FromDIP( 1 ) );
 
         m_panelLayersSizer->Insert( 0, focusOuter, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM,
                                     FromDIP( 3 ) );
+        m_panelLayers->Layout();
     }
 
     // Create layer display options
