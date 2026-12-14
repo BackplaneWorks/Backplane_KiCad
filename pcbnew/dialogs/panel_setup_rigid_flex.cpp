@@ -14,6 +14,7 @@
 #include <wx/button.h>
 #include <wx/choicdlg.h>
 #include <wx/dialog.h>
+#include <wx/display.h>
 #include <wx/grid.h>
 #include <wx/notebook.h>
 #include <wx/dcbuffer.h>
@@ -50,6 +51,28 @@ wxColour plyColour( const BOARD_STRUCTURE_MATERIAL& aMaterial )
     return wxColour( 120, 150, 95 ); // FR4 / prepreg
 }
 
+/// Clamp an initial dialog size so it stays within the active display's work area.
+wxSize clampedDialogSize( wxWindow* aParent, wxSize aDesired )
+{
+    int idx = aParent ? wxDisplay::GetFromWindow( aParent ) : wxNOT_FOUND;
+    if( idx == wxNOT_FOUND )
+        idx = 0;
+
+    if( wxDisplay::GetCount() > 0 )
+    {
+        const wxRect work = wxDisplay( idx ).GetClientArea();
+        if( work.GetWidth() > 0 && work.GetHeight() > 0 )
+        {
+            const int maxW = std::max( 640, ( work.GetWidth() * 92 ) / 100 );
+            const int maxH = std::max( 480, ( work.GetHeight() * 92 ) / 100 );
+            aDesired.SetWidth( std::min( aDesired.GetWidth(), maxW ) );
+            aDesired.SetHeight( std::min( aDesired.GetHeight(), maxH ) );
+        }
+    }
+
+    return aDesired;
+}
+
 /**
  * Editor for one regional sub-stack: ordered plies with category, material,
  * copper layer (by board layer name), thickness with tolerances, Dk/Df and
@@ -62,7 +85,8 @@ class STACK_LAYERS_DIALOG : public wxDialog
 public:
     STACK_LAYERS_DIALOG( wxWindow* parent, const BOARD* aBoard, BOARD_STRUCTURE_STACK& stack ) :
             wxDialog( parent, wxID_ANY, wxString::Format( _( "Sub-Stack Layers: %s" ), wxString::FromUTF8( stack.name ) ),
-                      wxDefaultPosition, wxSize( 1780, 640 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
+                      wxDefaultPosition, clampedDialogSize( parent, wxSize( 1480, 640 ) ),
+                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
             m_board( aBoard ), m_stack( stack ), m_working( stack )
     {
         m_layerNames.Add( wxS( "-" ) );
@@ -148,6 +172,7 @@ public:
         for( int col = 0; col < C_COUNT; ++col )
             m_grid->SetColSize( col, std::max( m_grid->GetColSize( col ) + 14, widths[col] ) );
         RefreshSummary();
+        CentreOnParent();
     }
 
 private:
@@ -1157,7 +1182,7 @@ bool PANEL_SETUP_RIGID_FLEX::TransferDataFromWindow()
             const wxString token = copper.GetNextToken().Trim().Trim( false );
             long layer = -1;
             if( !token.ToLong( &layer ) )
-                layer = m_frame && m_frame->GetBoard() ? m_frame->GetBoard()->GetLayerID( token ) : -1;
+                layer = m_board ? m_board->GetLayerID( token ) : -1;
             if( layer >= 0 && IsCopperLayer( static_cast<int>( layer ) ) )
                 structure.stacks[i].copper_layers.push_back( layer );
         }

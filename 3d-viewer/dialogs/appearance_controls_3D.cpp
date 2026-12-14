@@ -242,24 +242,27 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
             {
                 const bool construction = aEvent.IsChecked();
                 m_frame->GetAdapter().SetConstructionView( construction );
-                m_cbConstructionView->Enable( m_frame->GetAdapter().m_Cfg->m_Render.engine
-                                               == RENDER_ENGINE::OPENGL
-                                               && m_frame->GetBoard()
-                                               && !m_frame->GetBoard()->GetBoardStructure().Empty() );
-                m_cbFoldedView->Enable( construction
-                                         && m_frame->GetAdapter().m_Cfg->m_Render.engine
-                                                == RENDER_ENGINE::OPENGL );
+                if( !construction && m_frame->GetAdapter().GetFoldedView() )
+                {
+                    m_frame->GetAdapter().SetFoldedView( false );
+                    m_cbFoldedView->SetValue( false );
+                }
                 updateFoldControls();
                 m_frame->NewDisplay( true );
             } );
 
     m_cbFoldedView = new wxCheckBox( m_panelLayers, wxID_ANY, _( "Fold rigid-flex board" ) );
     m_cbFoldedView->SetFont( infoFont );
-    m_cbFoldedView->SetToolTip( _( "Display rigid-flex structural regions in their cylindrical folded state (OpenGL only)" ) );
+    m_cbFoldedView->SetToolTip( _( "Display rigid-flex structural regions in their cylindrical folded state (OpenGL only; enables Construction view automatically)" ) );
     m_cbFoldedView->Bind( wxEVT_CHECKBOX,
             [this]( wxCommandEvent& aEvent )
             {
                 const bool folded = aEvent.IsChecked();
+                if( folded && !m_frame->GetAdapter().GetConstructionView() )
+                {
+                    m_frame->GetAdapter().SetConstructionView( true );
+                    m_cbConstructionView->SetValue( true );
+                }
                 m_frame->GetAdapter().SetFoldedView( folded );
                 m_cbFoldedView->SetLabel( _( "Fold rigid-flex board" ) );
                 updateFoldControls();
@@ -934,13 +937,9 @@ void APPEARANCE_CONTROLS_3D::UpdateLayerCtls()
         m_cbUseBoardEditorCopperColors->SetValue( cfg->m_Render.use_board_editor_copper_colors );
         const bool construction = m_frame->GetAdapter().GetConstructionView();
         m_cbConstructionView->SetValue( construction );
-        m_cbConstructionView->Enable( cfg->m_Render.engine == RENDER_ENGINE::OPENGL
-                                      && m_frame->GetBoard()
-                                      && !m_frame->GetBoard()->GetBoardStructure().Empty() );
         const bool folded = m_frame->GetAdapter().GetFoldedView();
         m_cbFoldedView->SetValue( folded );
         m_cbFoldedView->SetLabel( _( "Fold rigid-flex board" ) );
-        m_cbFoldedView->Enable( construction && cfg->m_Render.engine == RENDER_ENGINE::OPENGL );
         updateFoldControls();
     }
 }
@@ -948,25 +947,50 @@ void APPEARANCE_CONTROLS_3D::UpdateLayerCtls()
 
 void APPEARANCE_CONTROLS_3D::updateFoldControls()
 {
-    if( !m_foldSlider || !m_foldLabel )
+    if( !m_foldSlider || !m_foldLabel || !m_cbConstructionView || !m_cbFoldedView )
         return;
+
+    const BOARD* board = m_frame->GetBoard();
+    const bool hasStructure = board && !board->GetBoardStructure().Empty();
+    const size_t bendCount = hasStructure ? board->GetBoardStructure().bends.size() : 0;
+    const bool isOpenGL = m_frame->GetAdapter().m_Cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
+
+    const bool visibilityChanged = ( m_cbConstructionView->IsShown() != hasStructure );
+    m_cbConstructionView->Show( hasStructure );
+    m_cbFoldedView->Show( hasStructure );
+    m_foldLabel->Show( hasStructure );
+    m_foldSlider->Show( hasStructure );
+
+    m_cbConstructionView->Enable( hasStructure && isOpenGL );
+    m_cbFoldedView->Enable( hasStructure && isOpenGL && bendCount > 0 );
 
     const int percent = KiROUND( m_frame->GetAdapter().GetFoldFraction() * 100.0 );
 
     if( m_foldSlider->GetValue() != percent )
         m_foldSlider->SetValue( percent );
 
-    m_foldLabel->SetLabel( wxString::Format( _( "Fold state: %d%%" ), percent ) );
+    if( bendCount == 1 )
+        m_foldLabel->SetLabel( wxString::Format( _( "Fold state: %d%% (1 bend)" ), percent ) );
+    else if( bendCount > 1 )
+        m_foldLabel->SetLabel( wxString::Format( _( "Fold state: %d%% (%zu bends)" ), percent, bendCount ) );
+    else
+        m_foldLabel->SetLabel( wxString::Format( _( "Fold state: %d%%" ), percent ) );
 
     const bool enabled = m_cbFoldedView->IsEnabled() && m_cbFoldedView->GetValue();
     m_foldSlider->Enable( enabled );
     m_foldLabel->Enable( enabled );
 
+    if( visibilityChanged && m_panelLayers )
+        m_panelLayers->Layout();
+
     // The scene rebuild that follows blocks the event loop; repaint the
     // scrubber now so its thumb always matches the label.
-    m_foldSlider->Refresh();
-    m_foldSlider->Update();
-    m_foldLabel->Refresh();
+    if( hasStructure )
+    {
+        m_foldSlider->Refresh();
+        m_foldSlider->Update();
+        m_foldLabel->Refresh();
+    }
 }
 
 

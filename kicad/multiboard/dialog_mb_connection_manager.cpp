@@ -21,6 +21,7 @@
 
 #include <wx/button.h>
 #include <wx/choice.h>
+#include <wx/display.h>
 #include <wx/grid.h>
 #include <wx/listctrl.h>
 #include <wx/msgdlg.h>
@@ -37,6 +38,27 @@ namespace MULTIBOARD
 
 namespace
 {
+
+wxSize ClampDialogToDisplay( wxWindow* aParent, wxSize aDesired )
+{
+    int idx = aParent ? wxDisplay::GetFromWindow( aParent ) : wxNOT_FOUND;
+    if( idx == wxNOT_FOUND )
+        idx = 0;
+
+    if( wxDisplay::GetCount() > 0 )
+    {
+        const wxRect work = wxDisplay( idx ).GetClientArea();
+        if( work.GetWidth() > 0 && work.GetHeight() > 0 )
+        {
+            const int maxW = std::max( 640, ( work.GetWidth() * 92 ) / 100 );
+            const int maxH = std::max( 480, ( work.GetHeight() * 92 ) / 100 );
+            aDesired.SetWidth( std::min( aDesired.GetWidth(), maxW ) );
+            aDesired.SetHeight( std::min( aDesired.GetHeight(), maxH ) );
+        }
+    }
+
+    return aDesired;
+}
 
 wxString FormatErcLabel( ERC_CODE aCode, const MB_PIN_MAPPING* aPm = nullptr )
 {
@@ -75,7 +97,7 @@ DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION a
                   aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD
                           ? _( "Multi-Board ECO Preview — Import Changes from Child Boards" )
                           : _( "Multi-Board ECO Preview — Update Child Boards" ),
-                  wxDefaultPosition, wxSize( 1380, 560 ),
+                  wxDefaultPosition, ClampDialogToDisplay( aParent, wxSize( 1380, 560 ) ),
                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_direction( aDirection ),
         m_actions( std::move( aActions ) )
@@ -211,7 +233,8 @@ void DIALOG_MB_ECO_PREVIEW::OnExecute( wxCommandEvent& )
 DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParent,
                                                             MB_SCHEMATIC& aSchematic ) :
         wxDialog( aParent, wxID_ANY, _( "Multi-Board Connection Manager" ), wxDefaultPosition,
-                  wxSize( 1380, 820 ), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
+                  ClampDialogToDisplay( aParent, wxSize( 1380, 820 ) ),
+                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_schematic( aSchematic )
 {
     auto* root = new wxBoxSizer( wxVERTICAL );
@@ -492,6 +515,7 @@ void DIALOG_MB_CONNECTION_MANAGER::OnCellChanged( wxGridEvent& aEvent )
     {
         pm.to_pin = val;
         pm.swapped = true;
+        pm.to_net.clear();
         if( const auto* mod = m_schematic.FindModule( conn.to_module ) )
         {
             if( const auto* entry = mod->FindEntry( conn.to_entry ) )
@@ -501,28 +525,50 @@ void DIALOG_MB_CONNECTION_MANAGER::OnCellChanged( wxGridEvent& aEvent )
             }
         }
         m_modified = true;
-        RefreshErc();
+        CallAfter( [this]() { RefreshErc(); } );
     }
     else if( col == 11 ) // System Net edited
     {
         pm.system_net = val;
         m_modified = true;
-        RefreshErc();
+        CallAfter( [this]() { RefreshErc(); } );
     }
 }
 
 void DIALOG_MB_CONNECTION_MANAGER::OnSwapPins( wxCommandEvent& )
 {
-    wxArrayInt sel = m_grid->GetSelectedRows();
-    if( sel.size() != 2 )
+    std::set<int> selectedRows;
+    for( int r : m_grid->GetSelectedRows() )
+        selectedRows.insert( r );
+
+    const wxGridCellCoordsArray blockTL = m_grid->GetSelectionBlockTopLeft();
+    const wxGridCellCoordsArray blockBR = m_grid->GetSelectionBlockBottomRight();
+    for( size_t i = 0; i < blockTL.size() && i < blockBR.size(); ++i )
+    {
+        for( int r = blockTL[i].GetRow(); r <= blockBR[i].GetRow(); ++r )
+            selectedRows.insert( r );
+    }
+    for( const wxGridCellCoords& c : m_grid->GetSelectedCells() )
+        selectedRows.insert( c.GetRow() );
+
+    if( selectedRows.size() != 2 )
     {
         wxMessageBox( _( "Select exactly two rows in the same connection to swap their target pins." ),
                       _( "Swap Pins" ), wxOK | wxICON_INFORMATION, this );
         return;
     }
 
-    const auto& a = m_visibleRows[sel[0]];
-    const auto& b = m_visibleRows[sel[1]];
+    auto it = selectedRows.begin();
+    const int rowA = *it++;
+    const int rowB = *it;
+    if( rowA < 0 || rowB < 0 || static_cast<size_t>( rowA ) >= m_visibleRows.size()
+        || static_cast<size_t>( rowB ) >= m_visibleRows.size() )
+    {
+        return;
+    }
+
+    const auto& a = m_visibleRows[rowA];
+    const auto& b = m_visibleRows[rowB];
     if( a.conn_idx != b.conn_idx )
     {
         wxMessageBox( _( "Both selected rows must belong to the same connection." ),
@@ -540,12 +586,33 @@ void DIALOG_MB_CONNECTION_MANAGER::OnSwapPins( wxCommandEvent& )
 
 void DIALOG_MB_CONNECTION_MANAGER::OnReversePinout( wxCommandEvent& )
 {
+    std::string connId;
     int row = m_grid->GetGridCursorRow();
-    if( row < 0 || static_cast<size_t>( row ) >= m_visibleRows.size() )
-        return;
+    if( row >= 0 && static_cast<size_t>( row ) < m_visibleRows.size() )
+    {
+        connId = m_schematic.connections[m_visibleRows[row].conn_idx].id;
+    }
+    else if( m_filterChoice && m_filterChoice->GetSelection() >= 2 )
+    {
+        const size_t idx = static_cast<size_t>( m_filterChoice->GetSelection() - 2 );
+        if( idx < m_schematic.connections.size() )
+            connId = m_schematic.connections[idx].id;
+    }
+    else if( !m_visibleRows.empty() )
+    {
+        wxArrayInt sel = m_grid->GetSelectedRows();
+        if( !sel.empty() && sel[0] >= 0 && static_cast<size_t>( sel[0] ) < m_visibleRows.size() )
+            connId = m_schematic.connections[m_visibleRows[sel[0]].conn_idx].id;
+    }
 
-    const auto& ref = m_visibleRows[row];
-    if( ReverseConnectionPinout( m_schematic, m_schematic.connections[ref.conn_idx].id ) )
+    if( connId.empty() )
+    {
+        wxMessageBox( _( "Select a row or filter to a connection to reverse its pinout." ),
+                      _( "Reverse Pinout" ), wxOK | wxICON_INFORMATION, this );
+        return;
+    }
+
+    if( ReverseConnectionPinout( m_schematic, connId ) )
     {
         m_modified = true;
         RefreshErc();
@@ -577,6 +644,15 @@ void DIALOG_MB_CONNECTION_MANAGER::ShowEcoPreview( ECO_DIRECTION aDirection )
         if( res.applied_count > 0 )
             m_modified = true;
         RefreshErc();
+
+        if( !res.errors.empty() )
+        {
+            wxString msg = wxString::Format( _( "Applied %d ECO change(s), with %zu error(s):\n\n" ),
+                                             res.applied_count, res.errors.size() );
+            for( const std::string& err : res.errors )
+                msg += wxS( "• " ) + wxString::FromUTF8( err ) + wxS( "\n" );
+            wxMessageBox( msg, _( "Multi-Board ECO Warnings" ), wxOK | wxICON_WARNING, this );
+        }
     }
 }
 

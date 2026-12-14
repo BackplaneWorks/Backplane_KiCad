@@ -165,7 +165,40 @@ bool DRC_TEST_PROVIDER_BOARD_STRUCTURE::Run()
                         item->GetPosition(), item, nullptr, layer );
         }
     };
-    for( PCB_TRACK* track : board->Tracks() ) checkCopper( track );
+    for( PCB_TRACK* track : board->Tracks() )
+    {
+        if( track->Type() == PCB_VIA_T )
+        {
+            PCB_VIA* via = static_cast<PCB_VIA*>( track );
+            if( const BOARD_STRUCTURE_REGION* region = structure.RegionAt( via->GetPosition() ) )
+            {
+                if( const BOARD_STRUCTURE_STACK* stack = structure.StackForRegion( *region ) )
+                {
+                    LSET stackCopper;
+                    for( int layer : stack->copper_layers )
+                    {
+                        if( IsCopperLayer( layer ) )
+                            stackCopper.set( static_cast<PCB_LAYER_ID>( layer ) );
+                    }
+                    stackCopper &= enabledCopper;
+
+                    const LSET viaCopper = via->GetLayerSet() & enabledCopper;
+                    if( ( viaCopper & ~stackCopper ).any() )
+                    {
+                        report( DRCE_FLEX_STRUCTURE,
+                                wxString::Format( _( "via span %s-%s is not carried by region '%s' (sub-stack '%s')" ),
+                                                  board->GetLayerName( via->TopLayer() ),
+                                                  board->GetLayerName( via->BottomLayer() ),
+                                                  wxString::FromUTF8( region->name ),
+                                                  wxString::FromUTF8( stack->name ) ),
+                                via->GetPosition(), via, nullptr, via->TopLayer() );
+                        continue;
+                    }
+                }
+            }
+        }
+        checkCopper( track );
+    }
     for( FOOTPRINT* fp : board->Footprints() ) for( PAD* pad : fp->Pads() ) checkCopper( pad );
     for( ZONE* zone : board->Zones() )
     {
