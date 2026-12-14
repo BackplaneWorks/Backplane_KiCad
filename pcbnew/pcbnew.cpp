@@ -39,6 +39,7 @@
 #include <kiface_services.h>
 #include <kiway_holder.h>
 #include <pcb_edit_frame.h>
+#include <tools/pcb_command_palette.h>
 #include <macros.h>
 #include <gestfich.h>
 #include <paths.h>
@@ -859,6 +860,9 @@ bool IFACE::OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway )
         m_jobHandler->SetReporter( &CLI_REPORTER::GetInstance() );
         m_jobHandler->SetProgressReporter( &CLI_PROGRESS_REPORTER::GetInstance() );
     }
+
+    // The command palette of the board editor also goes to footprints, nets and layers
+    PCB_COMMAND_PALETTE::Register();
 
     // Register the PCB and footprint merge drivers with libgit2 so
     // .gitattributes entries `merge=kicad-pcb` and `merge=kicad-fp` route

@@ -41,6 +41,7 @@ set( QA_COMMON_SRCS
     test_clipboard.cpp
     test_collector.cpp
     test_color4d.cpp
+    test_command_palette.cpp
     test_commit.cpp
     test_compatibility_report.cpp
     test_coroutine.cpp
@@ -110,6 +111,7 @@ set( QA_COMMON_SRCS
     test_notifications_manager.cpp
     test_paged_dialog.cpp
     test_project_archiver.cpp
+    test_properties_panel.cpp
     test_property.cpp
     test_svg_plotter.cpp
     test_property_holder.cpp

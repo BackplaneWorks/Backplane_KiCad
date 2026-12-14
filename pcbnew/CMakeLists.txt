@@ -565,6 +565,7 @@ set( PCBNEW_CLASS_SRCS
     tools/item_modification_routine.cpp
     tools/match_properties_tool.cpp
     tools/pad_tool.cpp
+    tools/pcb_command_palette.cpp
     tools/pcb_control.cpp
     tools/pcb_design_block_control.cpp
     tools/pcb_group_tool.cpp
