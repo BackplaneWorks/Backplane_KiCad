@@ -26,6 +26,8 @@ add_executable( qa_pcbnew_tools
 
     tools/fill_bench/fill_bench_tool.cpp
 
+    tools/interact_bench/interact_bench_tool.cpp
+
     tools/polygon_generator/polygon_generator.cpp
 
     tools/polygon_triangulation/polygon_triangulation.cpp
