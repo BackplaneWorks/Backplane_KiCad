@@ -83,6 +83,7 @@
 #include <tool/action_toolbar.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
+#include <tool/cross_probe_flash.h>
 #include <tool/embed_tool.h>
 #include <tool/picker_tool.h>
 #include <tool/properties_tool.h>
@@ -528,101 +529,27 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
 void SCH_EDIT_FRAME::StartCrossProbeFlash( const std::vector<SCH_ITEM*>& aItems )
 {
-    if( !eeconfig()->m_CrossProbing.flash_selection )
-    {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash: aborted (setting disabled) items=%zu", aItems.size() );
+    if( !eeconfig()->m_CrossProbing.flash_selection || aItems.empty() || !GetCanvas() )
         return;
-    }
 
-    if( aItems.empty() )
+    if( auto* tool = GetToolManager()->GetTool<SCH_SELECTION_TOOL>() )
     {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash: aborted (no items)" );
-        return;
+        m_crossProbeFlashing = CROSS_PROBE_FLASH::Start(
+                m_crossProbeFlashTimer, *GetCanvas(), tool->GetSelection(),
+                m_crossProbeFlashItems, m_crossProbeFlashPhase );
     }
-
-    if( m_crossProbeFlashing )
-    {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash: restarting existing flash (phase=%d)",
-                    m_crossProbeFlashPhase );
-        m_crossProbeFlashTimer.Stop();
-    }
-
-    wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash: starting with %zu items", aItems.size() );
-    m_crossProbeFlashItems.clear();
-
-    for( SCH_ITEM* it : aItems )
-        m_crossProbeFlashItems.push_back( it->m_Uuid );
-
-    m_crossProbeFlashPhase = 0;
-    m_crossProbeFlashing = true;
-
-    if( !m_crossProbeFlashTimer.GetOwner() )
-        m_crossProbeFlashTimer.SetOwner( this );
-
-    [[maybe_unused]] bool started = m_crossProbeFlashTimer.Start( 500, wxTIMER_CONTINUOUS );
-    wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash: timer start=%d id=%d", (int) started,
-                m_crossProbeFlashTimer.GetId() );
 }
 
 
-void SCH_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
+void SCH_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& )
 {
-    wxLogTrace( traceCrossProbeFlash, "Timer(SCH) fired: phase=%d running=%d items=%zu", m_crossProbeFlashPhase,
-                (int) m_crossProbeFlashing, m_crossProbeFlashItems.size() );
-
-    if( !m_crossProbeFlashing || !GetToolManager() )
-    {
-        wxLogTrace( traceCrossProbeFlash, "Timer fired without active flashing or tools (ignored)" );
-        return;
-    }
-
-    SCH_SELECTION_TOOL* selTool = GetToolManager()->GetTool<SCH_SELECTION_TOOL>();
-
-    if( !selTool )
+    if( !m_crossProbeFlashing )
         return;
 
-    bool prevGuard = m_syncingPcbToSchSelection;
-    m_syncingPcbToSchSelection = true;
-
-    if( m_crossProbeFlashPhase % 2 == 0 )
-    {
-        selTool->ClearSelection( true );
-        wxLogTrace( traceCrossProbeFlash, "Phase %d: cleared selection", m_crossProbeFlashPhase );
-    }
-    else
-    {
-        for( const KIID& id : m_crossProbeFlashItems )
-        {
-            if( SCH_ITEM* item = Schematic().ResolveItem( id, nullptr, true ) )
-                selTool->AddItemToSel( item, true );
-        }
-
-        wxLogTrace( traceCrossProbeFlash, "Phase %d: restored %zu items", m_crossProbeFlashPhase,
-                    m_crossProbeFlashItems.size() );
-    }
-
-    if( GetCanvas() )
-    {
-        GetCanvas()->ForceRefresh();
-        wxLogTrace( traceCrossProbeFlash, "Phase %d: forced canvas refresh", m_crossProbeFlashPhase );
-    }
-
-    m_syncingPcbToSchSelection = prevGuard;
-    m_crossProbeFlashPhase++;
-
-    if( m_crossProbeFlashPhase > 6 )
-    {
-        for( const KIID& id : m_crossProbeFlashItems )
-        {
-            if( SCH_ITEM* item = Schematic().ResolveItem( id, nullptr, true ) )
-                selTool->AddItemToSel( item, true );
-        }
-
-        m_crossProbeFlashing = false;
-        m_crossProbeFlashTimer.Stop();
-        wxLogTrace( traceCrossProbeFlash, "Flashing complete. Final selection size=%zu",
-                    m_crossProbeFlashItems.size() );
-    }
+    auto* tool = GetToolManager() ? GetToolManager()->GetTool<SCH_SELECTION_TOOL>() : nullptr;
+    m_crossProbeFlashing = CROSS_PROBE_FLASH::Tick(
+            m_crossProbeFlashTimer, GetCanvas(), tool ? &tool->GetSelection() : nullptr,
+            m_crossProbeFlashItems, m_crossProbeFlashPhase );
 }
 
 
