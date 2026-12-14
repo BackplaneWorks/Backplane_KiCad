@@ -75,6 +75,9 @@ public:
     void Clear();
     void RefreshColumnNames();
 
+    int  GetResultCount() const;
+    bool FocusFirstResult( bool aActivate = false );
+
     std::shared_ptr<SEARCH_HANDLER> GetSearchHandler() const { return m_handler; }
 
 private:

@@ -87,6 +87,8 @@ protected:
     void             OnLanguageChange( wxCommandEvent& aEvent );
     SEARCH_PANE_TAB* GetCurrentTab() const;
     void             OnClosed( wxAuiManagerEvent& aEvent );
+    void             updateTabLabel( size_t aPageIdx, bool aShowCount );
+    bool             isSearchCtrlFocused() const;
 
 private:
     std::vector<std::shared_ptr<SEARCH_HANDLER>> m_handlers;

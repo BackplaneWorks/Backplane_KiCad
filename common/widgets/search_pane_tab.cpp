@@ -357,3 +357,32 @@ void SEARCH_PANE_TAB::RefreshColumnNames()
 {
     m_listView->RefreshColumnNames();
 }
+
+
+int SEARCH_PANE_TAB::GetResultCount() const
+{
+    return m_listView ? m_listView->GetItemCount() : 0;
+}
+
+
+bool SEARCH_PANE_TAB::FocusFirstResult( bool aActivate )
+{
+    if( !m_listView || m_listView->GetItemCount() <= 0 )
+        return false;
+
+    for( long idx = m_listView->GetFirstSelected(); idx >= 0;
+         idx = m_listView->GetNextSelected( idx ) )
+    {
+        m_listView->Select( idx, false );
+    }
+
+    m_listView->SetFocus();
+    m_listView->Select( 0, true );
+    m_listView->Focus( 0 );
+    m_listView->EnsureVisible( 0 );
+
+    if( aActivate && m_handler )
+        m_handler->ActivateItem( 0 );
+
+    return true;
+}
