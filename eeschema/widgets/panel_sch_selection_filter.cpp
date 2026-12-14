@@ -23,8 +23,29 @@
 #include <tool/tool_manager.h>
 #include <tools/sch_selection_tool.h>
 #include <widgets/panel_sch_selection_filter.h>
-#include <wx/settings.h>
+#include <wx/button.h>
 #include <wx/dcbuffer.h>
+#include <wx/settings.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
+
+namespace
+{
+enum SCH_FILTER_PRESET
+{
+    SCH_PRESET_ALL = 0,
+    SCH_PRESET_WIRES,
+    SCH_PRESET_SYMBOLS,
+    SCH_PRESET_NONE
+};
+
+enum SCH_FILTER_CTX_ID
+{
+    SCH_CTX_ONLY = wxID_HIGHEST + 70,
+    SCH_CTX_INVERT,
+    SCH_CTX_RESET_ALL
+};
+} // namespace
 
 
 wxDEFINE_EVENT( EVT_SCH_SELECTION_FILTER_FLASH, SCH_SELECTION_FILTER_EVENT );
@@ -32,7 +53,12 @@ wxDEFINE_EVENT( EVT_SCH_SELECTION_FILTER_FLASH, SCH_SELECTION_FILTER_EVENT );
 PANEL_SCH_SELECTION_FILTER::PANEL_SCH_SELECTION_FILTER( wxWindow* aParent ) :
         PANEL_SCH_SELECTION_FILTER_BASE( aParent ),
         m_frame( dynamic_cast<SCH_BASE_FRAME*>( aParent ) ),
-        m_onlyCheckbox( nullptr )
+        m_onlyCheckbox( nullptr ),
+        m_btnPresetAll( nullptr ),
+        m_btnPresetWires( nullptr ),
+        m_btnPresetSymbols( nullptr ),
+        m_btnPresetNone( nullptr ),
+        m_statusBadge( nullptr )
 {
     wxFont font = KIUI::GetInfoFont( this );
     m_cbLockedItems->SetFont( font );
@@ -53,20 +79,59 @@ PANEL_SCH_SELECTION_FILTER::PANEL_SCH_SELECTION_FILTER( wxWindow* aParent ) :
     m_tool = m_frame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>();
     wxASSERT( m_tool );
 
-    SCH_SELECTION_FILTER_OPTIONS& opts = m_tool->GetFilter();
-    SetCheckboxesFromFilter( opts );
+    const bool isSymEdit = ( m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR );
 
-    m_cbSymbols->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbText->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbWires->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbLabels->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbPins->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbGraphics->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbImages->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbOtherItems->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
-    m_cbRuleAreas->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
+    if( wxSizer* baseSizer = GetSizer() )
+    {
+        SetSizer( nullptr, false );
 
-    if( m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR )
+        wxBoxSizer* outerSizer = new wxBoxSizer( wxVERTICAL );
+        wxBoxSizer* presetSizer = new wxBoxSizer( wxHORIZONTAL );
+
+        auto makePresetBtn =
+                [&]( const wxString& aLabel, const wxString& aTip, int aPresetId ) -> wxButton*
+                {
+                    wxButton* btn = new wxButton( this, wxID_ANY, aLabel, wxDefaultPosition,
+                                                  wxDefaultSize, wxBU_EXACTFIT );
+                    btn->SetFont( font );
+                    btn->SetToolTip( aTip );
+                    btn->Bind( wxEVT_BUTTON,
+                               [this, aPresetId]( wxCommandEvent& )
+                               {
+                                   applyPreset( aPresetId );
+                               } );
+                    presetSizer->Add( btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 2 ) );
+                    return btn;
+                };
+
+        m_btnPresetAll = makePresetBtn( _( "All" ), _( "Select all item types" ), SCH_PRESET_ALL );
+
+        if( isSymEdit )
+        {
+            m_btnPresetWires = makePresetBtn( _( "Pins" ), _( "Pins only" ), SCH_PRESET_WIRES );
+        }
+        else
+        {
+            m_btnPresetWires   = makePresetBtn( _( "Wires" ), _( "Wires, labels, and pins only" ), SCH_PRESET_WIRES );
+            m_btnPresetSymbols = makePresetBtn( _( "Symbols" ), _( "Symbols and text only" ), SCH_PRESET_SYMBOLS );
+        }
+
+        m_btnPresetNone = makePresetBtn( _( "None" ), _( "Clear all item types" ), SCH_PRESET_NONE );
+
+        presetSizer->AddStretchSpacer( 1 );
+
+        m_statusBadge = new wxStaticText( this, wxID_ANY, wxEmptyString );
+        m_statusBadge->SetFont( font );
+        presetSizer->Add( m_statusBadge, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP( 4 ) );
+
+        outerSizer->Add( presetSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP( 4 ) );
+        outerSizer->Add( baseSizer, 1, wxEXPAND );
+
+        SetSizer( outerSizer );
+        Layout();
+    }
+
+    if( isSymEdit )
     {
         Freeze();
         m_gridSizer->SetItemPosition( m_cbSymbols, wxGBPosition( 6, 0 ) );
@@ -85,6 +150,17 @@ PANEL_SCH_SELECTION_FILTER::PANEL_SCH_SELECTION_FILTER( wxWindow* aParent ) :
         m_gridSizer->SetItemPosition( m_cbOtherItems, wxGBPosition( 2, 1 ) );
         Thaw();
     }
+
+    for( wxCheckBox* cb : itemCheckboxes() )
+    {
+        cb->SetToolTip( _( "Right-click or Alt+click to solo (Alt+click again to restore)" ) );
+        cb->Bind( wxEVT_RIGHT_DOWN, &PANEL_SCH_SELECTION_FILTER::onRightClick, this );
+        cb->Bind( wxEVT_LEFT_DOWN, &PANEL_SCH_SELECTION_FILTER::onCheckboxLeftDown, this );
+        cb->Bind( wxEVT_LEFT_DCLICK, &PANEL_SCH_SELECTION_FILTER::onCheckboxDClick, this );
+    }
+
+    SCH_SELECTION_FILTER_OPTIONS& opts = m_tool->GetFilter();
+    SetCheckboxesFromFilter( opts );
 
     m_frame->Bind( EDA_LANG_CHANGED, &PANEL_SCH_SELECTION_FILTER::OnLanguageChanged, this );
 
@@ -130,6 +206,7 @@ void PANEL_SCH_SELECTION_FILTER::SetCheckboxesFromFilter( SCH_SELECTION_FILTER_O
     m_cbOtherItems->SetValue( aOptions.otherItems );
 
     m_cbAllItems->SetValue( aOptions.All() );
+    updatePresetBarState();
 
     Thaw();
 }
@@ -157,6 +234,7 @@ void PANEL_SCH_SELECTION_FILTER::OnFilterChanged( wxCommandEvent& aEvent )
     // If any of the other checkboxes turned off, turn off the All Items checkbox
     bool allChecked = setFilterFromCheckboxes( opts );
     m_cbAllItems->SetValue( allChecked );
+    updatePresetBarState();
 }
 
 
@@ -189,9 +267,12 @@ void PANEL_SCH_SELECTION_FILTER::onRightClick( wxMouseEvent& aEvent )
     m_onlyCheckbox = cb;
 
     wxString label;
-    label.Printf( _( "Only %s" ),  cb->GetLabel().Lower() );
+    label.Printf( _( "Only %s" ), cb->GetLabel().Lower() );
 
-    menu.Append( new wxMenuItem( &menu, wxID_ANY, label, wxEmptyString, wxITEM_NORMAL ) );
+    menu.Append( new wxMenuItem( &menu, SCH_CTX_ONLY, label, wxEmptyString, wxITEM_NORMAL ) );
+    menu.AppendSeparator();
+    menu.Append( new wxMenuItem( &menu, SCH_CTX_INVERT, _( "Invert Filter" ), wxEmptyString, wxITEM_NORMAL ) );
+    menu.Append( new wxMenuItem( &menu, SCH_CTX_RESET_ALL, _( "Reset All" ), wxEmptyString, wxITEM_NORMAL ) );
 
     menu.Bind( wxEVT_COMMAND_MENU_SELECTED, &PANEL_SCH_SELECTION_FILTER::onPopupSelection, this );
 
@@ -199,27 +280,240 @@ void PANEL_SCH_SELECTION_FILTER::onRightClick( wxMouseEvent& aEvent )
 }
 
 
+void PANEL_SCH_SELECTION_FILTER::onCheckboxLeftDown( wxMouseEvent& aEvent )
+{
+    if( aEvent.AltDown() )
+    {
+        if( wxCheckBox* cb = dynamic_cast<wxCheckBox*>( aEvent.GetEventObject() ) )
+        {
+            soloCheckbox( cb );
+            return;
+        }
+    }
+
+    aEvent.Skip();
+}
+
+
+void PANEL_SCH_SELECTION_FILTER::onCheckboxDClick( wxMouseEvent& aEvent )
+{
+    if( wxCheckBox* cb = dynamic_cast<wxCheckBox*>( aEvent.GetEventObject() ) )
+    {
+        soloCheckbox( cb );
+        return;
+    }
+
+    aEvent.Skip();
+}
+
+
 void PANEL_SCH_SELECTION_FILTER::onPopupSelection( wxCommandEvent& aEvent )
 {
-    if( !m_onlyCheckbox )
+    switch( aEvent.GetId() )
+    {
+    case SCH_CTX_ONLY:
+        if( m_onlyCheckbox )
+            soloCheckbox( m_onlyCheckbox );
+        break;
+
+    case SCH_CTX_INVERT:
+        invertFilter();
+        break;
+
+    case SCH_CTX_RESET_ALL:
+        applyPreset( SCH_PRESET_ALL );
+        break;
+
+    default:
+        break;
+    }
+
+    m_onlyCheckbox = nullptr;
+}
+
+
+std::vector<wxCheckBox*> PANEL_SCH_SELECTION_FILTER::itemCheckboxes() const
+{
+    if( m_frame && m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR )
+        return { m_cbPins, m_cbText, m_cbGraphics, m_cbOtherItems };
+
+    return { m_cbSymbols,  m_cbText,   m_cbWires,     m_cbLabels,    m_cbPins,
+             m_cbGraphics, m_cbImages, m_cbRuleAreas, m_cbOtherItems };
+}
+
+
+void PANEL_SCH_SELECTION_FILTER::soloCheckbox( wxCheckBox* aBox )
+{
+    if( !aBox )
         return;
 
-    m_cbAllItems->SetValue( false );
-    m_cbSymbols->SetValue( false );
-    m_cbText->SetValue( false );
-    m_cbWires->SetValue( false );
-    m_cbLabels->SetValue( false );
-    m_cbPins->SetValue( false );
-    m_cbGraphics->SetValue( false );
-    m_cbImages->SetValue( false );
-    m_cbOtherItems->SetValue( false );
-    m_cbRuleAreas->SetValue( false );
+    const auto boxes = itemCheckboxes();
+    bool       alreadySolo = aBox->GetValue();
 
-    m_onlyCheckbox->SetValue( true );
-    m_onlyCheckbox = nullptr;
+    if( alreadySolo )
+    {
+        for( wxCheckBox* cb : boxes )
+        {
+            if( cb != aBox && cb->GetValue() )
+            {
+                alreadySolo = false;
+                break;
+            }
+        }
+    }
+
+    Freeze();
+
+    if( alreadySolo && !m_preSoloSnapshot.empty() )
+    {
+        for( wxCheckBox* cb : boxes )
+        {
+            if( auto it = m_preSoloSnapshot.find( cb ); it != m_preSoloSnapshot.end() )
+                cb->SetValue( it->second );
+        }
+
+        m_preSoloSnapshot.clear();
+    }
+    else
+    {
+        m_preSoloSnapshot.clear();
+
+        for( wxCheckBox* cb : boxes )
+        {
+            m_preSoloSnapshot[cb] = cb->GetValue();
+            cb->SetValue( cb == aBox );
+        }
+    }
+
+    Thaw();
 
     wxCommandEvent dummy;
     OnFilterChanged( dummy );
+}
+
+
+void PANEL_SCH_SELECTION_FILTER::invertFilter()
+{
+    m_preSoloSnapshot.clear();
+
+    Freeze();
+
+    for( wxCheckBox* cb : itemCheckboxes() )
+        cb->SetValue( !cb->GetValue() );
+
+    Thaw();
+
+    wxCommandEvent dummy;
+    OnFilterChanged( dummy );
+}
+
+
+void PANEL_SCH_SELECTION_FILTER::applyPreset( int aPresetId )
+{
+    m_preSoloSnapshot.clear();
+
+    const bool isSymEdit = ( m_frame && m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR );
+
+    Freeze();
+
+    for( wxCheckBox* cb : itemCheckboxes() )
+        cb->SetValue( aPresetId == SCH_PRESET_ALL );
+
+    switch( aPresetId )
+    {
+    case SCH_PRESET_WIRES:
+        if( isSymEdit )
+        {
+            m_cbPins->SetValue( true );
+        }
+        else
+        {
+            m_cbWires->SetValue( true );
+            m_cbLabels->SetValue( true );
+            m_cbPins->SetValue( true );
+        }
+        break;
+
+    case SCH_PRESET_SYMBOLS:
+        m_cbSymbols->SetValue( true );
+        m_cbText->SetValue( true );
+        break;
+
+    case SCH_PRESET_ALL:
+    case SCH_PRESET_NONE:
+    default:
+        break;
+    }
+
+    Thaw();
+
+    wxCommandEvent dummy;
+    OnFilterChanged( dummy );
+}
+
+
+void PANEL_SCH_SELECTION_FILTER::updatePresetBarState()
+{
+    if( !m_statusBadge )
+        return;
+
+    const bool isSymEdit = ( m_frame && m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR );
+    const auto boxes = itemCheckboxes();
+    int        enabledCount = 0;
+    const int  totalCount = static_cast<int>( boxes.size() );
+
+    for( wxCheckBox* cb : boxes )
+    {
+        if( cb->GetValue() )
+            ++enabledCount;
+    }
+
+    const bool isAll     = ( enabledCount == totalCount );
+    const bool isNone    = ( enabledCount == 0 );
+    const bool isWires   = isSymEdit ? ( enabledCount == 1 && m_cbPins->GetValue() )
+                                     : ( enabledCount == 3 && m_cbWires->GetValue()
+                                         && m_cbLabels->GetValue() && m_cbPins->GetValue() );
+    const bool isSymbols = !isSymEdit && ( enabledCount == 2 && m_cbSymbols->GetValue()
+                                           && m_cbText->GetValue() );
+
+    const wxFont baseFont = KIUI::GetInfoFont( this );
+    wxFont       boldFont = baseFont;
+    boldFont.MakeBold();
+
+    auto styleBtn =
+            [&]( wxButton* aBtn, bool aActive )
+            {
+                if( !aBtn )
+                    return;
+
+                aBtn->SetFont( aActive ? boldFont : baseFont );
+                aBtn->SetForegroundColour( aActive ? wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT )
+                                                   : wxNullColour );
+                aBtn->Refresh();
+            };
+
+    styleBtn( m_btnPresetAll, isAll );
+    styleBtn( m_btnPresetWires, isWires );
+    styleBtn( m_btnPresetSymbols, isSymbols );
+    styleBtn( m_btnPresetNone, isNone );
+
+    if( isAll )
+    {
+        m_statusBadge->SetLabel( _( "All" ) );
+        m_statusBadge->SetFont( baseFont );
+        m_statusBadge->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        m_statusBadge->SetToolTip( _( "All item types selectable" ) );
+    }
+    else
+    {
+        m_statusBadge->SetLabel( wxString::Format( wxS( "%d/%d" ), enabledCount, totalCount ) );
+        m_statusBadge->SetFont( boldFont );
+        m_statusBadge->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT ) );
+        m_statusBadge->SetToolTip( wxString::Format( _( "Selection filter active: %d of %d item types enabled" ),
+                                                     enabledCount, totalCount ) );
+    }
+
+    Layout();
 }
 
 
@@ -238,6 +532,18 @@ void PANEL_SCH_SELECTION_FILTER::OnLanguageChanged( wxCommandEvent& aEvent )
     m_cbRuleAreas->SetLabel( _( "Rule Areas" ) );
     m_cbOtherItems->SetLabel( _( "Other items" ) );
 
+    const bool isSymEdit = ( m_frame && m_frame->GetFrameType() == FRAME_SCH_SYMBOL_EDITOR );
+
+    if( m_btnPresetAll )
+        m_btnPresetAll->SetLabel( _( "All" ) );
+    if( m_btnPresetWires )
+        m_btnPresetWires->SetLabel( isSymEdit ? _( "Pins" ) : _( "Wires" ) );
+    if( m_btnPresetSymbols )
+        m_btnPresetSymbols->SetLabel( _( "Symbols" ) );
+    if( m_btnPresetNone )
+        m_btnPresetNone->SetLabel( _( "None" ) );
+
+    updatePresetBarState();
     m_cbAllItems->GetParent()->Layout();
 
     aEvent.Skip();

@@ -39,10 +39,12 @@
 
 #include <wx/clipbrd.h>
 #include <wx/dataobj.h>
-#include <wx/settings.h>
-#include <wx/stattext.h>
-#include <wx/propgrid/advprops.h>
 #include <wx/menu.h>
+#include <wx/propgrid/advprops.h>
+#include <wx/settings.h>
+#include <wx/srchctrl.h>
+#include <wx/stattext.h>
+#include <wx/tokenzr.h>
 #include <wx/utils.h>
 
 
@@ -79,6 +81,10 @@ public:
 
 PROPERTIES_PANEL::PROPERTIES_PANEL( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
         wxPanel( aParent ),
+        m_caption( nullptr ),
+        m_collapseAllBtn( nullptr ),
+        m_filterCtrl( nullptr ),
+        m_filterCount( nullptr ),
         m_SuppressGridChangeEvents( 0 ),
         m_frame( aFrame ),
         m_splitter_key_proportion( -1 ),
@@ -114,8 +120,48 @@ PROPERTIES_PANEL::PROPERTIES_PANEL( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) 
         Pgm().m_PropertyGridInitialized = true;
     }
 
-    m_caption = new wxStaticText( this, wxID_ANY, _( "No objects selected" ) );
-    mainSizer->Add( m_caption, 0, wxALL | wxEXPAND, 5 );
+    wxBoxSizer* headerSizer = new wxBoxSizer( wxHORIZONTAL );
+
+    m_caption = new wxStaticText( this, wxID_ANY, _( "No objects selected" ),
+                                  wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END );
+    wxFont captionFont = KIUI::GetDockedPaneFont( this );
+    captionFont.MakeBold();
+    m_caption->SetFont( captionFont );
+    headerSizer->Add( m_caption, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 4 ) );
+
+    m_collapseAllBtn = new BITMAP_BUTTON( this, wxID_ANY );
+    m_collapseAllBtn->SetBitmap( KiBitmapBundle( BITMAPS::small_up ) );
+    m_collapseAllBtn->SetToolTip( _( "Collapse all property sections" ) );
+    m_collapseAllBtn->Bind( wxEVT_BUTTON, &PROPERTIES_PANEL::onToggleCollapseAll, this );
+    m_collapseAllBtn->Enable( false );
+    headerSizer->Add( m_collapseAllBtn, 0, wxALIGN_CENTER_VERTICAL );
+
+    mainSizer->Add( headerSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP( 5 ) );
+
+    wxBoxSizer* filterSizer = new wxBoxSizer( wxHORIZONTAL );
+
+    m_filterCtrl = new wxSearchCtrl( this, wxID_ANY, wxEmptyString,
+                                     wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER );
+    m_filterCtrl->ShowSearchButton( true );
+    m_filterCtrl->ShowCancelButton( true );
+    m_filterCtrl->SetDescriptiveText( _( "Filter properties... (Ctrl+F)" ) );
+    m_filterCtrl->SetToolTip( _( "Filter properties by name, group, or value (Ctrl+F). Press Down/Enter to edit, Esc to clear." ) );
+    m_filterCtrl->Bind( wxEVT_TEXT, &PROPERTIES_PANEL::onFilterTextChanged, this );
+    m_filterCtrl->Bind( wxEVT_SEARCHCTRL_CANCEL_BTN, &PROPERTIES_PANEL::onFilterCancel, this );
+    m_filterCtrl->Bind( wxEVT_TEXT_ENTER,
+                        [this]( wxCommandEvent& )
+                        {
+                            focusFirstVisibleProperty();
+                        } );
+    filterSizer->Add( m_filterCtrl, 1, wxALIGN_CENTER_VERTICAL );
+
+    m_filterCount = new wxStaticText( this, wxID_ANY, wxEmptyString );
+    m_filterCount->SetFont( KIUI::GetInfoFont( this ) );
+    m_filterCount->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+    m_filterCount->Hide();
+    filterSizer->Add( m_filterCount, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP( 4 ) );
+
+    mainSizer->Add( filterSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP( 4 ) );
 
     m_grid = new PROPERTIES_PANEL_GRID( this );
     m_grid->SetUnspecifiedValueAppearance( wxPGCell( wxT( "<...>" ) ) );
@@ -229,6 +275,14 @@ void PROPERTIES_PANEL::OnLanguageChanged( wxCommandEvent& aEvent )
     m_grid->Clear();
     m_displayed.clear();    // no ownership of pointers
 
+    if( m_filterCtrl )
+    {
+        m_filterCtrl->SetDescriptiveText( _( "Filter properties... (Ctrl+F)" ) );
+        m_filterCtrl->SetToolTip( _( "Filter properties by name, group, or value (Ctrl+F). Press Down/Enter to edit, Esc to clear." ) );
+    }
+
+    updateCollapseAllButton();
+
     UpdateData();
 
     aEvent.Skip();
@@ -279,17 +333,29 @@ void PROPERTIES_PANEL::rebuildProperties( const SELECTION& aSelection )
     if( aSelection.Empty() )
     {
         m_caption->SetLabel( _( "No objects selected" ) );
+        m_caption->SetToolTip( wxEmptyString );
         hideCategoryButtons();
         reset();
+
+        if( m_collapseAllBtn )
+            m_collapseAllBtn->Enable( false );
+
+        if( m_filterCount )
+        {
+            m_filterCount->Hide();
+            Layout();
+        }
+
         return;
-    }
-    else if( aSelection.Size() == 1 )
-    {
-        m_caption->SetLabel( aSelection.Front()->GetFriendlyName() );
     }
     else
     {
-        m_caption->SetLabel( wxString::Format( _( "%d objects selected" ), aSelection.Size() ) );
+        wxString summary = FormatSelectionCaption( aSelection );
+        m_caption->SetLabel( summary );
+        m_caption->SetToolTip( summary );
+
+        if( m_collapseAllBtn )
+            m_collapseAllBtn->Enable( true );
     }
 
     // Get all the selected types
@@ -453,6 +519,7 @@ void PROPERTIES_PANEL::rebuildProperties( const SELECTION& aSelection )
     if( !existingProps.empty() && existingProps == availableProps )
     {
         // A deferred rebuild hid the buttons and ends up here when the selection is unchanged
+        applyPropertyFilter();
         updateCategoryButtons();
         return;
     }
@@ -526,6 +593,9 @@ void PROPERTIES_PANEL::rebuildProperties( const SELECTION& aSelection )
             m_grid->Append( property );
     }
 
+    m_allCollapsed = false;
+    updateCollapseAllButton();
+    applyPropertyFilter();
     RecalculateSplitterPos();
     updateCategoryButtons();
 }
@@ -636,7 +706,15 @@ bool PROPERTIES_PANEL::extractValueAndWritability( const SELECTION& aSelection, 
 void PROPERTIES_PANEL::onShow( wxShowEvent& aEvent )
 {
     if( aEvent.IsShown() )
-        UpdateData();
+        if( m_filterCtrl )
+    {
+        m_filterCtrl->SetDescriptiveText( _( "Filter properties... (Ctrl+F)" ) );
+        m_filterCtrl->SetToolTip( _( "Filter properties by name, group, or value (Ctrl+F). Press Down/Enter to edit, Esc to clear." ) );
+    }
+
+    updateCollapseAllButton();
+
+    UpdateData();
 
     aEvent.Skip();
 }
@@ -815,6 +893,41 @@ void PROPERTIES_PANEL::beginLabelEdit( const wxString& aKey, bool aStartBlank )
 
 void PROPERTIES_PANEL::onCharHook( wxKeyEvent& aEvent )
 {
+    if( aEvent.GetKeyCode() == 'F' && aEvent.GetModifiers() == wxMOD_CONTROL && m_filterCtrl )
+    {
+        m_filterCtrl->SetFocus();
+        m_filterCtrl->SelectAll();
+        return;
+    }
+
+    if( isFilterFocused() )
+    {
+        const int key = aEvent.GetKeyCode();
+
+        if( key == WXK_ESCAPE )
+        {
+            if( m_filterCtrl && !m_filterCtrl->GetValue().IsEmpty() )
+            {
+                m_filterCtrl->Clear();
+                return;
+            }
+
+            if( m_grid )
+                m_grid->SetFocus();
+
+            return;
+        }
+
+        if( key == WXK_DOWN || key == WXK_RETURN || key == WXK_NUMPAD_ENTER )
+        {
+            if( focusFirstVisibleProperty() )
+                return;
+        }
+
+        aEvent.Skip();
+        return;
+    }
+
     if( aEvent.GetKeyCode() == WXK_TAB
         && ( aEvent.GetModifiers() == wxMOD_NONE || aEvent.GetModifiers() == wxMOD_SHIFT ) )
     {
@@ -1058,4 +1171,278 @@ void PROPERTIES_PANEL::positionCategoryButtons()
 
         nextRightEdge = btnX - m_grid->FromDIP( 2 );
     }
+}
+
+
+bool PROPERTIES_PANEL::MatchesFilter( const wxString& aLabel, const wxString& aCategory,
+                                      const wxString& aValue, const wxString& aQuery )
+{
+    wxString trimmed = aQuery;
+    trimmed.Trim( true ).Trim( false );
+
+    if( trimmed.IsEmpty() )
+        return true;
+
+    const wxString haystack = ( aLabel + wxS( " " ) + aCategory + wxS( " " ) + aValue ).Lower();
+    wxStringTokenizer tokens( trimmed.Lower(), wxS( " \t" ), wxTOKEN_STRTOK );
+
+    while( tokens.HasMoreTokens() )
+    {
+        const wxString tok = tokens.GetNextToken();
+
+        if( !tok.IsEmpty() && haystack.Find( tok ) == wxNOT_FOUND )
+            return false;
+    }
+
+    return true;
+}
+
+
+wxString PROPERTIES_PANEL::FormatSelectionCaption( const SELECTION& aSelection )
+{
+    if( aSelection.Empty() )
+        return _( "No objects selected" );
+
+    if( aSelection.Size() == 1 )
+        return aSelection.Front()->GetFriendlyName();
+
+    std::vector<std::pair<wxString, int>> typeCounts;
+
+    for( EDA_ITEM* item : aSelection )
+    {
+        if( !item )
+            continue;
+
+        const wxString name = item->GetFriendlyName();
+        auto it = std::find_if( typeCounts.begin(), typeCounts.end(),
+                                [&]( const auto& aPair ) { return aPair.first == name; } );
+
+        if( it != typeCounts.end() )
+            ++( it->second );
+        else
+            typeCounts.emplace_back( name, 1 );
+    }
+
+    if( typeCounts.empty() )
+        return wxString::Format( _( "%d objects selected" ), aSelection.Size() );
+
+    std::stable_sort( typeCounts.begin(), typeCounts.end(),
+                      []( const auto& aL, const auto& aR ) { return aL.second > aR.second; } );
+
+    if( typeCounts.size() == 1 )
+        return wxString::Format( wxS( "%d %s" ), typeCounts[0].second, typeCounts[0].first );
+
+    if( typeCounts.size() <= 3 )
+    {
+        wxString parts;
+
+        for( size_t i = 0; i < typeCounts.size(); ++i )
+        {
+            if( i > 0 )
+                parts += wxS( ", " );
+
+            parts += wxString::Format( wxS( "%d %s" ), typeCounts[i].second, typeCounts[i].first );
+        }
+
+        return parts;
+    }
+
+    return wxString::Format( _( "%d items (%d %s, %d %s, +%zu)" ), aSelection.Size(),
+                             typeCounts[0].second, typeCounts[0].first,
+                             typeCounts[1].second, typeCounts[1].first,
+                             typeCounts.size() - 2 );
+}
+
+
+void PROPERTIES_PANEL::applyPropertyFilter()
+{
+    if( !m_grid || !m_filterCtrl )
+        return;
+
+    const wxString query = m_filterCtrl->GetValue();
+    wxString       trimmed = query;
+    trimmed.Trim( true ).Trim( false );
+    const bool filtering = !trimmed.IsEmpty();
+
+    m_grid->Freeze();
+
+    int totalProps = 0;
+    int matchedProps = 0;
+
+    wxPGProperty* root = m_grid->GetRoot();
+
+    if( root )
+    {
+        const unsigned int catCount = root->GetChildCount();
+
+        for( unsigned int i = 0; i < catCount; ++i )
+        {
+            wxPGProperty* topProp = root->Item( i );
+
+            if( !topProp )
+                continue;
+
+            if( topProp->IsCategory() )
+            {
+                const wxString     catLabel = topProp->GetLabel();
+                const unsigned int childCount = topProp->GetChildCount();
+                int                catVisible = 0;
+
+                for( unsigned int j = 0; j < childCount; ++j )
+                {
+                    wxPGProperty* child = topProp->Item( j );
+
+                    if( !child )
+                        continue;
+
+                    ++totalProps;
+
+                    const bool match = !filtering
+                                       || MatchesFilter( child->GetLabel(), catLabel,
+                                                         child->GetValueAsString(), trimmed );
+                    child->Hide( !match );
+
+                    if( match )
+                    {
+                        ++catVisible;
+                        ++matchedProps;
+                    }
+                }
+
+                if( filtering )
+                {
+                    topProp->Hide( catVisible == 0 );
+
+                    if( catVisible > 0 )
+                        m_grid->Expand( topProp );
+                }
+                else
+                {
+                    topProp->Hide( false );
+                }
+            }
+            else
+            {
+                ++totalProps;
+                const bool match = !filtering
+                                   || MatchesFilter( topProp->GetLabel(), wxEmptyString,
+                                                     topProp->GetValueAsString(), trimmed );
+                topProp->Hide( !match );
+
+                if( match )
+                    ++matchedProps;
+            }
+        }
+    }
+
+    m_grid->Thaw();
+    m_grid->Refresh();
+
+    if( m_filterCount )
+    {
+        if( filtering && totalProps > 0 )
+        {
+            m_filterCount->SetLabel( wxString::Format( wxS( "%d/%d" ), matchedProps, totalProps ) );
+            m_filterCount->SetToolTip( wxString::Format( _( "Showing %d of %d properties" ),
+                                                         matchedProps, totalProps ) );
+            m_filterCount->Show();
+        }
+        else
+        {
+            m_filterCount->Hide();
+        }
+
+        Layout();
+    }
+
+    positionCategoryButtons();
+}
+
+
+void PROPERTIES_PANEL::onFilterTextChanged( wxCommandEvent& aEvent )
+{
+    applyPropertyFilter();
+    aEvent.Skip();
+}
+
+
+void PROPERTIES_PANEL::onFilterCancel( wxCommandEvent& aEvent )
+{
+    if( m_filterCtrl )
+        m_filterCtrl->Clear();
+
+    aEvent.Skip();
+}
+
+
+void PROPERTIES_PANEL::onToggleCollapseAll( wxCommandEvent& )
+{
+    if( !m_grid )
+        return;
+
+    m_allCollapsed = !m_allCollapsed;
+
+    m_grid->Freeze();
+
+    if( m_allCollapsed )
+        m_grid->CollapseAll();
+    else
+        m_grid->ExpandAll();
+
+    m_grid->Thaw();
+    m_grid->Refresh();
+
+    updateCollapseAllButton();
+    positionCategoryButtons();
+}
+
+
+void PROPERTIES_PANEL::updateCollapseAllButton()
+{
+    if( !m_collapseAllBtn )
+        return;
+
+    m_collapseAllBtn->SetBitmap( KiBitmapBundle( m_allCollapsed ? BITMAPS::small_down
+                                                                : BITMAPS::small_up ) );
+    m_collapseAllBtn->SetToolTip( m_allCollapsed ? _( "Expand all property sections" )
+                                                 : _( "Collapse all property sections" ) );
+}
+
+
+bool PROPERTIES_PANEL::isFilterFocused() const
+{
+    if( !m_filterCtrl )
+        return false;
+
+    for( wxWindow* w = wxWindow::FindFocus(); w; w = w->GetParent() )
+    {
+        if( w == m_filterCtrl )
+            return true;
+
+        if( w == this )
+            break;
+    }
+
+    return false;
+}
+
+
+bool PROPERTIES_PANEL::focusFirstVisibleProperty()
+{
+    if( !m_grid )
+        return false;
+
+    for( wxPropertyGridIterator it = m_grid->GetIterator( wxPG_ITERATE_VISIBLE ); !it.AtEnd(); it.Next() )
+    {
+        wxPGProperty* prop = it.GetProperty();
+
+        if( prop && !prop->IsCategory() && prop->IsVisible() && prop->IsEnabled() )
+        {
+            m_grid->SetFocus();
+            m_grid->SelectProperty( prop, true );
+            return true;
+        }
+    }
+
+    return false;
 }
