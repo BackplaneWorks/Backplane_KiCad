@@ -277,6 +277,34 @@ size_t ALIGN_DISTRIBUTE_TOOL::GetSelections( std::vector<std::pair<BOARD_ITEM*, 
 
 namespace
 {
+// A representable delta can still move an edge of the selection off-canvas.
+std::optional<VECTOR2I> midpointMove( const VECTOR2I& aOrigin, const VECTOR2I& aFirst,
+                                      const VECTOR2I& aSecond, PCB_MIDPOINT::AXIS aAxis,
+                                      const BOX2I& aMovingBounds )
+{
+    VECTOR2I delta;
+
+    try
+    {
+        delta = PCB_MIDPOINT::Delta( aOrigin, aFirst, aSecond, aAxis );
+    }
+    catch( const std::overflow_error& )
+    {
+        return std::nullopt;
+    }
+
+    if( int64_t( aMovingBounds.GetLeft() ) + delta.x < std::numeric_limits<int>::min()
+        || int64_t( aMovingBounds.GetRight() ) + delta.x > std::numeric_limits<int>::max()
+        || int64_t( aMovingBounds.GetTop() ) + delta.y < std::numeric_limits<int>::min()
+        || int64_t( aMovingBounds.GetBottom() ) + delta.y > std::numeric_limits<int>::max() )
+    {
+        return std::nullopt;
+    }
+
+    return delta;
+}
+
+
 class MIDPOINT_PREVIEW : public VIEW_OVERLAY_HOLDER
 {
 public:
@@ -307,10 +335,17 @@ public:
 
         if( end )
         {
+            const auto delta = midpointMove( aOrigin, aFirst, *end, aAxis, aBounds );
+
+            if( !delta )
+            {
+                m_view->Update( m_overlay.get() );
+                return;
+            }
+
             const VECTOR2I mid = PCB_MIDPOINT::Center( aFirst, *end );
-            const VECTOR2D landing( aAxis == PCB_MIDPOINT::AXIS::Y ? aOrigin.x : mid.x,
-                                    aAxis == PCB_MIDPOINT::AXIS::X ? aOrigin.y : mid.y );
-            const VECTOR2D offset = landing - VECTOR2D( aOrigin );
+            const VECTOR2D offset{ *delta };
+            const VECTOR2D landing = VECTOR2D( aOrigin ) + offset;
 
             m_overlay->Circle( *end, 4 * pixel );
             m_overlay->Line( aFirst, *end );
@@ -370,7 +405,8 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
                           || m_frame->GetPcbNewSettings()->m_AllowFreePads;
     const bool     hoverSelection = selection.IsHover();
     std::set<KIID> targets;
-    BOX2I          bounds;
+    BOX2I          anchorBounds;
+    BOX2I          movingBounds;
     VECTOR2I       origin;
 
     for( EDA_ITEM* selected : selection )
@@ -380,7 +416,7 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
 
         BOARD_ITEM* item = static_cast<BOARD_ITEM*>( selected );
         origin = item->GetCenter();
-        bounds.Merge( getBoundingBox( item ) );
+        anchorBounds.Merge( getBoundingBox( item ) );
 
         if( !freePads && item->Type() == PCB_PAD_T && item->GetParentFootprint() )
             item = item->GetParentFootprint();
@@ -391,11 +427,12 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
             return 0;
         }
 
-        targets.insert( item->m_Uuid );
+        if( targets.insert( item->m_Uuid ).second )
+            movingBounds.Merge( item->GetBoundingBox() );
     }
 
     if( selection.GetSize() > 1 )
-        origin = bounds.GetCenter();
+        origin = anchorBounds.GetCenter();
 
     auto moves = [&]( const EDA_ITEM* aItem )
     {
@@ -480,7 +517,7 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
         hover.BrightenOnly( lit );
 
         if( ref )
-            preview.Update( ref->GetCenter(), hit == ref ? nullptr : hit, origin, bounds, axis );
+            preview.Update( ref->GetCenter(), hit == ref ? nullptr : hit, origin, movingBounds, axis );
 
         if( !click || !hit || hit == ref )
             continue;
@@ -488,7 +525,7 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
         if( !first )
         {
             first = hit->m_Uuid;
-            preview.Update( hit->GetCenter(), nullptr, origin, bounds, axis );
+            preview.Update( hit->GetCenter(), nullptr, origin, movingBounds, axis );
             prompt.SetText( _( "Pick the second reference pad or item." ) );
         }
         else
@@ -517,19 +554,15 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
     if( !a || !b )
         return 0;
 
-    VECTOR2I delta;
+    const auto delta = midpointMove( origin, a->GetCenter(), b->GetCenter(), axis, movingBounds );
 
-    try
-    {
-        delta = PCB_MIDPOINT::Delta( origin, a->GetCenter(), b->GetCenter(), axis );
-    }
-    catch( const std::overflow_error& )
+    if( !delta )
     {
         m_frame->ShowInfoBarMsg( _( "The move exceeds the coordinate range." ) );
         return 0;
     }
 
-    if( delta == VECTOR2I( 0, 0 ) )
+    if( *delta == VECTOR2I( 0, 0 ) )
         return 0;
 
     std::vector<BOARD_ITEM*> items;
@@ -547,19 +580,6 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
             continue;
         }
 
-        // Check the full moving geometry, including promoted footprints, before
-        // staging any changes. A representable delta can still move an edge off-canvas.
-        const BOX2I box = item->GetBoundingBox();
-
-        if( int64_t( box.GetLeft() ) + delta.x < std::numeric_limits<int>::min()
-            || int64_t( box.GetRight() ) + delta.x > std::numeric_limits<int>::max()
-            || int64_t( box.GetTop() ) + delta.y < std::numeric_limits<int>::min()
-            || int64_t( box.GetBottom() ) + delta.y > std::numeric_limits<int>::max() )
-        {
-            m_frame->ShowInfoBarMsg( _( "The move exceeds the coordinate range." ) );
-            return 0;
-        }
-
         items.push_back( item );
     }
 
@@ -568,7 +588,7 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
     for( BOARD_ITEM* item : items )
     {
         commit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
-        item->Move( delta );
+        item->Move( *delta );
     }
 
     commit.Push( _( "Center Between Two Items" ) );
