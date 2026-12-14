@@ -134,6 +134,7 @@ set( QA_PCBNEW_SRCS
     test_pns_orthogonal_pad_entry.cpp
     test_pns_sketch_router.cpp
     test_sketch_route_gesture.cpp
+    test_sketch_route_preview.cpp
     test_assembly_model.cpp
     test_assembly_board_ops.cpp
     test_pad_check.cpp
