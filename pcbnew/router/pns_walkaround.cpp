@@ -193,7 +193,13 @@ bool WALKAROUND::singleStep()
             if( !overflows )
             {
                 pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(),
-                                                             clusterMargin, MaxMarginClusterItems );
+                                                             clusterMargin, MaxMarginClusterItems, m_timeLimit );
+
+                if( m_timeLimit && m_timeLimit->Expired() )
+                {
+                    m_currentResult.status[i] = ST_STUCK;
+                    return false;
+                }
 
                 if( pendingClusters[ i ].m_truncated )
                 {
@@ -216,7 +222,13 @@ bool WALKAROUND::singleStep()
             if( overflows )
             {
                 pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(),
-                                                             RuleClearanceOverride );
+                                                             RuleClearanceOverride, 0, m_timeLimit );
+
+                if( m_timeLimit && m_timeLimit->Expired() )
+                {
+                    m_currentResult.status[i] = ST_STUCK;
+                    return false;
+                }
             }
 
             clusterSeed[i] = obstacle->m_item;

@@ -26,7 +26,7 @@
 
 namespace PNS {
 
-const int pnsSchemaVersion = 0;
+const int pnsSchemaVersion = 1;
 
 
 ROUTING_SETTINGS::ROUTING_SETTINGS( JSON_SETTINGS* aParent, const std::string& aPath ) :
@@ -89,7 +89,7 @@ ROUTING_SETTINGS::ROUTING_SETTINGS( JSON_SETTINGS* aParent, const std::string& a
             {
                 m_shoveTimeLimit.Set( aVal );
             },
-            1000 ) );
+            350 ) );
 
     m_params.emplace_back( new PARAM<int>( "walkaround_iteration_limit", &m_walkaroundIterationLimit, 40 ) );
     m_params.emplace_back( new PARAM<bool>( "jump_over_obstacles",       &m_jumpOverObstacles, false ) );
@@ -117,6 +117,18 @@ ROUTING_SETTINGS::ROUTING_SETTINGS( JSON_SETTINGS* aParent, const std::string& a
 
     m_params.emplace_back( new PARAM<double>( "walkaround_hug_length_threshold",     &m_walkaroundHugLengthThreshold,     1.5 ) );
     m_params.emplace_back( new PARAM<double>( "diff_pair_width_to_miter_ratio",     &m_diffPairWidthToMiterRatio,     3.0 ) );
+
+    registerMigration( 0, 1,
+            [this]()
+            {
+                if( std::optional<int> optval = Get<int>( "shove_time_limit" );
+                    optval && *optval == 1000 )
+                {
+                    Set( "shove_time_limit", 350 );
+                }
+
+                return true;
+            } );
 
     LoadFromFile();
 }

@@ -29,6 +29,8 @@
 
 namespace PNS {
 
+class TIME_LIMIT;
+
 class NODE;
 class SEGMENT;
 class JOINT;
@@ -113,10 +115,11 @@ public:
     /**
      * @param aMaxItems stops the assembly once the cluster holds more items, and marks it truncated.
      *                  Zero means no limit.
+     * @param aTimeLimit optional deadline; when expired, assembly stops immediately and marks truncated.
      */
     const CLUSTER AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit = 0.0,
                                    NET_HANDLE aExcludedNet = nullptr, int aOverrideClearance = 0,
-                                   size_t aMaxItems = 0 );
+                                   size_t aMaxItems = 0, const TIME_LIMIT* aTimeLimit = nullptr );
 
 private:
     struct PATH_RESULT

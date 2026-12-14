@@ -1152,7 +1152,7 @@ void LINE_PLACER::routeStep( const VECTOR2I& aP )
 
     const TIME_LIMIT* prevLimit = m_moveTimeLimit;
 
-    if( Settings().Mode() == RM_Shove )
+    if( Settings().Mode() == RM_Shove || Settings().Mode() == RM_Walkaround )
     {
         moveDeadline.Restart();
         m_moveTimeLimit = &moveDeadline;

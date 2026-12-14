@@ -811,7 +811,11 @@ SHOVE::SHOVE_STATUS SHOVE::onCollidingSolid( LINE& aCurrent, ITEM* aObstacle, OB
         return SH_INCOMPLETE;
 
     TOPOLOGY topo( m_currentNode );
-    TOPOLOGY::CLUSTER cluster = topo.AssembleCluster( aObstacle, aCurrent.Layers().Start(), 10.0 );
+    TOPOLOGY::CLUSTER cluster = topo.AssembleCluster( aObstacle, aCurrent.Layers().Start(), 10.0,
+                                                      nullptr, 0, 0, m_activeTimeLimit );
+
+    if( m_activeTimeLimit && m_activeTimeLimit->Expired() )
+        return SH_INCOMPLETE;
 
     PNS_DBG( Dbg(), BeginGroup, "walk-cluster", 1 );
 
