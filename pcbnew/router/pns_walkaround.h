@@ -33,6 +33,8 @@
 
 namespace PNS {
 
+class TIME_LIMIT;
+
 class WALKAROUND : public ALGO_BASE
 {
     static constexpr int MaxWalkPolicies = 3;
@@ -146,6 +148,10 @@ public:
     void SetAllowedPolicies( std::vector<WALK_POLICY> aPolicies, bool aAnyCompletePolicyIsSuccess = false );
     void SetCollisionFilter( COLLISION_FILTER_FUNC aFilter );
     void SetClearanceOverride( CLEARANCE_OVERRIDE_FUNC aFunc );
+    void SetTimeLimit( const TIME_LIMIT* aTimeLimit )
+    {
+        m_timeLimit = aTimeLimit;
+    }
 
 private:
     void start( const LINE& aInitialPath );
@@ -181,6 +187,7 @@ private:
     double m_initialLength;
     bool m_useClustering;
     bool m_anyCompletePolicyIsSuccess;
+    const TIME_LIMIT* m_timeLimit = nullptr;
 };
 
 }

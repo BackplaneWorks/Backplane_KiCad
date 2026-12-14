@@ -37,6 +37,8 @@
 
 namespace PNS {
 
+class TIME_LIMIT;
+
 class LINE;
 class NODE;
 class ROUTER;
@@ -293,6 +295,7 @@ private:
 
     int  m_defaultPolicy;
     bool m_hasIgnoredRootLine;
+    const TIME_LIMIT* m_activeTimeLimit = nullptr;
     OPT_BOX2I                   m_affectedArea;
 };
 
