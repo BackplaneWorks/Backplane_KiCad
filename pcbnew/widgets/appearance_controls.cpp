@@ -439,6 +439,11 @@ APPEARANCE_CONTROLS::APPEARANCE_CONTROLS( PCB_BASE_FRAME* aParent, wxWindow* aFo
         m_currentPreset( nullptr ),
         m_lastSelectedUserPreset( nullptr ),
         m_layerContextMenu( nullptr ),
+        m_btnFocusNormal( nullptr ),
+        m_btnFocusDim( nullptr ),
+        m_btnFocusHide( nullptr ),
+        m_dimSlider( nullptr ),
+        m_dimValueLabel( nullptr ),
         m_structureBox( nullptr ),
         m_structureVisibility {},
         m_structureActions {},
@@ -524,8 +529,27 @@ APPEARANCE_CONTROLS::APPEARANCE_CONTROLS( PCB_BASE_FRAME* aParent, wxWindow* aFo
                 opts.m_ContrastModeDisplay = aMode;
 
                 m_frame->SetDisplayOptions( opts );
+                updateFocusBarState();
                 passOnFocus();
             };
+
+    if( m_btnFocusNormal )
+    {
+        m_btnFocusNormal->Bind( wxEVT_BUTTON,
+                [=]( wxCommandEvent& ) { setHighContrastMode( HIGH_CONTRAST_MODE::NORMAL ); } );
+    }
+
+    if( m_btnFocusDim )
+    {
+        m_btnFocusDim->Bind( wxEVT_BUTTON,
+                [=]( wxCommandEvent& ) { setHighContrastMode( HIGH_CONTRAST_MODE::DIMMED ); } );
+    }
+
+    if( m_btnFocusHide )
+    {
+        m_btnFocusHide->Bind( wxEVT_BUTTON,
+                [=]( wxCommandEvent& ) { setHighContrastMode( HIGH_CONTRAST_MODE::HIDDEN ); } );
+    }
 
     m_rbHighContrastNormal->Bind( wxEVT_RADIOBUTTON,
             [=]( wxCommandEvent& aEvent )
@@ -654,6 +678,75 @@ void APPEARANCE_CONTROLS::createControls()
     wxString msg;
     wxFont   infoFont = KIUI::GetInfoFont( this );
 
+    // Instant Focus Mode & Live Dimming strip at top of Layers tab
+    {
+        auto* focusOuter = new wxBoxSizer( wxVERTICAL );
+        auto* focusBtns  = new wxBoxSizer( wxHORIZONTAL );
+
+        hotkey = PCB_ACTIONS::highContrastModeCycle.GetHotKey();
+        const wxString hotkeySuffix = hotkey ? wxString::Format( wxS( " (%s)" ),
+                                                                 KeyNameFromKeyCode( hotkey ) )
+                                             : wxString();
+
+        auto makeFocusBtn =
+                [&]( const wxString& aLabel, const wxString& aTip ) -> wxButton*
+                {
+                    auto* btn = new wxButton( m_panelLayers, wxID_ANY, aLabel, wxDefaultPosition,
+                                              wxDefaultSize, wxBU_EXACTFIT );
+                    btn->SetFont( infoFont );
+                    btn->SetToolTip( aTip + hotkeySuffix );
+                    focusBtns->Add( btn, 1, wxEXPAND | wxRIGHT, FromDIP( 2 ) );
+                    return btn;
+                };
+
+        m_btnFocusNormal = makeFocusBtn( _( "Normal" ), _( "Show all layers at full contrast" ) );
+        m_btnFocusDim    = makeFocusBtn( _( "Dim" ), _( "Dim inactive layers to focus active layer" ) );
+        m_btnFocusHide   = makeFocusBtn( _( "Hide" ), _( "Hide inactive layers (single-layer focus)" ) );
+
+        focusOuter->Add( focusBtns, 0, wxEXPAND | wxBOTTOM, FromDIP( 2 ) );
+
+        auto* dimRow = new wxBoxSizer( wxHORIZONTAL );
+        auto* dimLbl = new wxStaticText( m_panelLayers, wxID_ANY, _( "Dim:" ) );
+        dimLbl->SetFont( infoFont );
+        dimLbl->SetToolTip( _( "Inactive layer dimming intensity (drags live)" ) );
+        dimRow->Add( dimLbl, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 4 ) );
+
+        int initialDim = 80;
+
+        if( Pgm().GetCommonSettings() )
+            initialDim = std::clamp( KiROUND( Pgm().GetCommonSettings()->m_Appearance.hicontrast_dimming_factor * 100.0f ),
+                                     10, 95 );
+
+        m_dimSlider = new wxSlider( m_panelLayers, wxID_ANY, initialDim, 10, 95,
+                                    wxDefaultPosition, wxSize( -1, FromDIP( 18 ) ), wxSL_HORIZONTAL );
+        m_dimSlider->SetToolTip( _( "Adjust inactive layer dimming live (auto-enables Dim mode)" ) );
+        m_dimSlider->Bind( wxEVT_SCROLL_THUMBTRACK,
+                           [this]( wxScrollEvent& aEvent )
+                           {
+                               onDimSliderChanged( aEvent.GetPosition() );
+                           } );
+        m_dimSlider->Bind( wxEVT_SCROLL_CHANGED,
+                           [this]( wxScrollEvent& aEvent )
+                           {
+                               onDimSliderChanged( aEvent.GetPosition() );
+                               passOnFocus();
+                           } );
+        dimRow->Add( m_dimSlider, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 4 ) );
+
+        m_dimValueLabel = new wxStaticText( m_panelLayers, wxID_ANY,
+                                            wxString::Format( wxS( "%d%%" ), initialDim ),
+                                            wxDefaultPosition, wxSize( FromDIP( 30 ), -1 ),
+                                            wxALIGN_RIGHT | wxST_NO_AUTORESIZE );
+        m_dimValueLabel->SetFont( infoFont );
+        m_dimValueLabel->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        dimRow->Add( m_dimValueLabel, 0, wxALIGN_CENTER_VERTICAL );
+
+        focusOuter->Add( dimRow, 0, wxEXPAND );
+
+        m_panelLayersSizer->Insert( 0, focusOuter, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM,
+                                    FromDIP( 3 ) );
+    }
+
     // Create layer display options
     m_paneLayerDisplayOptions = new WX_COLLAPSIBLE_PANE( m_panelLayers, wxID_ANY, _( "Layer Display Options" ) );
     m_paneLayerDisplayOptions->Collapse();
@@ -690,6 +783,13 @@ void APPEARANCE_CONTROLS::createControls()
 
     m_rbHighContrastDim = new wxRadioButton( layerDisplayPane, wxID_ANY, _( "Dim" ) );
     m_rbHighContrastDim->SetFont( infoFont );
+    if( m_btnFocusNormal )
+        m_btnFocusNormal->SetLabel( _( "Normal" ) );
+    if( m_btnFocusDim )
+        m_btnFocusDim->SetLabel( _( "Dim" ) );
+    if( m_btnFocusHide )
+        m_btnFocusHide->SetLabel( _( "Hide" ) );
+
     m_rbHighContrastDim->SetToolTip( _( "Inactive layers will be dimmed" ) );
 
     contrastModeSizer->Add( m_rbHighContrastDim, 0, wxRIGHT, 5 );
@@ -1687,6 +1787,8 @@ void APPEARANCE_CONTROLS::UpdateDisplayOptions()
     case HIGH_CONTRAST_MODE::HIDDEN: m_rbHighContrastOff->SetValue( true );    break;
     }
 
+    updateFocusBarState();
+
     switch( options.m_NetColorMode )
     {
     case NET_COLOR_MODE::ALL:      m_rbNetColorAll->SetValue( true );      break;
@@ -2449,6 +2551,13 @@ void APPEARANCE_CONTROLS::rebuildLayers()
     m_rbHighContrastNormal->SetToolTip( _( "Inactive layers will be shown in full color" ) );
 
     m_rbHighContrastDim->SetLabel( _( "Dim" ) );
+    if( m_btnFocusNormal )
+        m_btnFocusNormal->SetLabel( _( "Normal" ) );
+    if( m_btnFocusDim )
+        m_btnFocusDim->SetLabel( _( "Dim" ) );
+    if( m_btnFocusHide )
+        m_btnFocusHide->SetLabel( _( "Hide" ) );
+
     m_rbHighContrastDim->SetToolTip( _( "Inactive layers will be dimmed" ) );
 
     m_rbHighContrastOff->SetLabel( _( "Hide" ) );
@@ -4145,4 +4254,65 @@ void APPEARANCE_CONTROLS::RefreshCollapsiblePanes()
 bool APPEARANCE_CONTROLS::IsTogglingNetclassRatsnestVisibility()
 {
     return m_togglingNetclassRatsnestVisibility;
+}
+
+
+void APPEARANCE_CONTROLS::onDimSliderChanged( int aPercent )
+{
+    const int clamped = std::clamp( aPercent, 10, 95 );
+
+    if( m_dimValueLabel )
+        m_dimValueLabel->SetLabel( wxString::Format( wxS( "%d%%" ), clamped ) );
+
+    if( COMMON_SETTINGS* cs = Pgm().GetCommonSettings() )
+        cs->m_Appearance.hicontrast_dimming_factor = clamped / 100.0f;
+
+    PCB_DISPLAY_OPTIONS opts = m_frame->GetDisplayOptions();
+
+    if( opts.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::NORMAL )
+        opts.m_ContrastModeDisplay = HIGH_CONTRAST_MODE::DIMMED;
+
+    m_frame->SetDisplayOptions( opts );
+    updateFocusBarState();
+}
+
+
+void APPEARANCE_CONTROLS::updateFocusBarState()
+{
+    if( !m_btnFocusNormal )
+        return;
+
+    const PCB_DISPLAY_OPTIONS& options = m_frame->GetDisplayOptions();
+    const wxFont               baseFont = KIUI::GetInfoFont( this );
+    wxFont                     boldFont = baseFont;
+    boldFont.MakeBold();
+
+    auto styleBtn =
+            [&]( wxButton* aBtn, bool aActive )
+            {
+                if( !aBtn )
+                    return;
+
+                aBtn->SetFont( aActive ? boldFont : baseFont );
+                aBtn->SetForegroundColour( aActive ? wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT )
+                                                   : wxNullColour );
+                aBtn->Refresh();
+            };
+
+    styleBtn( m_btnFocusNormal, options.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::NORMAL );
+    styleBtn( m_btnFocusDim, options.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::DIMMED );
+    styleBtn( m_btnFocusHide, options.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::HIDDEN );
+
+    if( m_dimSlider && Pgm().GetCommonSettings() )
+    {
+        const int pct = std::clamp(
+                KiROUND( Pgm().GetCommonSettings()->m_Appearance.hicontrast_dimming_factor * 100.0f ),
+                10, 95 );
+
+        if( m_dimSlider->GetValue() != pct )
+            m_dimSlider->SetValue( pct );
+
+        if( m_dimValueLabel )
+            m_dimValueLabel->SetLabel( wxString::Format( wxS( "%d%%" ), pct ) );
+    }
 }

@@ -386,6 +386,10 @@ private:
 
     void onObjectOpacitySlider( int aLayer, float aOpacity );
 
+    void onDimSliderChanged( int aPercent );
+
+    void updateFocusBarState();
+
     void updateLayerPresetSelection( const wxString& aName );
 
     void onLayerPresetChanged( wxCommandEvent& aEvent ) override;
@@ -499,6 +503,13 @@ private:
     int m_pointSize;
 
     wxColour m_layerPanelColour;
+
+    // Quick focus-mode & live dimming bar (always visible at top of Layers tab)
+    wxButton*            m_btnFocusNormal;
+    wxButton*            m_btnFocusDim;
+    wxButton*            m_btnFocusHide;
+    wxSlider*            m_dimSlider;
+    wxStaticText*        m_dimValueLabel;
 
     // Layer display options controls
     WX_COLLAPSIBLE_PANE* m_paneLayerDisplayOptions;
