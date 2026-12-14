@@ -856,11 +856,7 @@ void CN_CONNECTIVITY_ALGO::FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_
 
                     zitem->BuildIndexes();
 
-                    for( const VECTOR2I& pt : zi.zone->GetFilledPolysList( zi.layer )
-                                                      ->COutline( zi.outline ).CPoints() )
-                    {
-                        zitem->AddAnchor( pt );
-                    }
+                    zitem->AddAnchors( zi.zone->GetFilledPolysList( zi.layer )->COutline( zi.outline ).CPoints() );
 
                     zi.item = zitem;
                 } );
