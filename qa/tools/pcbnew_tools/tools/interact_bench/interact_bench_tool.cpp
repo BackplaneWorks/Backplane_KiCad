@@ -123,7 +123,7 @@ static int interact_bench_main_func( int argc, char** argv )
     if( argc < 2 )
     {
         std::cerr << "Usage: interact_bench <board.kicad_pcb> [iterations] [--json] "
-                     "[--no-route] [--slow <ms>]"
+                     "[--no-route] [--slow <ms>] [--job <n>]"
                   << std::endl;
         return KI_TEST::RET_CODES::BAD_CMDLINE;
     }
@@ -133,6 +133,7 @@ static int interact_bench_main_func( int argc, char** argv )
     bool     json = false;
     bool     route = true;
     double   slowMs = 0;
+    long     onlyJob = -1;
 
     for( int i = 2; i < argc; ++i )
     {
@@ -144,6 +145,8 @@ static int interact_bench_main_func( int argc, char** argv )
             route = false;
         else if( arg == "--slow" && i + 1 < argc )
             slowMs = std::atof( argv[++i] );
+        else if( arg == "--job" && i + 1 < argc )
+            onlyJob = std::atol( argv[++i] );
         else if( std::atoi( argv[i] ) > 0 )
             iterations = std::atoi( argv[i] );
     }
@@ -386,6 +389,10 @@ static int interact_bench_main_func( int argc, char** argv )
 
                 for( size_t j = 0; j < jobs.size(); j += stride )
                 {
+                    // One connection alone, as --slow named it, for a profiler
+                    if( onlyJob >= 0 && (long) j != onlyJob )
+                        continue;
+
                     VECTOR2I from = jobs[j].first->GetPosition();
                     VECTOR2I to = jobs[j].second->GetPosition();
 
