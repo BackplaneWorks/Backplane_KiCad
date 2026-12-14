@@ -1508,6 +1508,14 @@ TOOL_ACTION ACTIONS::listHotKeys( TOOL_ACTION_ARGS()
         .Tooltip( _( "Displays current hotkeys table and corresponding commands" ) )
         .Icon( BITMAPS::hotkeys ) );
 
+TOOL_ACTION ACTIONS::commandPalette( TOOL_ACTION_ARGS()
+        .Name( "common.SuiteControl.commandPalette" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_CTRL + 'K' )
+        .FriendlyName( _( "Command Palette..." ) )
+        .Tooltip( _( "Find any command by typing part of its name, and run it" ) )
+        .Icon( BITMAPS::find ) );
+
 TOOL_ACTION ACTIONS::getInvolved( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.getInvolved" )
         .Scope( AS_GLOBAL )

@@ -902,6 +902,7 @@ set( COMMON_WIDGET_SRCS
     widgets/bitmap_toggle.cpp
     widgets/button_row_panel.cpp
     widgets/color_swatch.cpp
+    widgets/command_palette.cpp
     widgets/design_block_pane.cpp
     widgets/filter_combobox.cpp
     widgets/font_choice.cpp
@@ -1182,6 +1183,7 @@ set( COMMON_SRCS
     tool/actions.cpp
     tool/arc_mode_session.cpp
     tool/arc_tangent_seed.cpp
+    tool/command_palette_model.cpp
     tool/common_control.cpp
     tool/construction_manager.cpp
     tool/common_tools.cpp

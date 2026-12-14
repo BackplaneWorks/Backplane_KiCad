@@ -48,6 +48,7 @@
 #include <tools/kicad_manager_actions.h>
 #include <confirm.h>
 #include <reporter.h>
+#include <widgets/command_palette.h>
 #include <widgets/kistatusbar.h>
 
 #define URL_GET_INVOLVED wxS( "https://go.kicad.org/contribute/" )
@@ -378,6 +379,13 @@ int COMMON_CONTROL::ListHotKeys( const TOOL_EVENT& aEvent )
 }
 
 
+int COMMON_CONTROL::CommandPalette( const TOOL_EVENT& aEvent )
+{
+    COMMAND_PALETTE::Run( m_frame );
+    return 0;
+}
+
+
 int COMMON_CONTROL::GetInvolved( const TOOL_EVENT& aEvent )
 {
     if( !wxLaunchDefaultBrowser( URL_GET_INVOLVED ) )
@@ -486,6 +494,7 @@ void COMMON_CONTROL::setTransitions()
     Go( &COMMON_CONTROL::ShowHelp,           ACTIONS::gettingStarted.MakeEvent() );
     Go( &COMMON_CONTROL::ShowHelp,           ACTIONS::help.MakeEvent() );
     Go( &COMMON_CONTROL::ListHotKeys,        ACTIONS::listHotKeys.MakeEvent() );
+    Go( &COMMON_CONTROL::CommandPalette,     ACTIONS::commandPalette.MakeEvent() );
     Go( &COMMON_CONTROL::GetInvolved,        ACTIONS::getInvolved.MakeEvent() );
     Go( &COMMON_CONTROL::Donate,             ACTIONS::donate.MakeEvent() );
     Go( &COMMON_CONTROL::ReportBug,          ACTIONS::reportBug.MakeEvent() );

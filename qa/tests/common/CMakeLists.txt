@@ -41,6 +41,7 @@ set( QA_COMMON_SRCS
     test_clipboard.cpp
     test_collector.cpp
     test_color4d.cpp
+    test_command_palette.cpp
     test_commit.cpp
     test_compatibility_report.cpp
     test_coroutine.cpp
