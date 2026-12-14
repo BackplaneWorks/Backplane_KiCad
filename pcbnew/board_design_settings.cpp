@@ -668,6 +668,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
                 entry["td_onsmdpad"]  = m_TeardropParamsList.m_TargetSMDPads;
                 entry["td_ontrackend"]  = m_TeardropParamsList.m_TargetTrack2Track;
                 entry["td_onroundshapesonly"]  = m_TeardropParamsList.m_UseRoundShapesOnly;
+                entry["td_ontjunction"]  = m_TeardropParamsList.m_TargetTJunction;
 
                 js.push_back( entry );
 
@@ -698,8 +699,11 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
                     if( entry.contains( "td_onroundshapesonly" ) )
                         m_TeardropParamsList.m_UseRoundShapesOnly = entry["td_onroundshapesonly"].get<bool>();
 
+                    if( entry.contains( "td_ontjunction" ) )
+                        m_TeardropParamsList.m_TargetTJunction = entry["td_ontjunction"].get<bool>();
+
                     // Legacy settings
-                    for( int ii = 0; ii < 3; ++ii )
+                    for( int ii = 0; ii < TARGET_TJUNCTION; ++ii )
                     {
                         TEARDROP_PARAMETERS* td_prm = m_TeardropParamsList.GetParameters( (TARGET_TD)ii );
 
@@ -708,8 +712,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                         if( entry.contains( "td_curve_segcount" ) )
                         {
-                            if( entry["td_curve_segcount"].get<int>() > 0 )
-                                td_prm->m_CurvedEdges = true;
+                            // 0 is straight; a default that curves must still load as saved
+                            td_prm->m_CurvedEdges = entry["td_curve_segcount"].get<int>() > 0;
                         }
 
                         if( entry.contains( "td_on_pad_in_zone" ) )
@@ -761,7 +765,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                     int idx = GetTeardropTargetTypeFromCanonicalName( entry["td_target_name"].get<std::string>() );
 
-                    if( idx >= 0 && idx < 3 )
+                    if( idx >= 0 && idx < TARGET_COUNT )
                     {
                         TEARDROP_PARAMETERS* td_prm = m_TeardropParamsList.GetParameters( (TARGET_TD)idx );
 
@@ -784,8 +788,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                         if( entry.contains( "td_curve_segcount" ) )
                         {
-                            if( entry["td_curve_segcount"].get<int>() > 0 )
-                                td_prm->m_CurvedEdges = true;
+                            // 0 is straight; a default that curves must still load as saved
+                            td_prm->m_CurvedEdges = entry["td_curve_segcount"].get<int>() > 0;
                         }
 
                         if( entry.contains( "td_width_to_size_filter_ratio" ) )
@@ -1730,12 +1734,16 @@ BOARD_DESIGN_SETTINGS::ValidateDesignRules( std::optional<EDA_UNITS> aUnits ) co
         const TEARDROP_PARAMETERS* params = teardropParamsList.GetParameters( static_cast<TARGET_TD>( ii ) );
         std::string                target = GetTeardropTargetCanonicalName( static_cast<TARGET_TD>( ii ) );
 
+        // A T-junction's ratios are not fractions of a pad: its length is in stem widths, its
+        // width the span along the crossing track (300% by default).  Same limits as Board Setup.
+        const bool tJunction = ii == TARGET_TJUNCTION;
+
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].best_length_ratio" ), target ),
-                            params->m_BestLengthRatio, 0.0, 1.0 );
+                            params->m_BestLengthRatio, tJunction ? 0.1 : 0.0, tJunction ? 5.0 : 1.0 );
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].best_width_ratio" ), target ),
-                            params->m_BestWidthRatio, 0.0, 1.0 );
+                            params->m_BestWidthRatio, tJunction ? 1.0 : 0.0, tJunction ? 10.0 : 1.0 );
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].width_to_size_filter_ratio" ), target ),
-                            params->m_WidthtoSizeFilterRatio, 0.0, 1.0 );
+                            params->m_WidthtoSizeFilterRatio, tJunction ? 0.1 : 0.0, tJunction ? 2.0 : 1.0 );
     }
 
     for( size_t ii = 1; ii < m_DiffPairDimensionsList.size(); ++ii )

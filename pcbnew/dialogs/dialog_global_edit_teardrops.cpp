@@ -59,7 +59,8 @@ protected:
 
     void onFilterUpdateUi( wxUpdateUIEvent& event ) override
     {
-        event.Enable( !m_trackToTrack->GetValue() );
+        // Teardrops of tracks follow the board-wide settings, so the item filters do not apply
+        event.Enable( !m_trackToTrack->GetValue() && !m_tJunctions->GetValue() );
     }
 
     // Track-to-track teardrops always follow the document-wide settings (there are no teardrop
@@ -67,6 +68,7 @@ protected:
     // Set-to-specified-values when track-to-track is selected.
     void onTrackToTrack( wxCommandEvent& event ) override
     {
+        // Also T-junctions, which follow the document-wide settings in the same way.
         if( event.IsChecked() && m_specifiedValues->GetValue() )
         {
             m_specifiedValues->SetValue( false );
@@ -119,6 +121,7 @@ protected:
 private:
     PCB_EDIT_FRAME* m_parent;
     BOARD*          m_brd;
+    wxCheckBox*     m_tJunctions;   ///< fillets in the inside corners of track T-junctions
 
     UNIT_BINDER     m_teardropHDPercent;
     UNIT_BINDER     m_teardropLenPercent;
@@ -138,6 +141,16 @@ DIALOG_GLOBAL_EDIT_TEARDROPS::DIALOG_GLOBAL_EDIT_TEARDROPS( PCB_EDIT_FRAME* aPar
 {
     m_parent = aParent;
     m_brd = m_parent->GetBoard();
+
+    // T-junctions sit with track to track in the scope: both are teardrops of tracks, set
+    // board-wide in Board Setup.
+    m_tJunctions = new wxCheckBox( m_trackToTrack->GetParent(), wxID_ANY, _( "T-junctions" ) );
+    m_tJunctions->SetToolTip( _( "Fillets in the inside corners where a track ends on another "
+                                 "track of the same net" ) );
+    m_trackToTrack->SetToolTip( _( "Teardrops where a narrower track meets the end of a wider "
+                                   "one (neckdowns)" ) );
+    m_trackToTrack->GetContainingSizer()->Add( m_tJunctions, 0, wxBOTTOM | wxRIGHT | wxLEFT, 5 );
+    m_tJunctions->Bind( wxEVT_CHECKBOX, &DIALOG_GLOBAL_EDIT_TEARDROPS::onTrackToTrack, this );
 
     m_bitmapTeardrop->SetBitmap( KiBitmapBundle( BITMAPS::teardrop_sizes ) );
 
@@ -208,6 +221,7 @@ bool DIALOG_GLOBAL_EDIT_TEARDROPS::TransferDataToWindow()
     m_pthPads->SetValue( bds.m_TeardropParamsList.m_TargetPTHPads );
     m_smdPads->SetValue( bds.m_TeardropParamsList.m_TargetSMDPads );
     m_trackToTrack->SetValue( bds.m_TeardropParamsList.m_TargetTrack2Track );
+    m_tJunctions->SetValue( bds.m_TeardropParamsList.m_TargetTJunction );
 
     m_netclassFilter->SetStringSelection( g_netclassFilter );
     m_netFilter->SetSelectedNet( g_netFilter );
@@ -357,6 +371,7 @@ bool DIALOG_GLOBAL_EDIT_TEARDROPS::TransferDataFromWindow()
     bds.m_TeardropParamsList.m_TargetPTHPads = m_pthPads->GetValue();;
     bds.m_TeardropParamsList.m_TargetSMDPads = m_smdPads->GetValue();
     bds.m_TeardropParamsList.m_TargetTrack2Track = m_trackToTrack->GetValue();
+    bds.m_TeardropParamsList.m_TargetTJunction = m_tJunctions->GetValue();
     bds.m_TeardropParamsList.m_UseRoundShapesOnly = m_roundPadsFilter->GetValue();
 
     bool remove_all = m_removeAllTeardrops->GetValue();
@@ -394,24 +409,44 @@ bool DIALOG_GLOBAL_EDIT_TEARDROPS::TransferDataFromWindow()
         }
     }
 
-    // "Remove all" has to reach track-to-track too, or the update below rebuilds them at once.
-    if( m_trackToTrack->GetValue() || remove_all )
+    // "Remove all" has to reach the teardrops of tracks too, or the update below rebuilds them
+    // at once.  Track-to-track teardrops and T-junction fillets share a teardrop type, so both
+    // are taken down together and each is rebuilt if it is (still) enabled.
+    if( m_trackToTrack->GetValue() || m_tJunctions->GetValue() || remove_all )
     {
         TEARDROP_PARAMETERS_LIST* paramsList = m_brd->GetDesignSettings().GetTeadropParamsList();
-        TEARDROP_PARAMETERS*      targetParams = paramsList->GetParameters( TARGET_TRACK );
+        TEARDROP_PARAMETERS*      trackParams = paramsList->GetParameters( TARGET_TRACK );
+        TEARDROP_PARAMETERS*      tJunctionParams = paramsList->GetParameters( TARGET_TJUNCTION );
         TEARDROP_MANAGER          teardropManager( m_brd, m_parent->GetToolManager() );
+        bool                      remove = m_removeTeardrops->GetValue() || remove_all;
 
         teardropManager.DeleteTrackToTrackTeardrops( commit );
 
-        if( m_removeTeardrops->GetValue() || m_removeAllTeardrops->GetValue() )
+        auto apply =
+                [&]( bool aTicked, TEARDROP_PARAMETERS* aParams )
+                {
+                    if( !aTicked && !remove_all )
+                        return;
+
+                    if( remove )
+                        aParams->m_Enabled = false;
+                    else if( m_addTeardrops->GetValue() )
+                        aParams->m_Enabled = true;
+                };
+
+        apply( m_trackToTrack->GetValue(), trackParams );
+        apply( m_tJunctions->GetValue(), tJunctionParams );
+
+        if( trackParams->m_Enabled || tJunctionParams->m_Enabled )
         {
-            targetParams->m_Enabled = false;
-        }
-        else if( m_addTeardrops->GetValue() )
-        {
-            targetParams->m_Enabled = true;
             teardropManager.BuildTrackCaches();
-            teardropManager.AddTeardropsOnTracks( commit, nullptr, true );
+
+            // The last one numbers the priorities of all of them
+            if( trackParams->m_Enabled )
+                teardropManager.AddTeardropsOnTracks( commit, nullptr, true, !tJunctionParams->m_Enabled );
+
+            if( tJunctionParams->m_Enabled )
+                teardropManager.AddTeardropsOnTJunctions( commit, nullptr, true, true );
         }
     }
 

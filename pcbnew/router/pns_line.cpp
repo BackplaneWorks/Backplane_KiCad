@@ -891,7 +891,8 @@ void LINE::DragCorner( const VECTOR2I& aP, int aIndex, bool aFreeAngle, DIRECTIO
     }
 }
 
-void LINE::DragSegment( const VECTOR2I& aP, int aIndex, bool aFreeAngle )
+void LINE::DragSegment( const VECTOR2I& aP, int aIndex, bool aFreeAngle, bool aLooseStart,
+                        bool aLooseEnd )
 {
     if( aFreeAngle )
     {
@@ -899,7 +900,7 @@ void LINE::DragSegment( const VECTOR2I& aP, int aIndex, bool aFreeAngle )
     }
     else
     {
-        dragSegment45( aP, aIndex );
+        dragSegment45( aP, aIndex, aLooseStart, aLooseEnd );
     }
 }
 
@@ -1223,8 +1224,12 @@ VECTOR2I LINE::snapToNeighbourSegments(
     return best;
 }
 
-void LINE::dragSegment45( const VECTOR2I& aP, int aIndex )
+void LINE::dragSegment45( const VECTOR2I& aP, int aIndex, bool aLooseStart, bool aLooseEnd )
 {
+    // A loose end only matters when the dragged segment is the one that ends there
+    const bool looseA = aLooseStart && aIndex == 0;
+    const bool looseB = aLooseEnd && aIndex == m_line.SegmentCount() - 1;
+
     SHAPE_LINE_CHAIN path( m_line );
     VECTOR2I         target( aP );
 
@@ -1289,7 +1294,13 @@ void LINE::dragSegment45( const VECTOR2I& aP, int aIndex )
     s_next = path.CSegment( index + 1 );
     dragged = path.CSegment( index );
 
-    if( aIndex == 0 )
+    const VECTOR2I dragPerp = ( dragged.B - dragged.A ).Perpendicular();
+
+    if( looseA )
+    {
+        guideA[0] = guideA[1] = SEG( dragged.A, dragged.A + dragPerp );
+    }
+    else if( aIndex == 0 )
     {
         guideA[0] = SEG( dragged.A, dragged.A + drag_dir.Right().ToVector() );
         guideA[1] = SEG( dragged.A, dragged.A + drag_dir.Left().ToVector() );
@@ -1306,7 +1317,11 @@ void LINE::dragSegment45( const VECTOR2I& aP, int aIndex )
             guideA[0] = guideA[1] = SEG( dragged.A, dragged.A + dir_prev.ToVector() );
     }
 
-    if( aIndex == m_line.SegmentCount() - 1 )
+    if( looseB )
+    {
+        guideB[0] = guideB[1] = SEG( dragged.B, dragged.B + dragPerp );
+    }
+    else if( aIndex == m_line.SegmentCount() - 1 )
     {
         guideB[0] = SEG( dragged.B, dragged.B + drag_dir.Right().ToVector() );
         guideB[1] = SEG( dragged.B, dragged.B + drag_dir.Left().ToVector() );
@@ -1339,6 +1354,28 @@ void LINE::dragSegment45( const VECTOR2I& aP, int aIndex )
 
             if( !ip1 || !ip2 )
                 continue;
+
+            if( looseA || looseB )
+            {
+                // The loose end moves with the segment, there's nothing leading back to where
+                // it was
+                if( !looseA )
+                    np.Append( s_prev.A );
+
+                np.Append( *ip1 );
+                np.Append( *ip2 );
+
+                if( !looseB )
+                    np.Append( s_next.B );
+
+                if( np.Length() < best_len )
+                {
+                    best_len = np.Length();
+                    best = std::move( np );
+                }
+
+                continue;
+            }
 
             SEG s1( s_prev.A, *ip1 );
             SEG s2( *ip1, *ip2 );

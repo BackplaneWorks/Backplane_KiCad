@@ -43,6 +43,7 @@
 #include <router/pns_arc.h>
 #include <router/pns_line.h>
 #include <router/pns_line_placer.h>
+#include <router/pns_multi_dragger.h>
 #include <router/pns_item.h>
 #include <router/pns_kicad_iface.h>
 #include <router/pns_node.h>
@@ -2656,4 +2657,96 @@ BOOST_FIXTURE_TEST_CASE( PNSWalkaroundHeadFollowsCursorOverObstacle, PNS_TEST_FI
     }
 
     m_router->StopRouting();
+}
+
+
+// Two parallel tracks dragged together by their last segments.  One ends on a pad and has to
+// stay attached to it, the other ends in the middle of nowhere and that loose end has to come
+// along with its segment instead of staying behind.
+BOOST_FIXTURE_TEST_CASE( PNSMultiDragMovesLooseTrackEnd, PNS_TEST_FIXTURE )
+{
+    const PNS::NET_HANDLE net1 = (PNS::NET_HANDLE) 1;
+    const PNS::NET_HANDLE net2 = (PNS::NET_HANDLE) 2;
+
+    const VECTOR2I padEnd( 0, 10000000 );
+    const VECTOR2I looseEnd( 500000, 1000000 );
+    const int      dragBy = -400000;
+
+    m_ruleResolver.m_defaultClearance = 100000;
+
+    for( PNS::PNS_MODE mode : { PNS::RM_MarkObstacles, PNS::RM_Walkaround, PNS::RM_Shove } )
+    {
+        BOOST_TEST_CONTEXT( "router mode " << mode )
+        {
+            PNS::ROUTING_SETTINGS settings( nullptr, "" );
+            settings.SetMode( mode );
+            m_router->LoadSettings( &settings );
+
+            std::unique_ptr<PNS::NODE> world( new PNS::NODE );
+            world->SetMaxClearance( 10000000 );
+            world->SetRuleResolver( &m_ruleResolver );
+
+            auto addTrack = [&]( const VECTOR2I& aA, const VECTOR2I& aB, PNS::NET_HANDLE aNet )
+            {
+                PNS::SEGMENT* seg = new PNS::SEGMENT( SEG( aA, aB ), aNet );
+                seg->SetWidth( 200000 );
+                seg->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+                world->AddRaw( seg );
+                return seg;
+            };
+
+            // The pad's anchor is not where the track ends, the track merely ends inside the pad
+            PNS::SOLID* pad = new PNS::SOLID;
+            pad->SetPos( padEnd + VECTOR2I( 0, 300000 ) );
+            pad->SetShape( new SHAPE_CIRCLE( pad->Pos(), 500000 ) );
+            pad->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+            pad->SetNet( net1 );
+            world->AddRaw( pad );
+
+            addTrack( VECTOR2I( 5000000, -5000000 ), VECTOR2I( 0, 0 ), net1 );
+            PNS::SEGMENT* toPad = addTrack( VECTOR2I( 0, 0 ), padEnd, net1 );
+
+            addTrack( VECTOR2I( 5500000, -5000000 ), VECTOR2I( 500000, 0 ), net2 );
+            PNS::SEGMENT* stub = addTrack( VECTOR2I( 500000, 0 ), looseEnd, net2 );
+
+            PNS::MULTI_DRAGGER dragger( m_router );
+            dragger.SetWorld( world.get() );
+
+            PNS::ITEM_SET items;
+            items.Add( toPad );
+            items.Add( stub );
+
+            const VECTOR2I grab( 0, 5000000 );
+
+            BOOST_REQUIRE( dragger.Start( grab, items ) );
+            BOOST_CHECK( dragger.Drag( grab + VECTOR2I( dragBy / 2, 0 ) ) );
+            BOOST_CHECK( dragger.Drag( grab + VECTOR2I( dragBy, 0 ) ) );
+
+            PNS::NODE* node = dragger.CurrentNode();
+            BOOST_REQUIRE( node );
+
+            // The loose end moved by as much as the cursor did, nothing is left where it was
+            BOOST_CHECK( !node->FindJoint( looseEnd, F_Cu, net2 ) );
+
+            const PNS::JOINT* movedEnd =
+                    node->FindJoint( looseEnd + VECTOR2I( dragBy, 0 ), F_Cu, net2 );
+
+            BOOST_REQUIRE( movedEnd );
+            BOOST_REQUIRE( movedEnd->IsTrivialEndpoint() );
+
+            PNS::LINE moved =
+                    node->AssembleLine( static_cast<PNS::LINKED_ITEM*>( movedEnd->LinkList()[0] ) );
+
+            // Still a diagonal and a vertical stub, no jog back
+            BOOST_CHECK_EQUAL( moved.SegmentCount(), 2 );
+
+            // The other track still ends in its pad
+            const PNS::JOINT* atPad = node->FindJoint( padEnd, F_Cu, net1 );
+
+            BOOST_REQUIRE( atPad );
+            BOOST_CHECK_EQUAL( atPad->LinkCount( PNS::ITEM::SEGMENT_T ), 1 );
+
+            world->KillChildren();
+        }
+    }
 }

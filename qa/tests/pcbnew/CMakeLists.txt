@@ -43,6 +43,7 @@ set( QA_PCBNEW_SRCS
     test_board_loader.cpp
     test_backplane_document_metadata.cpp
     test_backplane_plan_view_item.cpp
+    test_teardrop_tjunction.cpp
     test_board_structure.cpp
     test_backplane_flex_fab.cpp
     test_board_structure_review.cpp
