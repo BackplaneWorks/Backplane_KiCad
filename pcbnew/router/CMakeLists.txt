@@ -45,6 +45,7 @@ set( PCBNEW_PNS_SRCS
     pns_mouse_trail_tracer.cpp
     pns_node.cpp
     pns_optimizer.cpp
+    pns_pad_entry.cpp
     pns_router.cpp
     pns_routing_settings.cpp
     pns_shove.cpp
@@ -90,6 +91,7 @@ set( PCBNEW_PNS_QA_SRCS
     pns_mouse_trail_tracer.cpp
     pns_node.cpp
     pns_optimizer.cpp
+    pns_pad_entry.cpp
     pns_router.cpp
     pns_routing_settings.cpp
     pns_shove.cpp

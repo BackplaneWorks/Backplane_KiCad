@@ -155,6 +155,11 @@ public:
     bool GetRestrictAngles() const { return m_restrictAngles; }
     void SetRestrictAngles( bool aEnable ) { m_restrictAngles = aEnable; }
 
+    /// Tracks leave and enter pads straight along one of the pad's own axes, out past the pad
+    /// edge, before they bend
+    bool GetOrthogonalPadEntry() const { return m_orthogonalPadEntry; }
+    void SetOrthogonalPadEntry( bool aEnable ) { m_orthogonalPadEntry = aEnable; }
+
     double WalkaroundHugLengthThreshold() const { return m_walkaroundHugLengthThreshold; }
 
     int ViaForcePropIterationLimit() const { return m_viaForcePropIterationLimit; }
@@ -187,6 +192,7 @@ private:
     bool m_autoPosture;
     bool m_fixAllSegments;
     bool m_restrictAngles;
+    bool m_orthogonalPadEntry;
     bool m_keepDPCouplingWhenDragging;
 
     DIRECTION_45::CORNER_MODE m_cornerMode;

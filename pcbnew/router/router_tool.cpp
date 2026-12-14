@@ -793,6 +793,7 @@ bool ROUTER_TOOL::Init()
     menu.AddItem( ACT_DecreaseSpreadingDistance,      spreadingTracksCond );
     menu.AddItem( ACT_SpreadTracksSetDistance,        spreadingTracksCond );
 
+    menu.AddCheckItem( PCB_ACTIONS::routerOrthogonalPadEntry, SELECTION_CONDITIONS::ShowAlways );
     menu.AddItem( PCB_ACTIONS::routerSettingsDialog,  SELECTION_CONDITIONS::ShowAlways );
 
     menu.AddSeparator();
@@ -2208,6 +2209,29 @@ int ROUTER_TOOL::ChangeRouterMode( const TOOL_EVENT& aEvent )
     UpdateMessagePanel();
 
     return 0;
+}
+
+
+int ROUTER_TOOL::ToggleOrthogonalPadEntry( const TOOL_EVENT& aEvent )
+{
+    PNS::ROUTING_SETTINGS& settings = m_router->Settings();
+
+    settings.SetOrthogonalPadEntry( !settings.GetOrthogonalPadEntry() );
+    UpdateMessagePanel();
+
+    if( m_router->RoutingInProgress() )
+    {
+        updateEndItem( aEvent );
+        m_router->Move( m_endSnapPoint, m_endItem );        // refresh
+    }
+
+    return 0;
+}
+
+
+bool ROUTER_TOOL::GetOrthogonalPadEntry() const
+{
+    return m_router && m_router->Settings().GetOrthogonalPadEntry();
 }
 
 
@@ -4229,6 +4253,9 @@ void ROUTER_TOOL::UpdateMessagePanel()
 
         items.emplace_back( _( "Mode" ), mode );
 
+        if( m_router->Settings().GetOrthogonalPadEntry() )
+            items.emplace_back( _( "Pad Entry" ), _( "Orthogonal" ) );
+
 #define FORMAT_VALUE( x ) frame()->MessageTextFromValue( x )
 
         if( m_router->Mode() == PNS::ROUTER_MODE::PNS_MODE_ROUTE_DIFF_PAIR )
@@ -4303,6 +4330,7 @@ void ROUTER_TOOL::setTransitions()
     Go( &ROUTER_TOOL::ChangeRouterMode,       PCB_ACTIONS::routerShoveMode.MakeEvent() );
     Go( &ROUTER_TOOL::ChangeRouterMode,       PCB_ACTIONS::routerWalkaroundMode.MakeEvent() );
     Go( &ROUTER_TOOL::CycleRouterMode,        PCB_ACTIONS::cycleRouterMode.MakeEvent() );
+    Go( &ROUTER_TOOL::ToggleOrthogonalPadEntry, PCB_ACTIONS::routerOrthogonalPadEntry.MakeEvent() );
     Go( &ROUTER_TOOL::InlineDrag,             PCB_ACTIONS::routerInlineDrag.MakeEvent() );
     Go( &ROUTER_TOOL::InlineBreakTrack,       PCB_ACTIONS::breakTrack.MakeEvent() );
     Go( &ROUTER_TOOL::SpreadTracks,           PCB_ACTIONS::routerSpreadTracks.MakeEvent() );

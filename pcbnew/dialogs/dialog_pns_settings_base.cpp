@@ -92,6 +92,11 @@ DIALOG_PNS_SETTINGS_BASE::DIALOG_PNS_SETTINGS_BASE( wxWindow* parent, wxWindowID
 
 	gSizer1->Add( m_smartPads, 0, wxRIGHT|wxLEFT, 5 );
 
+	m_orthogonalPadEntry = new wxCheckBox( bOptions->GetStaticBox(), wxID_ANY, _("Orthogonal pad entry/exit"), wxDefaultPosition, wxDefaultSize, 0 );
+	m_orthogonalPadEntry->SetToolTip( _("When enabled, tracks leave and enter pads straight along one of the pad's own axes (following the pad's rotation) and only bend once they are clear of the pad, instead of leaving diagonally or from a corner. Applies to single tracks in every routing mode; turn off to route as before.") );
+
+	gSizer1->Add( m_orthogonalPadEntry, 0, wxRIGHT|wxLEFT, 5 );
+
 	m_autoPosture = new wxCheckBox( bOptions->GetStaticBox(), wxID_ANY, _("Use mouse path to set track posture"), wxDefaultPosition, wxDefaultSize, 0 );
 	m_autoPosture->SetToolTip( _("When enabled, the posture of tracks will be guided by how the mouse is moved from the starting location") );
 

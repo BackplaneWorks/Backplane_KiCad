@@ -30,6 +30,7 @@
 #include "pns_debug_decorator.h"
 #include "pns_line_placer.h"
 #include "pns_node.h"
+#include "pns_pad_entry.h"
 #include "pns_router.h"
 #include "pns_shove.h"
 #include "pns_solid.h"
@@ -578,6 +579,15 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
         round++;
 
         aViaOk = buildInitialLine( walkP, l1, aMode, round == 0 );
+
+        // Give the walkaround (and the shove after it) a line that already leaves and enters
+        // the pads cleanly, so that it routes (or clears room) for the clean exit
+        if( Settings().GetOrthogonalPadEntry() && !l1.EndsWithVia() )
+        {
+            applyOrthogonalPadEntry( l1, m_tail.PointCount() ? nullptr : orthoExitPad(),
+                                     m_currentNode, true );
+        }
+
         PNS_DBG( Dbg(), AddItem, &l1, BLUE, 20000, wxT( "walk-base-l1" ) );
 
         if( l1.EndsWithVia() )
@@ -766,6 +776,9 @@ bool LINE_PLACER::rhWalkOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTail
             && !m_mouseTrailTracer.IsManuallyForced() )
     {
         effort |= OPTIMIZER::SMART_PADS;
+
+        if( Settings().GetOrthogonalPadEntry() )
+            effort |= OPTIMIZER::ORTHO_PAD_EXITS;
     }
 
     if( m_currentNode->CheckColliding( &walkFull ) )
@@ -986,6 +999,9 @@ bool LINE_PLACER::rhShoveOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTai
             && !m_mouseTrailTracer.IsManuallyForced() )
     {
         effort |= OPTIMIZER::SMART_PADS;
+
+        if( Settings().GetOrthogonalPadEntry() )
+            effort |= OPTIMIZER::ORTHO_PAD_EXITS;
     }
 
     if( shoveOk )
@@ -1249,6 +1265,15 @@ const LINE LINE_PLACER::Trace() const
     LINE tmp( m_head );
 
     tmp.SetShape( l );
+
+    // The pad exit and entry are made clean on what is shown and committed, so it is the same
+    // whichever way the head and tail were built. In walkaround and shove modes an exit that
+    // would collide is not taken; the line is then left as the router made it.
+    if( Settings().GetOrthogonalPadEntry() )
+    {
+        applyOrthogonalPadEntry( tmp, orthoExitPad(), m_currentNode,
+                                 Settings().Mode() == RM_MarkObstacles );
+    }
 
     PNS_DBG( Dbg(), AddItem, &m_tail, GREEN, 100000, wxT( "tmp-tail" ) );
     PNS_DBG( Dbg(), AddItem, &m_head, LIGHTGREEN, 100000, wxT( "tmp-head" ) );
@@ -2046,6 +2071,68 @@ bool LINE_PLACER::buildInitialLine( const VECTOR2I& aP, LINE& aHead, PNS::PNS_MO
     }
 
     return false; // via placement unsuccessful
+}
+
+
+const ITEM* LINE_PLACER::orthoExitPad() const
+{
+    // Only while the line still starts at the pad: once a click has fixed the first segments
+    // the exit is committed and the line goes on from there
+    if( !m_routeStartItem || m_currentStart != m_routeStart )
+        return nullptr;
+
+    if( !PAD_ENTRY::AppliesTo( m_routeStartItem, m_currentLayer ) )
+        return nullptr;
+
+    return m_routeStartItem;
+}
+
+
+const ITEM* LINE_PLACER::orthoEntryPad( const LINE& aLine ) const
+{
+    if( !m_endItem || m_placingVia || aLine.PointCount() < 2 || aLine.EndsWithVia() )
+        return nullptr;
+
+    if( m_endItem->Net() != m_currentNet || !PAD_ENTRY::AppliesTo( m_endItem, aLine.Layer() ) )
+        return nullptr;
+
+    if( !m_endItem->Layers().Overlaps( aLine.Layer() ) )
+        return nullptr;
+
+    if( !m_endItem->Shape( aLine.Layer() )->Collide( aLine.CLastPoint(), 0 ) )
+        return nullptr;
+
+    return m_endItem;
+}
+
+
+bool LINE_PLACER::applyOrthogonalPadEntry( LINE& aLine, const ITEM* aExitPad, NODE* aNode,
+                                           bool aAllowColliding ) const
+{
+    // Straight-line ortho mode and free-angle routing are the user's own angle choices
+    if( m_orthoMode || ( Settings().GetFreeAngleMode() && Settings().Mode() == RM_MarkObstacles ) )
+        return false;
+
+    if( aLine.PointCount() < 2 || aLine.CLine().PointCount() < 2 )
+        return false;
+
+    const ITEM* entryPad = orthoEntryPad( aLine );
+
+    if( !aExitPad && !entryPad )
+        return false;
+
+    // A line that does not start at the pad (the tail was built away from it) is not an exit
+    if( aExitPad && ( !PAD_ENTRY::AppliesTo( aExitPad, aLine.Layer() )
+                      || !aExitPad->Shape( aLine.Layer() )->Collide( aLine.CPoint( 0 ), 0 ) ) )
+        aExitPad = nullptr;
+
+    bool changed = PAD_ENTRY::Enforce( aLine, aExitPad, entryPad, aNode, aAllowColliding,
+                                       Settings().GetCornerMode() );
+
+    if( changed )
+        PNS_DBG( Dbg(), AddItem, &aLine, YELLOW, 50000, wxT( "ortho-pad-entry" ) );
+
+    return changed;
 }
 
 
