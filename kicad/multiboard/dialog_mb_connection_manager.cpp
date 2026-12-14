@@ -548,8 +548,9 @@ void DIALOG_MB_CONNECTION_MANAGER::OnSwapPins( wxCommandEvent& )
         for( int r = blockTL[i].GetRow(); r <= blockBR[i].GetRow(); ++r )
             selectedRows.insert( r );
     }
-    for( const wxGridCellCoords& c : m_grid->GetSelectedCells() )
-        selectedRows.insert( c.GetRow() );
+    const wxGridCellCoordsArray selectedCells = m_grid->GetSelectedCells();
+    for( size_t i = 0; i < selectedCells.size(); ++i )
+        selectedRows.insert( selectedCells[i].GetRow() );
 
     if( selectedRows.size() != 2 )
     {
