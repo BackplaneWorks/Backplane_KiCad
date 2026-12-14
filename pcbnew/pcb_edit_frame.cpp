@@ -1475,7 +1475,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
                 return canvas && canvas->GetPlanView() && canvas->GetPlanView()->IsPlanView();
             };
 
+    auto planShownCond =
+            [this]( const SELECTION& )
+            {
+                PCB_DRAW_PANEL_GAL* canvas = GetCanvas();
+                return canvas && canvas->GetPlanView() && canvas->GetPlanView()->IsShown();
+            };
+
     mgr->SetConditions( PCB_ACTIONS::planToggleView,       CHECK( planViewCond ) );
+    mgr->SetConditions( PCB_ACTIONS::planToggleShow,       CHECK( planShownCond ) );
     mgr->SetConditions( PCB_ACTIONS::ratsnestLineMode,     CHECK( curvedRatsnestCond ) );
     mgr->SetConditions( PCB_ACTIONS::toggleNetHighlight,   CHECK( netHighlightCond )
                                                            .Enable( enableNetHighlightCond ) );

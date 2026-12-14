@@ -31,6 +31,7 @@
 #include <gal/color4d.h>
 #include <layer_ids.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -40,6 +41,45 @@ class BOARD_PLAN;
 struct PLAN_CORRIDOR;
 struct PLAN_PLANE;
 namespace KIGFX { class GAL; class VIEW; }
+
+
+/**
+ * Where the plan's draws sit in depth.
+ *
+ * A GAL layer owns one unit of depth around its rendering order, and GAL::AdvanceDepth() steps a
+ * tenth nearer each call. The plan steps a few hundred times (every corridor, plane, label and
+ * icon), so it left its layer, came to the front of the overlay and, with the translucent fills
+ * writing depth, hid what the overlay drew behind it: the router's drag preview and the
+ * selection. The cursor keeps every step in the far half of the layer's slice, behind everything
+ * else drawn on that layer, however many steps the plan takes.
+ */
+class PLAN_DEPTH_CURSOR
+{
+public:
+    static constexpr double BACK = 0.45;      ///< first draw, farther than the layer by this
+    static constexpr double FRONT = 0.05;     ///< nearest draw, still farther than the layer
+    static constexpr double STEP = 0.0004;    ///< each Advance(); ~1000 steps before FRONT
+
+    explicit PLAN_DEPTH_CURSOR( double aLayerDepth ) :
+            m_back( aLayerDepth + BACK ),
+            m_front( aLayerDepth + FRONT ),
+            m_depth( aLayerDepth + BACK )
+    {
+    }
+
+    double Start() const { return m_back; }
+
+    double Advance()
+    {
+        m_depth = std::max( m_front, m_depth - STEP );
+        return m_depth;
+    }
+
+private:
+    double m_back;
+    double m_front;
+    double m_depth;
+};
 
 
 class PLAN_VIEW_ITEM : public EDA_ITEM
@@ -71,7 +111,7 @@ public:
         return "";
     }
 
-    /// Show the plan overlay at all (the "Routing plan" appearance row).
+    /// Draw the plan over the board view at all ("Show Routing Plan"); plan view draws it anyway.
     void SetShown( bool aShown ) { m_shown = aShown; }
     bool IsShown() const { return m_shown; }
 
