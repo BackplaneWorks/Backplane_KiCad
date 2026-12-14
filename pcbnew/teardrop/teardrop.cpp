@@ -61,8 +61,11 @@ TEARDROP_MANAGER::TEARDROP_MANAGER( BOARD* aBoard, TOOL_MANAGER* aToolManager ) 
 
 bool TEARDROP_MANAGER::InUse( const std::vector<BOARD_ITEM*>& aPendingItems ) const
 {
-    if( m_prmsList->GetParameters( TARGET_TRACK )->m_Enabled )
+    if( m_prmsList->GetParameters( TARGET_TRACK )->m_Enabled
+            || m_prmsList->GetParameters( TARGET_TJUNCTION )->m_Enabled )
+    {
         return true;
+    }
 
     bool enabled = false;
 
@@ -685,6 +688,12 @@ void TEARDROP_MANAGER::UpdateTeardrops( BOARD_COMMIT& aCommit,
         && m_prmsList->GetParameters( TARGET_TRACK )->m_Enabled )
     {
         AddTeardropsOnTracks( aCommit, dirtyTracks, aForceFullUpdate, false );
+    }
+
+    if( ( aForceFullUpdate || !dirtyTracks->empty() )
+        && m_prmsList->GetParameters( TARGET_TJUNCTION )->m_Enabled )
+    {
+        AddTeardropsOnTJunctions( aCommit, dirtyTracks, aForceFullUpdate, false );
     }
 
     // Now set priority of teardrops now all teardrops are added

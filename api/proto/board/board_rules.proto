@@ -87,6 +87,7 @@ enum TeardropTarget
   TDT_ROUND = 1;
   TDT_RECT = 2;
   TDT_TRACK = 3;
+  TDT_T_JUNCTION = 4;  // fillets in the inside corners of a T-junction of tracks
 }
 
 message TeardropTargetParams
@@ -116,6 +117,9 @@ message TeardropDefaults
   bool target_track_to_track = 4;
   bool use_round_shapes_only = 5;
   repeated TeardropTargetEntry target_params = 6;
+
+  // Unset leaves the board's setting as it is, so a client that predates it changes nothing
+  optional bool target_t_junction = 7;
 }
 
 message ViaProtectionDefaults

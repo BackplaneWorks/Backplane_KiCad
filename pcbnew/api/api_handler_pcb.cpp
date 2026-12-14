@@ -1089,10 +1089,11 @@ HANDLER_RESULT<BoardDesignRulesResponse> API_HANDLER_PCB::handleGetBoardDesignRu
     teardrops->set_target_smd_pads( bds.m_TeardropParamsList.m_TargetSMDPads );
     teardrops->set_target_track_to_track( bds.m_TeardropParamsList.m_TargetTrack2Track );
     teardrops->set_use_round_shapes_only( bds.m_TeardropParamsList.m_UseRoundShapesOnly );
+    teardrops->set_target_t_junction( bds.m_TeardropParamsList.m_TargetTJunction );
 
     TEARDROP_PARAMETERS_LIST& tdList = const_cast<TEARDROP_PARAMETERS_LIST&>( bds.m_TeardropParamsList );
 
-    for( int target = TARGET_ROUND; target <= TARGET_TRACK; ++target )
+    for( int target = TARGET_ROUND; target < TARGET_COUNT; ++target )
     {
         const TEARDROP_PARAMETERS* params = tdList.GetParameters( static_cast<TARGET_TD>( target ) );
         kiapi::board::TeardropTargetEntry* entry = teardrops->add_target_params();
@@ -1251,6 +1252,9 @@ HANDLER_RESULT<BoardDesignRulesResponse> API_HANDLER_PCB::handleSetBoardDesignRu
         newSettings.m_TeardropParamsList.m_TargetSMDPads = teardrops.target_smd_pads();
         newSettings.m_TeardropParamsList.m_TargetTrack2Track = teardrops.target_track_to_track();
         newSettings.m_TeardropParamsList.m_UseRoundShapesOnly = teardrops.use_round_shapes_only();
+
+        if( teardrops.has_target_t_junction() )
+            newSettings.m_TeardropParamsList.m_TargetTJunction = teardrops.target_t_junction();
 
         for( const kiapi::board::TeardropTargetEntry& entry : teardrops.target_params() )
         {

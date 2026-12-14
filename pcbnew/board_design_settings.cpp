@@ -668,6 +668,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
                 entry["td_onsmdpad"]  = m_TeardropParamsList.m_TargetSMDPads;
                 entry["td_ontrackend"]  = m_TeardropParamsList.m_TargetTrack2Track;
                 entry["td_onroundshapesonly"]  = m_TeardropParamsList.m_UseRoundShapesOnly;
+                entry["td_ontjunction"]  = m_TeardropParamsList.m_TargetTJunction;
 
                 js.push_back( entry );
 
@@ -698,8 +699,11 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
                     if( entry.contains( "td_onroundshapesonly" ) )
                         m_TeardropParamsList.m_UseRoundShapesOnly = entry["td_onroundshapesonly"].get<bool>();
 
+                    if( entry.contains( "td_ontjunction" ) )
+                        m_TeardropParamsList.m_TargetTJunction = entry["td_ontjunction"].get<bool>();
+
                     // Legacy settings
-                    for( int ii = 0; ii < 3; ++ii )
+                    for( int ii = 0; ii < TARGET_TJUNCTION; ++ii )
                     {
                         TEARDROP_PARAMETERS* td_prm = m_TeardropParamsList.GetParameters( (TARGET_TD)ii );
 
@@ -761,7 +765,7 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                     int idx = GetTeardropTargetTypeFromCanonicalName( entry["td_target_name"].get<std::string>() );
 
-                    if( idx >= 0 && idx < 3 )
+                    if( idx >= 0 && idx < TARGET_COUNT )
                     {
                         TEARDROP_PARAMETERS* td_prm = m_TeardropParamsList.GetParameters( (TARGET_TD)idx );
 
