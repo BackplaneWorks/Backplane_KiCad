@@ -2181,8 +2181,15 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                                    if( !sameAsBefore.contains( aFillItem ) )
                                        return false;
 
-                                   if( !changedNets.contains( aFillItem.first->GetNetCode() ) )
+                                   // A layer whose every outline was an island in the first
+                                   // pass lost them all there, and the refill pass below keeps
+                                   // them (an unconnected pour), so what is in the zone now is
+                                   // not the answer for it
+                                   if( !changedNets.contains( aFillItem.first->GetNetCode() )
+                                           && !initiallyFullyIsolatedLayers.contains( aFillItem ) )
+                                   {
                                        return true;
+                                   }
 
                                    putBack.push_back( aFillItem );
                                    return false;
