@@ -617,7 +617,11 @@ SHAPE_LINE_CHAIN directedPath( const VECTOR2I& aFrom, int aDir, const VECTOR2I& 
 
     // Straight on
     if( std::abs( u0.Cross( delta ) ) < 1.0 && u0.Dot( delta ) > 0 && arrives( aDir ) )
-        consider( { from, VECTOR2D( aTo ) } );
+    {
+        best.Append( aFrom );
+        best.Append( aTo );
+        return best;
+    }
 
     for( int d1 = 0; d1 < 8; d1++ )
     {
@@ -633,6 +637,10 @@ SHAPE_LINE_CHAIN directedPath( const VECTOR2I& aFrom, int aDir, const VECTOR2I& 
         // One turn
         if( arrives( d1 ) && solve( u0, u1, delta, l0, l1 ) && l0 >= 0 && l1 > 0 )
             consider( { from, from + u0 * l0, VECTOR2D( aTo ) } );
+
+        // consider() prefers fewer segments even to a shorter path.
+        if( bestSegments == 2 )
+            continue;
 
         // Two turns, the middle segment cutting the corner between the outer two
         for( int d2 = 0; d2 < 8; d2++ )
@@ -2535,7 +2543,7 @@ NODE* SKETCH_ROUTER::Route( NODE* aWorld, const std::vector<SKETCH_CONNECTION>& 
 
             for( const auto& [halfWidth, centerCost] : bands )
             {
-                if( snapped.PointCount() < 2 )
+                if( snapped.PointCount() < 2 || cancelled() )
                     break;
 
                 SHAPE_LINE_CHAIN fitted = searchSpine( aWorld, conns, bundle.m_members, snapped.CPoint( 0 ),
@@ -2732,6 +2740,9 @@ void SKETCH_ROUTER::formBundles( NODE* aWorld, std::vector<SKETCH_CONNECTION>& a
 
     for( auto& [key, members] : groups )
     {
+        if( cancelled() )
+            break;
+
         if( members.size() < 3 )
             continue;
 
@@ -3387,11 +3398,26 @@ SHAPE_LINE_CHAIN SKETCH_ROUTER::laneCorridor( const SKETCH_CONNECTION& aConn, do
 
                 for( int i = 0; i < (int) candidates.size(); i++ )
                 {
+                    if( ( i & 255 ) == 0 && nowMs() > m_deadline )
+                        break;
+
                     const JOIN& join = candidates[i];
 
                     if( join.m_along <= aMinAlong )
                         continue;
 
+                    // A fanout cannot beat the straight-line distance plus
+                    // the remaining lane and one segment charge.  Allow for
+                    // truncation of up to four segment lengths (exit + two turns).
+                    const double laneLength = aAtStart ? bodyLength - join.m_along : join.m_along;
+                    const double lower = VECTOR2D( join.m_pt - aPad ).EuclideanNorm() - 4.0;
+                    const double bound = lower + laneLength + ( lower > 0 ? 0.5 * m_lanePitch : 0 );
+
+                    if( bound > bestScore + 1000.0
+                            || ( bound >= bestScore - 1000.0 && lower >= bestFanout ) )
+                    {
+                        continue;
+                    }
 
                     const SEG seg = body.CSegment( join.m_segment );
                     const int laneDir = nearestDirection( VECTOR2D( seg.B - seg.A ) );
@@ -3427,7 +3453,6 @@ SHAPE_LINE_CHAIN SKETCH_ROUTER::laneCorridor( const SKETCH_CONNECTION& aConn, do
                     }
 
                     const double fanoutLength = path.Length();
-                    const double laneLength = aAtStart ? bodyLength - join.m_along : join.m_along;
                     const double score = fanoutLength + laneLength + penalty
                                          + 0.5 * m_lanePitch * ( path.SegmentCount() + laneCorners );
 
@@ -4338,6 +4363,9 @@ bool SKETCH_ROUTER::routeConnection( NODE* aNode, const SKETCH_CONNECTION& aConn
         {
             lane = laneCorridor( aConn, aLaneOffset, strictStart, strictEnd, laneStartRoom,
                                  laneEndRoom );
+            if( cancelled() || !keepGoing() )
+                return false;
+
             m_stats.m_lanes.push_back( lane );
 
             if( wxLog::IsAllowedTraceMask( wxT( "PNS_SKETCH_LANES" ) ) )
@@ -4356,7 +4384,7 @@ bool SKETCH_ROUTER::routeConnection( NODE* aNode, const SKETCH_CONNECTION& aConn
             // corridor can also contain arbitrary-angle fallback lines, or fold
             // over itself on an inside bend, so never assume it is valid copper.
             if( !m_softMode && preferred >= 0 && !noTracks[preferred]
-                    && startMask[preferred] && endMask[preferred] && !cancelled() )
+                    && startMask[preferred] && endMask[preferred] )
             {
                 const SHAPE_LINE_CHAIN path = simplifyExact( lane );
 
