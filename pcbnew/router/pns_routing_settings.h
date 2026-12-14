@@ -29,6 +29,7 @@
 #include <geometry/direction45.h>
 
 #include "time_limit.h"
+#include "hdi_via_span.h"
 
 class DIRECTION_45;
 class TOOL_SETTINGS;
@@ -160,6 +161,10 @@ public:
     bool GetOrthogonalPadEntry() const { return m_orthogonalPadEntry; }
     void SetOrthogonalPadEntry( bool aEnable ) { m_orthogonalPadEntry = aEnable; }
 
+    /// The via a layer change drops while routing: a through via, or the board's HDI spans
+    VIA_SPAN_MODE GetViaSpanMode() const { return m_viaSpanMode; }
+    void SetViaSpanMode( VIA_SPAN_MODE aMode ) { m_viaSpanMode = aMode; }
+
     double WalkaroundHugLengthThreshold() const { return m_walkaroundHugLengthThreshold; }
 
     int ViaForcePropIterationLimit() const { return m_viaForcePropIterationLimit; }
@@ -193,6 +198,7 @@ private:
     bool m_fixAllSegments;
     bool m_restrictAngles;
     bool m_orthogonalPadEntry;
+    VIA_SPAN_MODE m_viaSpanMode;
     bool m_keepDPCouplingWhenDragging;
 
     DIRECTION_45::CORNER_MODE m_cornerMode;

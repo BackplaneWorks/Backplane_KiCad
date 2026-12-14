@@ -132,6 +132,7 @@ private:
     void handleCommonEvents( TOOL_EVENT& evt );
     int handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia );
     int handlePnSCornerModeChange( const TOOL_EVENT& aEvent );
+    int handleViaSpanModeChange( const TOOL_EVENT& aEvent );
 
     // Returns the board layer ID for the start layer of the router
     PCB_LAYER_ID getStartLayer( const PNS::ITEM* aItem );
@@ -164,6 +165,9 @@ private:
     // These are in board layer ID format and must be converted to PNS layer ID format
     // when used with the PNS interface.
     PCB_LAYER_ID                 m_lastTargetLayer;
+
+    // The layer a layer change asked for, when the via picked for it spans further
+    PCB_LAYER_ID                 m_viaSpanTargetLayer;
     PCB_LAYER_ID                 m_originalActiveLayer;
     PCB_LAYER_ID                 m_viaStackResumeLayer;
 
