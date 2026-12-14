@@ -43,6 +43,7 @@
 #include <dialogs/dialog_layer_selection_base.h>
 #include <project/project_file.h>
 #include <router/router_tool.h>
+#include <router/hdi_via_span.h>
 #include <settings/settings_manager.h>
 #include <settings/color_settings.h>
 #include <tools/pcb_actions.h>
@@ -784,37 +785,52 @@ private:
                                  "determine which via is placed." ) );
         section->Add( m_matrix, 1, wxEXPAND );
         section->Add( new wxStaticText( this, wxID_ANY,
-                      _( "T  Through    B  Blind    I  Buried    µ  Microvia    *  Board Setup stack or hop" ) ),
+                      _( "T  Through    B  Blind    I  Buried    µ  Microvia / stack    *  Board via span" ) ),
                       0, wxTOP | wxBOTTOM, 4 );
 
-        // Keep stack names for feedback on both the full preset and its individual hops.
-        for( const VIA_STACK_PRESET& preset : aBoard.GetDesignSettings().m_ViaStackPresets )
-        {
-            int first = indexOf( preset.m_StartLayer );
-            int last = indexOf( preset.m_EndLayer );
+        // Mark exact spans from the same source as the router. A layer change can
+        // still use a larger enclosing span, depending on mode and local stackup.
+        std::map<std::pair<int, int>, wxString> boardSpans;
 
-            if( first < 0 || last < 0 || first == last )
+        for( const HDI_VIA_SPAN& span : CollectBoardViaSpans( aBoard ) )
+        {
+            int first = indexOf( span.m_Start );
+            int last = indexOf( span.m_End );
+
+            if( first < 0 || last < 0 )
                 continue;
 
-            if( first > last )
-                std::swap( first, last );
+            wxString& symbols = boardSpans[{ first, last }];
 
-            auto mark = [&]( int a, int b )
+            switch( span.m_Type )
             {
-                wxString& names = m_stackNames[{ a, b }];
+            case VIATYPE::THROUGH:  symbols += wxS( "T" ); break;
+            case VIATYPE::BLIND:    symbols += wxS( "B" ); break;
+            case VIATYPE::BURIED:   symbols += wxS( "I" ); break;
+            case VIATYPE::MICROVIA: symbols += wxS( "µ" ); break;
+            default:                break;
+            }
+
+            if( span.m_Type != VIATYPE::MICROVIA )
+                continue;
+
+            for( const VIA_STACK_PRESET& preset : aBoard.GetDesignSettings().m_ViaStackPresets )
+            {
+                int top = indexOf( preset.m_StartLayer );
+                int bottom = indexOf( preset.m_EndLayer );
+
+                if( top > bottom )
+                    std::swap( top, bottom );
+
+                if( top < 0 || first < top || last > bottom || ( preset.m_Staggered && last > first + 1 ) )
+                    continue;
+
+                wxString& names = m_stackNames[{ first, last }];
 
                 if( !names.empty() )
                     names += wxS( ", " );
 
                 names += preset.m_Name;
-            };
-
-            mark( first, last );
-
-            if( last > first + 1 )
-            {
-                for( int i = first; i < last; ++i )
-                    mark( i, i + 1 );
             }
         }
 
@@ -842,9 +858,11 @@ private:
                 if( HDI::MicroviaPair( row, col, count ) )
                     symbol += wxS( " µ" );
 
-                if( m_stackNames.count( std::minmax( row, col ) ) )
+                auto span = boardSpans.find( std::minmax( row, col ) );
+
+                if( span != boardSpans.end() && !span->second.empty() )
                 {
-                    symbol += wxS( " *" );
+                    symbol = span->second + wxS( " *" );
                     m_matrix->SetCellFont( row, col, GetFont().Bold() );
                 }
 
