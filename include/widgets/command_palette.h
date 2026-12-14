@@ -117,6 +117,7 @@ private:
 
     std::string m_chosen;
     bool        m_closing;
+    bool        m_wasActive;   ///< Activated at least once, so a deactivation is a real one
 };
 
 #endif // COMMAND_PALETTE_H
