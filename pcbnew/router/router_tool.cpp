@@ -1696,7 +1696,34 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
             return 0;
         }
 
-        if( !aForceVia && m_router && m_router->SwitchLayer( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) ) )
+        // A segment that starts on a via just placed can only run on a layer the via reaches.
+        // The placer does not check this, since through vias reach every layer; after a blind
+        // via or microvia it would leave the track on a layer with nothing to connect to.
+        bool startViaReachesTarget = true;
+
+        if( m_router->RoutingInProgress() && m_router->Placer() )
+        {
+            const PNS::NODE*                   node = m_router->Placer()->CurrentNode();
+            const std::vector<PNS::NET_HANDLE> nets = m_router->Placer()->CurrentNets();
+
+            if( node && !nets.empty() )
+            {
+                const PNS::JOINT* joint = node->FindJoint( m_router->Placer()->CurrentStart(),
+                                                           m_router->GetCurrentLayer(), nets[0] );
+
+                if( joint )
+                {
+                    if( const PNS::VIA* via = joint->Via() )
+                    {
+                        startViaReachesTarget =
+                                via->Layers().Overlaps( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) );
+                    }
+                }
+            }
+        }
+
+        if( !aForceVia && startViaReachesTarget && m_router
+            && m_router->SwitchLayer( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) ) )
         {
             updateEndItem( aEvent );
             updateSizesAfterRouterEvent( m_iface->GetPNSLayerFromBoardLayer( targetLayer ), m_endSnapPoint );
