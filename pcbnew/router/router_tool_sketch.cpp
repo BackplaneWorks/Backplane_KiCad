@@ -49,6 +49,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <settings/color_settings.h>
 #include <tool/tool_manager.h>
+#include <tool/tools_holder.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <view/view.h>
@@ -280,9 +281,6 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                                          aStats.m_elapsedMs / 1000.0 );
             };
 
-    syncWorld();
-    collect();
-
     if( !interactive )
     {
         // Autoroute Selected: no questions, the result goes straight onto the board
@@ -291,6 +289,9 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
             frame->ShowInfoBarMsg( _( "Select the pads, footprints or tracks to route first." ) );
             return 0;
         }
+
+        syncWorld();
+        collect();
 
         if( connections.empty() )
         {
@@ -311,20 +312,35 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
         return 0;
     }
 
+    // Activate can reset PNS and replace both the interface and the world. Only
+    // the picked UUIDs survive that reset. Collect router items and capture the
+    // interface for cleanup after activation, never before it.
+    SCOPED_TOOL_PUSHER tool( frame, aEvent );
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
+    Activate();
+
+    if( m_iface->GetBoard() != board() || !isWorldInSync() )
+        syncWorld();
+    else
+    {
+        m_startItem = nullptr;
+        m_endItem = nullptr;
+        syncedStamp = board()->GetTimeStamp();
+    }
+
+    collect();
+
     // With nothing to do for what was selected, the tool can still pick something else
     picksFromConnections( connections );
     collect();
 
-    m_toolMgr->RunAction( ACTIONS::selectionClear );
-
-    // Pop the tool and take the overlay away again however this ends
+    // Take the overlay away again however this ends
     SKETCH_ROUTE_OVERLAY overlay;
     ATTEMPT              preview;
 
     struct SESSION_GUARD
     {
         PCB_EDIT_FRAME*       m_frame;
-        TOOL_EVENT            m_event;
         KIGFX::VIEW*          m_view;
         SKETCH_ROUTE_OVERLAY* m_overlay;
         PNS_KICAD_IFACE*      m_iface;
@@ -336,13 +352,10 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
             m_preview->Discard();
             m_view->Remove( m_overlay );
             m_frame->GetInfoBar()->Dismiss();
-            m_frame->PopTool( m_event );
         }
     };
 
-    frame->PushTool( aEvent );
-    SESSION_GUARD guard{ frame, aEvent, view, &overlay, m_iface, &preview };
-    Activate();
+    SESSION_GUARD guard{ frame, view, &overlay, m_iface, &preview };
 
     view->Add( &overlay );
 
@@ -350,9 +363,8 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
     controls->ForceCursorPosition( false );
     frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
 
-    frame->ShowInfoBarMsg( _( "Sketch Route: sweep across pads or ratsnest lines to pick connections "
-                              "(Shift+sweep adds more), then drag or click a guide for them to "
-                              "follow.  Enter routes, Backspace steps back, Esc leaves." ) );
+    frame->ShowInfoBarMsg( _( "Sweep pads or ratsnest lines. Shift adds. Draw a guide. "
+                              "Enter routes, Backspace steps back, Esc exits." ) );
 
     // Every unrouted connection of the board, for the pointer to pick from
     std::vector<SKETCH_GESTURE::RATLINE> ratlines;
