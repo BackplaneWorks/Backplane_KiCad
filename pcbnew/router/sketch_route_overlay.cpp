@@ -159,7 +159,19 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
     if( !m_hud.IsEmpty() )
     {
         gal.ResetTextAttributes();
-        KIGFX::PREVIEW::DrawTextNextToCursor( aView, m_cursor, VECTOR2D( 1, 1 ), m_hud,
+
+        // The text goes left of and above the cursor, unless the cursor is where that would
+        // run it off the canvas
+        const BOX2D viewport = aView->GetViewport();
+        VECTOR2D    quadrant( 1, 1 );
+
+        if( !gal.IsFlippedX() && m_cursor.x < viewport.GetX() + viewport.GetWidth() * 0.5 )
+            quadrant.x = -1;
+
+        if( m_cursor.y < viewport.GetY() + viewport.GetHeight() * 0.2 )
+            quadrant.y = -1;
+
+        KIGFX::PREVIEW::DrawTextNextToCursor( aView, m_cursor, quadrant, m_hud,
                                               aLayer == LAYER_SELECT_OVERLAY );
     }
 }
