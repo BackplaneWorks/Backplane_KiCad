@@ -189,18 +189,12 @@ static int interact_bench_main_func( int argc, char** argv )
 
     std::shared_ptr<CONNECTIVITY_DATA> connectivity = board->GetConnectivity();
 
+    // What every commit pays for the ratsnest when none of its nets changed
     {
-        STAGE& rats = stage( "ratsnest_full" );
+        STAGE& rats = stage( "ratsnest_recalc_idle" );
 
         for( int i = 0; i < iterations; ++i )
-        {
-            rats.samples.push_back( timeUs(
-                    [&]()
-                    {
-                        connectivity->ClearRatsnest();
-                        connectivity->RecalculateRatsnest();
-                    } ) );
-        }
+            rats.samples.push_back( timeUs( [&]() { connectivity->RecalculateRatsnest(); } ) );
     }
 
     TOOL_MANAGER toolMgr;
