@@ -41,7 +41,7 @@ ROUTING_SETTINGS::ROUTING_SETTINGS( JSON_SETTINGS* aParent, const std::string& a
     m_followMouse = true;
     m_startDiagonal = false;
     m_shoveIterationLimit = 250;
-    m_shoveTimeLimit = 1000;
+    m_shoveTimeLimit = 350;
     m_walkaroundIterationLimit = 40;
     m_jumpOverObstacles = false;
     m_smoothDraggedSegments = true;

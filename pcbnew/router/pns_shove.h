@@ -108,6 +108,16 @@ public:
     void SetSpringbackDoNotTouchNode( const NODE *aNode );
     void SetClearanceOvevride( CLEARANCE_OVERRIDE_FUNC aFunc );
 
+    /**
+     * Optional caller-owned deadline shared across multiple Run() calls within a single
+     * interactive Move(). When set, shoveMainLoop() honours it instead of starting a fresh
+     * ShoveTimeLimit().
+     */
+    void SetExternalTimeLimit( const TIME_LIMIT* aTimeLimit )
+    {
+        m_externalTimeLimit = aTimeLimit;
+    }
+
 private:
     typedef std::vector<SHAPE_LINE_CHAIN> HULL_SET;
     typedef std::optional<LINE> OPT_LINE;
@@ -295,6 +305,7 @@ private:
 
     int  m_defaultPolicy;
     bool m_hasIgnoredRootLine;
+    const TIME_LIMIT* m_externalTimeLimit = nullptr;
     const TIME_LIMIT* m_activeTimeLimit = nullptr;
     OPT_BOX2I                   m_affectedArea;
 };
