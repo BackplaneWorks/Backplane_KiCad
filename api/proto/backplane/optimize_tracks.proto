@@ -1,0 +1,72 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.backplane;
+
+import "common/types/base_types.proto";
+
+
+// Optimizes the lines the given tracks belong to as the router's Optimize Selected Tracks does
+// (merges segments, straightens obtuse and colinear corners, cleans up pad entries and
+// fanouts), without the editor's selection or a RunAction, and headless.
+//
+// Each requested track stands for its whole line (the chain of tracks between pads, vias and
+// junctions).  Differential pair members, lines with arcs and lines with a locked track are
+// skipped; a line whose optimized form would collide is left as it is.  All the changes go in one
+// commit (the client's open one if it has one).  Zones are not refilled: callers that need it send
+// RefillZones afterwards.
+message OptimizeTracks
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+
+  // Tracks or arcs whose lines to optimize.  Other kinds of item are ignored; an id that is not on
+  // the board is a bad request.  When empty, the current selection is used.
+  repeated kiapi.common.types.KIID items = 2;
+
+  // Keep the optimized lines to obtuse corners (the router's "restrict angles" setting); off by
+  // default, as in the editor.
+  bool require_obtuse_angles = 3;
+}
+
+
+message OptimizeTracksResponse
+{
+  // Lines found among the requested tracks (a line asked for through several tracks counts once).
+  int32 considered = 1;
+
+  // Lines rewritten.
+  int32 optimized = 2;
+
+  // Lines left alone because they are differential pair members, contain arcs or are locked.  The
+  // rest of considered - optimized were already optimal, or their optimized form would collide.
+  int32 skipped = 3;
+
+  // Tracks created in place of the optimized lines' old ones.
+  repeated kiapi.common.types.KIID changed = 4;
+
+  // Tracks taken off the board (every track of each optimized line).
+  repeated kiapi.common.types.KIID removed = 5;
+
+  // Of skipped: lines on a differential pair net, lines with arcs, lines with a locked track.
+  int32 skipped_diff_pair = 6;
+  int32 skipped_arcs = 7;
+  int32 skipped_locked = 8;
+}

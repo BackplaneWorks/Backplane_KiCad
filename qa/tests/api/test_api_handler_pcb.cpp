@@ -48,6 +48,7 @@
 #include <board_design_settings.h>
 #include <api/backplane/plan.pb.h>
 #include <api/backplane/sketch_route.pb.h>
+#include <api/backplane/optimize_tracks.pb.h>
 #include <api/board/board_types.pb.h>
 
 #include <api/api_handler_pcb.h>
@@ -1056,6 +1057,362 @@ BOOST_AUTO_TEST_CASE( SketchRouteWidthsAndBadRequest )
     result = handler.Handle( request );
     BOOST_REQUIRE( !result.has_value() );
     BOOST_CHECK_EQUAL( result.error().status(), kiapi::common::ApiStatusCode::AS_BAD_REQUEST );
+}
+
+
+// OptimizeTracks (BackplaneWorks/Backplane_KiCad#35): the router's Optimize Selected Tracks on
+// explicit track ids or the selection, headless.  issue18839 is a two-layer board with nothing on
+// it but an Edge.Cuts arc and a copper arc on Net1, around (100..105, 100..105) mm.
+namespace
+{
+
+struct OPTIMIZE_TRACKS_BOARD
+{
+    BOARD* board;
+
+    NETINFO_ITEM* net( const wxString& aName )
+    {
+        if( NETINFO_ITEM* existing = board->FindNet( aName ) )
+            return existing;
+
+        NETINFO_ITEM* added = new NETINFO_ITEM( board, aName );
+        board->Add( added );
+        return board->FindNet( aName );
+    }
+
+    /// A chain of tracks through \a aPointsMm on F.Cu
+    std::vector<PCB_TRACK*> line( const wxString& aNet, const std::vector<VECTOR2D>& aPointsMm,
+                                  bool aLocked = false )
+    {
+        std::vector<PCB_TRACK*> tracks;
+
+        for( size_t ii = 1; ii < aPointsMm.size(); ++ii )
+        {
+            PCB_TRACK* track = new PCB_TRACK( board );
+            track->SetStart( VECTOR2I( pcbIUScale.mmToIU( aPointsMm[ii - 1].x ),
+                                       pcbIUScale.mmToIU( aPointsMm[ii - 1].y ) ) );
+            track->SetEnd( VECTOR2I( pcbIUScale.mmToIU( aPointsMm[ii].x ),
+                                     pcbIUScale.mmToIU( aPointsMm[ii].y ) ) );
+            track->SetWidth( pcbIUScale.mmToIU( 0.25 ) );
+            track->SetLayer( F_Cu );
+            track->SetNet( net( aNet ) );
+            track->SetLocked( aLocked );
+            board->Add( track );
+            tracks.push_back( track );
+        }
+
+        return tracks;
+    }
+
+    PCB_TRACK* byId( const std::string& aId ) const
+    {
+        for( PCB_TRACK* track : board->Tracks() )
+        {
+            if( track->m_Uuid.AsStdString() == aId )
+                return track;
+        }
+
+        return nullptr;
+    }
+
+    bool onBoard( const PCB_TRACK* aTrack ) const
+    {
+        return std::find( board->Tracks().begin(), board->Tracks().end(), aTrack )
+               != board->Tracks().end();
+    }
+};
+
+
+API_RESULT optimizeTracks( API_HANDLER_PCB& aHandler, const BOARD& aBoard,
+                           const std::vector<const BOARD_ITEM*>& aItems,
+                           kiapi::backplane::OptimizeTracksResponse* aOut )
+{
+    kiapi::backplane::OptimizeTracks command;
+    *command.mutable_board() = makeBoardDocument( aBoard );
+
+    for( const BOARD_ITEM* item : aItems )
+        command.add_items()->set_value( item->m_Uuid.AsStdString() );
+
+    kiapi::common::ApiRequest request;
+    request.mutable_header()->set_client_name( "kicad.qa" );
+    request.mutable_message()->PackFrom( command );
+
+    API_RESULT result = aHandler.Handle( request );
+
+    if( result.has_value() && aOut )
+        result->message().UnpackTo( aOut );
+
+    return result;
+}
+
+} // namespace
+
+
+// Explicit ids, no selection: a detour is straightened; asking for two tracks of the same line
+// counts it once; tracks not asked for are left alone; the result is one pushed commit whose new
+// tracks are in the connectivity and whose old ones are gone.  (A line that is only colinear
+// pieces is already optimal to the router: its shape doesn't change, so it is left as it is.)
+BOOST_AUTO_TEST_CASE( OptimizeTracksExplicitIds )
+{
+    BOARD*                bareBoard = loadBoard( wxS( "issue18839" ) );
+    OPTIMIZE_TRACKS_BOARD b{ bareBoard };
+
+    // (120,120) -> (125,120) -> (125,125) -> (130,125) -> (130,120) -> (135,120): 25 mm for 15
+    std::vector<PCB_TRACK*> sig = b.line( wxS( "SIG" ), { { 120, 120 }, { 125, 120 }, { 125, 125 },
+                                                          { 130, 125 }, { 130, 120 }, { 135, 120 } } );
+    std::vector<PCB_TRACK*> other = b.line( wxS( "OTHER" ), { { 120, 140 }, { 125, 140 }, { 125, 145 },
+                                                              { 130, 145 } } );
+    const size_t trackCount = b.board->Tracks().size();
+    const int    sigNet = sig[0]->GetNetCode();
+
+    b.board->BuildConnectivity();
+
+    API_HANDLER_PCB                          handler( m_context );
+    kiapi::backplane::OptimizeTracksResponse response;
+    API_RESULT result = optimizeTracks( handler, *b.board, { sig[1], sig[3] }, &response );
+
+    BOOST_REQUIRE_MESSAGE( result.has_value(), "OptimizeTracks failed: "
+                                                       << ( result.has_value() ? ""
+                                                                : result.error().error_message() ) );
+    BOOST_CHECK_EQUAL( response.considered(), 1 );
+    BOOST_CHECK_EQUAL( response.optimized(), 1 );
+    BOOST_CHECK_EQUAL( response.skipped(), 0 );
+    BOOST_CHECK_EQUAL( response.removed_size(), (int) sig.size() );
+    BOOST_REQUIRE_GE( response.changed_size(), 1 );
+
+    // The old line is gone
+    for( PCB_TRACK* old : sig )
+        BOOST_CHECK( !b.onBoard( old ) );
+
+    // The new one keeps the net, layer, width and both ends, and is shorter
+    const VECTOR2I a( pcbIUScale.mmToIU( 120 ), pcbIUScale.mmToIU( 120 ) );
+    const VECTOR2I z( pcbIUScale.mmToIU( 135 ), pcbIUScale.mmToIU( 120 ) );
+    std::vector<BOARD_CONNECTED_ITEM*> changed;
+    int                                endsAtA = 0;
+    int                                endsAtZ = 0;
+    double                             length = 0;
+
+    for( const kiapi::common::types::KIID& id : response.changed() )
+    {
+        PCB_TRACK* track = b.byId( id.value() );
+        BOOST_REQUIRE( track );
+        BOOST_CHECK_EQUAL( track->GetNetCode(), sigNet );
+        BOOST_CHECK_EQUAL( track->GetLayer(), F_Cu );
+        BOOST_CHECK_EQUAL( track->GetWidth(), pcbIUScale.mmToIU( 0.25 ) );
+        changed.push_back( track );
+        length += track->GetLength();
+        endsAtA += ( track->GetStart() == a ) + ( track->GetEnd() == a );
+        endsAtZ += ( track->GetStart() == z ) + ( track->GetEnd() == z );
+    }
+
+    BOOST_CHECK_EQUAL( endsAtA, 1 );
+    BOOST_CHECK_EQUAL( endsAtZ, 1 );
+    BOOST_CHECK_LT( length, pcbIUScale.mmToIU( 25 ) );
+
+    // Not asked for, not touched
+    for( PCB_TRACK* track : other )
+        BOOST_CHECK( b.onBoard( track ) );
+
+    BOOST_CHECK_EQUAL( b.board->Tracks().size(), trackCount - sig.size() + changed.size() );
+
+    // The commit was pushed: connectivity knows the new tracks and not the old ones
+    std::vector<BOARD_CONNECTED_ITEM*> netItems =
+            b.board->GetConnectivity()->GetNetItems( sigNet, { PCB_TRACE_T } );
+    std::sort( netItems.begin(), netItems.end() );
+    std::sort( changed.begin(), changed.end() );
+    BOOST_CHECK( netItems == changed );
+
+    // Optimal now: considered again, nothing to do, and no commit left open behind it
+    response.Clear();
+    result = optimizeTracks( handler, *b.board, { changed[0] }, &response );
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.considered(), 1 );
+    BOOST_CHECK_EQUAL( response.optimized(), 0 );
+    BOOST_CHECK_EQUAL( response.changed_size(), 0 );
+    BOOST_CHECK( b.onBoard( static_cast<PCB_TRACK*>( changed[0] ) ) );
+
+    kiapi::common::ApiRequest begin = makeBeginCommitRequest();
+    BOOST_CHECK( handler.Handle( begin ).has_value() );
+
+    // An id not on the board, or no board: bad requests
+    kiapi::backplane::OptimizeTracks unknown;
+    *unknown.mutable_board() = makeBoardDocument( *b.board );
+    unknown.add_items()->set_value( "deadbeef-0000-0000-0000-000000000000" );
+    kiapi::common::ApiRequest request;
+    request.mutable_header()->set_client_name( "kicad.qa.other" );
+    request.mutable_message()->PackFrom( unknown );
+    result = handler.Handle( request );
+    BOOST_REQUIRE( !result.has_value() );
+    BOOST_CHECK_EQUAL( result.error().status(), kiapi::common::ApiStatusCode::AS_BAD_REQUEST );
+
+    kiapi::backplane::OptimizeTracks noBoard;
+    noBoard.add_items()->set_value( changed[0]->m_Uuid.AsStdString() );
+    request.mutable_message()->PackFrom( noBoard );
+    result = handler.Handle( request );
+    BOOST_REQUIRE( !result.has_value() );
+    BOOST_CHECK_EQUAL( result.error().status(), kiapi::common::ApiStatusCode::AS_BAD_REQUEST );
+}
+
+
+// No ids: the selection (kept on the items in a headless server) is used; nothing selected is
+// nothing to do.
+BOOST_AUTO_TEST_CASE( OptimizeTracksSelectionFallback )
+{
+    BOARD*                bareBoard = loadBoard( wxS( "issue18839" ) );
+    OPTIMIZE_TRACKS_BOARD b{ bareBoard };
+
+    // A detour: (120,120) -> (125,120) -> (125,125) -> (130,125) -> (130,120) -> (135,120)
+    std::vector<PCB_TRACK*> sig = b.line( wxS( "SIG" ), { { 120, 120 }, { 125, 120 }, { 125, 125 },
+                                                          { 130, 125 }, { 130, 120 }, { 135, 120 } } );
+    std::vector<PCB_TRACK*> other = b.line( wxS( "OTHER" ), { { 120, 140 }, { 125, 140 },
+                                                              { 130, 140 } } );
+
+    API_HANDLER_PCB                          handler( m_context );
+    kiapi::backplane::OptimizeTracksResponse response;
+
+    // Nothing selected
+    API_RESULT result = optimizeTracks( handler, *b.board, {}, &response );
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.considered(), 0 );
+    BOOST_CHECK_EQUAL( response.optimized(), 0 );
+
+    for( PCB_TRACK* track : sig )
+        BOOST_CHECK( b.onBoard( track ) );
+
+    // One track of the detour selected
+    sig[2]->SetSelected();
+
+    response.Clear();
+    result = optimizeTracks( handler, *b.board, {}, &response );
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.considered(), 1 );
+    BOOST_CHECK_EQUAL( response.optimized(), 1 );
+    BOOST_CHECK_EQUAL( response.skipped(), 0 );
+    BOOST_CHECK_EQUAL( response.removed_size(), (int) sig.size() );
+    BOOST_REQUIRE_GE( response.changed_size(), 1 );
+
+    // The detour is gone: the new line is shorter than the old one (25 mm)
+    double length = 0;
+
+    for( const kiapi::common::types::KIID& id : response.changed() )
+    {
+        PCB_TRACK* track = b.byId( id.value() );
+        BOOST_REQUIRE( track );
+        length += track->GetLength();
+    }
+
+    BOOST_CHECK_LT( length, pcbIUScale.mmToIU( 25 ) );
+    BOOST_CHECK_GE( length, pcbIUScale.mmToIU( 15 ) - 1 );
+
+    // The unselected line is untouched
+    for( PCB_TRACK* track : other )
+        BOOST_CHECK( b.onBoard( track ) );
+}
+
+
+// Differential pair members, lines with arcs and locked lines are counted and skipped, and
+// nothing on the board changes.
+BOOST_AUTO_TEST_CASE( OptimizeTracksSkipsDiffPairsArcsAndLocked )
+{
+    BOARD*                bareBoard = loadBoard( wxS( "issue18839" ) );
+    OPTIMIZE_TRACKS_BOARD b{ bareBoard };
+
+    PCB_TRACK* arc = nullptr;
+
+    for( PCB_TRACK* track : b.board->Tracks() )
+    {
+        if( track->Type() == PCB_ARC_T )
+            arc = track;
+    }
+
+    BOOST_REQUIRE( arc );
+
+    std::vector<PCB_TRACK*> usbP = b.line( wxS( "USB_P" ), { { 120, 120 }, { 125, 120 }, { 130, 120 } } );
+    std::vector<PCB_TRACK*> usbN = b.line( wxS( "USB_N" ), { { 120, 121 }, { 125, 121 }, { 130, 121 } } );
+    std::vector<PCB_TRACK*> locked = b.line( wxS( "LOCKED" ), { { 120, 130 }, { 125, 130 }, { 130, 130 } },
+                                             true );
+
+    std::vector<PCB_TRACK*> before( b.board->Tracks().begin(), b.board->Tracks().end() );
+
+    API_HANDLER_PCB                          handler( m_context );
+    kiapi::backplane::OptimizeTracksResponse response;
+    API_RESULT result = optimizeTracks( handler, *b.board,
+                                        { usbP[0], usbP[1], usbN[1], arc, locked[0] }, &response );
+
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.considered(), 4 );
+    BOOST_CHECK_EQUAL( response.optimized(), 0 );
+    BOOST_CHECK_EQUAL( response.skipped(), 4 );
+    BOOST_CHECK_EQUAL( response.skipped_diff_pair(), 2 );
+    BOOST_CHECK_EQUAL( response.skipped_arcs(), 1 );
+    BOOST_CHECK_EQUAL( response.skipped_locked(), 1 );
+    BOOST_CHECK_EQUAL( response.changed_size(), 0 );
+    BOOST_CHECK_EQUAL( response.removed_size(), 0 );
+
+    std::vector<PCB_TRACK*> after( b.board->Tracks().begin(), b.board->Tracks().end() );
+    BOOST_CHECK( before == after );
+
+    // Nothing was staged, so no commit was left open
+    kiapi::common::ApiRequest begin = makeBeginCommitRequest();
+    BOOST_CHECK( handler.Handle( begin ).has_value() );
+}
+
+
+// Inside a client's open commit the changes join it, unapplied until it ends, and dropping it
+// puts the board back as it was: the whole optimization is one undoable step.
+BOOST_AUTO_TEST_CASE( OptimizeTracksJoinsOpenCommit )
+{
+    BOARD*                bareBoard = loadBoard( wxS( "issue18839" ) );
+    OPTIMIZE_TRACKS_BOARD b{ bareBoard };
+
+    std::vector<PCB_TRACK*> sig = b.line( wxS( "SIG" ), { { 120, 120 }, { 125, 120 }, { 125, 125 },
+                                                          { 130, 125 }, { 130, 120 }, { 135, 120 } } );
+    std::vector<PCB_TRACK*> sig2 = b.line( wxS( "SIG2" ), { { 120, 135 }, { 123, 135 }, { 123, 139 },
+                                                            { 127, 139 }, { 127, 135 }, { 130, 135 } } );
+    std::vector<PCB_TRACK*> before( b.board->Tracks().begin(), b.board->Tracks().end() );
+
+    b.board->BuildConnectivity();
+    const unsigned unconnected = b.board->GetConnectivity()->GetUnconnectedCount( false );
+
+    API_HANDLER_PCB handler( m_context );
+    kiapi::common::ApiRequest begin = makeBeginCommitRequest();
+    BOOST_REQUIRE( handler.Handle( begin ).has_value() );
+
+    kiapi::backplane::OptimizeTracksResponse response;
+    API_RESULT result = optimizeTracks( handler, *b.board, { sig[0], sig2[0] }, &response );
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.considered(), 2 );
+    BOOST_CHECK_EQUAL( response.optimized(), 2 );
+    BOOST_CHECK_GE( response.changed_size(), 2 );
+    BOOST_CHECK_EQUAL( response.removed_size(), (int) ( sig.size() + sig2.size() ) );
+
+    // Staged, not applied, while the client's commit is open
+    std::vector<PCB_TRACK*> staged( b.board->Tracks().begin(), b.board->Tracks().end() );
+    BOOST_CHECK( staged == before );
+
+    kiapi::common::commands::EndCommit end;
+    end.set_action( kiapi::common::commands::CMA_DROP );
+    kiapi::common::ApiRequest request;
+    request.mutable_header()->set_client_name( "kicad.qa" );
+    request.mutable_message()->PackFrom( end );
+    BOOST_REQUIRE( handler.Handle( request ).has_value() );
+
+    std::vector<PCB_TRACK*> after( b.board->Tracks().begin(), b.board->Tracks().end() );
+    BOOST_CHECK( after == before );
+    BOOST_CHECK_EQUAL( b.board->GetConnectivity()->GetUnconnectedCount( false ), unconnected );
+
+    // And committed for real, both lines change in the one push
+    response.Clear();
+    result = optimizeTracks( handler, *b.board, { sig[0], sig2[0] }, &response );
+    BOOST_REQUIRE( result.has_value() );
+    BOOST_CHECK_EQUAL( response.optimized(), 2 );
+    BOOST_CHECK_EQUAL( response.removed_size(), (int) ( sig.size() + sig2.size() ) );
+    BOOST_CHECK_EQUAL( b.board->Tracks().size(),
+                       before.size() - response.removed_size() + response.changed_size() );
+
+    for( PCB_TRACK* old : sig )
+        BOOST_CHECK( !b.onBoard( old ) );
+    BOOST_CHECK_EQUAL( b.board->GetConnectivity()->GetUnconnectedCount( false ), unconnected );
 }
 
 

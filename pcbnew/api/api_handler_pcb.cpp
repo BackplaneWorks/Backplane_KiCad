@@ -235,6 +235,8 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
     registerHandler<RefillZones, Empty>( &API_HANDLER_PCB::handleRefillZones );
     registerHandler<kiapi::backplane::SketchRoute, kiapi::backplane::SketchRouteResponse>(
             &API_HANDLER_PCB::handleSketchRoute );
+    registerHandler<kiapi::backplane::OptimizeTracks, kiapi::backplane::OptimizeTracksResponse>(
+            &API_HANDLER_PCB::handleOptimizeTracks );
 
     {
         using namespace kiapi::backplane::plan;
