@@ -2073,7 +2073,7 @@ void APPEARANCE_CONTROLS::buildPresetStrip()
             wxEVT_BUTTON, [this]( wxCommandEvent& )
             {
                 passOnFocus();
-                m_frame->GetToolManager()->PostAction( PCB_ACTIONS::selectLayerPair );
+                m_frame->GetToolManager()->RunAction( PCB_ACTIONS::selectLayerPair );
             } );
 
     for( size_t i = 0; i < 3; ++i )
