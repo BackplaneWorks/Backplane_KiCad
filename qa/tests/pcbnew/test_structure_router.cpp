@@ -77,6 +77,15 @@ BOOST_AUTO_TEST_CASE( PNSStructureRegionalKeepouts )
                                      VECTOR2I( 50000000, 30000000 ),
                                      VECTOR2I( 53000000, 30000000 ) ), 0u );
 
+    // A back-side route can start on the rigid island but must stop at
+    // x=45 mm.  The continuous inner foil permits the same crossing.
+    const VECTOR2I start( 38000000, 30000000 );
+    const VECTOR2I island( 42000000, 30000000 );
+    const VECTOR2I bridge( 50000000, 30000000 );
+    BOOST_CHECK_EQUAL( querySegment( *router.GetWorld(), net, B_Cu, start, island ), 0u );
+    BOOST_CHECK_GT( querySegment( *router.GetWorld(), net, B_Cu, start, bridge ), 0u );
+    BOOST_CHECK_EQUAL( querySegment( *router.GetWorld(), net, In2_Cu, start, bridge ), 0u );
+
     // Bend strips are keepouts on every copper layer and prohibit vias.
     PNS::VIA via( VECTOR2I( 55000000, 30000000 ), PNS_LAYER_RANGE( F_Cu, B_Cu ),
                   1000000, 500000, net, VIATYPE::THROUGH );

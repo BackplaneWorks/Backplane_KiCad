@@ -321,6 +321,34 @@ BOOST_AUTO_TEST_CASE( ConnectorMateSolverAnd3DCollisionDetection )
     BOOST_CHECK( manifestJson.find( "\"instances\"" ) != std::string::npos );
 }
 
+BOOST_AUTO_TEST_CASE( MissingConnectorKeepsPlacementUntilMateIsRepaired )
+{
+    TEMP_WORKSPACE ws;
+    ws.WriteFile( "base.kicad_pcb", MakeSampleBoardPcb( "J1", 30, 10, "top", { "GND" } ) );
+    ws.WriteFile( "child.kicad_pcb", MakeSampleBoardPcb( "J2", 10, 10, "bottom", { "GND" } ) );
+
+    MB_ASSEMBLY assembly;
+    assembly.base_dir = ws.dir;
+    assembly.instances.push_back( { "base", "base", "base.kicad_pcb", true, {} } );
+    assembly.instances.push_back( { "child", "child", "child.kicad_pcb", false, {} } );
+    assembly.mates.push_back( { "M1", "base", "J1", "child", "J9", 8, 0, 0, false, 0 } );
+    MB_TRANSFORM_3D& child = assembly.instances.back().transform;
+    child.translation_mm = { 70, 12, 4 };
+    const auto initial = child.translation_mm;
+
+    std::vector<std::string> errors;
+    BOOST_CHECK( !ResolveConnectorMates( assembly, errors ) );
+    BOOST_REQUIRE_EQUAL( errors.size(), 1u );
+    BOOST_CHECK( errors.front().find( "M1" ) != std::string::npos );
+    BOOST_CHECK( child.translation_mm == initial );
+
+    assembly.mates.front().to_connector = "J2";
+    BOOST_REQUIRE( ResolveConnectorMates( assembly, errors ) );
+    BOOST_CHECK( errors.empty() );
+    BOOST_CHECK_CLOSE( child.translation_mm[0], 20.0, 1e-8 );
+    BOOST_CHECK_SMALL( child.translation_mm[1], 1e-8 );
+}
+
 BOOST_AUTO_TEST_CASE( FlipYesMirroredPadToPad3DAlignment )
 {
     TEMP_WORKSPACE ws;
