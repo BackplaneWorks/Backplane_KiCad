@@ -469,6 +469,10 @@ INSPECT_RESULT GENERAL_COLLECTOR::Inspect( EDA_ITEM* aTestItem, void* aTestData 
                 }
             }
         }
+
+        // Primary block already evaluated the exact same hit-test predicate; skip the
+        // redundant secondary pass when an item on the preferred layer missed.
+        return INSPECT_RESULT::CONTINUE;
     }
 
     if( m_Guide->IncludeSecondary()

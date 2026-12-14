@@ -1004,11 +1004,12 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
     const bool freePad = aA && aB && ( aA->IsFreePad() || aB->IsFreePad() );
     const bool hasPhysical = HasUserDefinedPhysicalConstraint();
     const bool bothDrilledHoles = IsDrilledHole( aA ) && IsDrilledHole( aB );
+    const bool eitherHole = isHole( aA ) || isHole( aB );
     const bool eitherEdge = isEdge( aA ) || isEdge( aB );
 
-    // Fast path: same-net or free-pad pairs without physical constraints, drilled-hole pairs, or board edges
-    // always resolve to -1 without querying the DRC rule engine.
-    if( ( sameNet || freePad ) && !hasPhysical && !bothDrilledHoles && !eitherEdge )
+    // Fast path: same-net pairs (or non-hole free-pad pairs) without physical constraints,
+    // drilled-hole pairs, or board edges always resolve to -1 without querying the DRC rule engine.
+    if( ( sameNet || ( freePad && !eitherHole ) ) && !hasPhysical && !bothDrilledHoles && !eitherEdge )
     {
         rv = -1;
     }
@@ -1028,7 +1029,6 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
         // Normalize layer range (no -1 magic numbers)
         layers = layers.Intersection( PNS_LAYER_RANGE( PCBNEW_LAYER_ID_START, PCB_LAYER_ID_COUNT - 1 ) );
 
-        const bool eitherHole = isHole( aA ) || isHole( aB );
         const bool copperPair = isCopper( aA ) && ( !aB || isCopper( aB ) ) && !sameNet && !freePad;
 
         for( int layer = layers.Start(); layer <= layers.End(); ++layer )
