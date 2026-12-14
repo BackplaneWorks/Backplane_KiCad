@@ -113,6 +113,7 @@
 #include <tool/action_toolbar.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
+#include <tool/cross_probe_flash.h>
 #include <tool/embed_tool.h>
 #include <tool/properties_tool.h>
 #include <tool/selection.h>
@@ -733,141 +734,27 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
 void PCB_EDIT_FRAME::StartCrossProbeFlash( const std::vector<BOARD_ITEM*>& aItems )
 {
-    if( !GetPcbNewSettings()->m_CrossProbing.flash_selection )
-    {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash(PCB): aborted (setting disabled) items=%zu",
-                    aItems.size() );
+    if( !GetPcbNewSettings()->m_CrossProbing.flash_selection || aItems.empty() || !GetCanvas() )
         return;
-    }
 
-    if( aItems.empty() )
+    if( auto* tool = GetToolManager()->GetTool<PCB_SELECTION_TOOL>() )
     {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash(PCB): aborted (no items)" );
-        return;
+        m_crossProbeFlashing = CROSS_PROBE_FLASH::Start(
+                m_crossProbeFlashTimer, *GetCanvas(), tool->GetSelection(),
+                m_crossProbeFlashItems, m_crossProbeFlashPhase );
     }
-
-    // Don't start flashing if any of the items are being moved. The flash timer toggles
-    // selection hide/show which corrupts the VIEW overlay state during an active move.
-    for( const BOARD_ITEM* item : aItems )
-    {
-        if( item->IsMoving() )
-        {
-            wxLogTrace( traceCrossProbeFlash,
-                        "StartCrossProbeFlash(PCB): aborted (items are moving)" );
-            return;
-        }
-    }
-
-    if( m_crossProbeFlashing )
-    {
-        wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash(PCB): restarting existing flash (phase=%d)",
-                    m_crossProbeFlashPhase );
-        m_crossProbeFlashTimer.Stop();
-    }
-
-    wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash(PCB): starting with %zu items", aItems.size() );
-
-    // Store uuids
-    m_crossProbeFlashItems.clear();
-    for( BOARD_ITEM* it : aItems )
-        m_crossProbeFlashItems.push_back( it->m_Uuid );
-
-    m_crossProbeFlashPhase = 0;
-    m_crossProbeFlashing = true;
-
-    if( !m_crossProbeFlashTimer.GetOwner() )
-        m_crossProbeFlashTimer.SetOwner( this );
-
-    // 0.5s intervals -> 3s total for 6 phases
-    [[maybe_unused]] bool started = m_crossProbeFlashTimer.Start( 500, wxTIMER_CONTINUOUS );
-    wxLogTrace( traceCrossProbeFlash, "StartCrossProbeFlash(PCB): timer start=%d id=%d",
-                (int) started, m_crossProbeFlashTimer.GetId() );
 }
 
 
-void PCB_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
+void PCB_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& )
 {
-    wxLogTrace( traceCrossProbeFlash, "Timer(PCB) fired: phase=%d running=%d items=%zu",
-                m_crossProbeFlashPhase, (int) m_crossProbeFlashing, m_crossProbeFlashItems.size() );
-
     if( !m_crossProbeFlashing )
-    {
-        wxLogTrace( traceCrossProbeFlash, "Timer(PCB) fired but not flashing (ignored)" );
-        return;
-    }
-
-    PCB_SELECTION_TOOL* selTool = GetToolManager()->GetTool<PCB_SELECTION_TOOL>();
-
-    if( !selTool )
         return;
 
-    // Don't manipulate the selection while items are being moved. The move tool holds a
-    // live reference to the selection and toggling hide/show on selected items corrupts
-    // the VIEW overlay state, causing crashes.
-    for( const KIID& id : m_crossProbeFlashItems )
-    {
-        if( EDA_ITEM* item = GetBoard()->ResolveItem( id, true ) )
-        {
-            if( item->IsMoving() )
-            {
-                wxLogTrace( traceCrossProbeFlash, "Timer(PCB) phase=%d: items are moving, stopping flash",
-                            m_crossProbeFlashPhase );
-                m_crossProbeFlashing = false;
-                m_crossProbeFlashTimer.Stop();
-                return;
-            }
-        }
-    }
-
-    // Prevent recursion / IPC during flashing
-    bool prevGuard = m_ProbingSchToPcb;
-    m_ProbingSchToPcb = true;
-
-    if( m_crossProbeFlashPhase % 2 == 0 )
-    {
-        // Hide selection
-        selTool->ClearSelection( true );
-        wxLogTrace( traceCrossProbeFlash, "Phase %d (PCB): cleared selection", m_crossProbeFlashPhase );
-    }
-    else
-    {
-        // Restore selection
-        for( const KIID& id : m_crossProbeFlashItems )
-        {
-            if( EDA_ITEM* item = GetBoard()->ResolveItem( id, true ) )
-                selTool->AddItemToSel( item, true );
-        }
-
-        wxLogTrace( traceCrossProbeFlash, "Phase %d (PCB): restored %zu items",
-                    m_crossProbeFlashPhase, m_crossProbeFlashItems.size() );
-    }
-
-    // Force a redraw even if the canvas / frame does not currently have focus (mouse elsewhere)
-    if( GetCanvas() )
-    {
-        GetCanvas()->ForceRefresh();
-        wxLogTrace( traceCrossProbeFlash, "Phase %d (PCB): forced canvas refresh", m_crossProbeFlashPhase );
-    }
-
-    m_ProbingSchToPcb = prevGuard;
-
-    m_crossProbeFlashPhase++;
-
-    if( m_crossProbeFlashPhase > 6 )
-    {
-        // Ensure final state (selected)
-        for( const KIID& id : m_crossProbeFlashItems )
-        {
-            if( EDA_ITEM* item = GetBoard()->ResolveItem( id, true ) )
-                selTool->AddItemToSel( item, true );
-        }
-
-        m_crossProbeFlashing = false;
-        m_crossProbeFlashTimer.Stop();
-
-        wxLogTrace( traceCrossProbeFlash, "Flashing complete (PCB). Final selection size=%zu",
-                    m_crossProbeFlashItems.size() );
-    }
+    auto* tool = GetToolManager() ? GetToolManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+    m_crossProbeFlashing = CROSS_PROBE_FLASH::Tick(
+            m_crossProbeFlashTimer, GetCanvas(), tool ? &tool->GetSelection() : nullptr,
+            m_crossProbeFlashItems, m_crossProbeFlashPhase );
 }
 
 
