@@ -133,6 +133,35 @@ BOOST_AUTO_TEST_CASE( FuzzyScore_PrefersPrefixThenWordStartsThenRuns )
 }
 
 
+BOOST_AUTO_TEST_CASE( FuzzyScore_InitialsFromTheFirstWordWin )
+{
+    auto score = []( const wchar_t* aQuery, const wchar_t* aCandidate )
+                 {
+                     return COMMAND_PALETTE_MODEL::FuzzyScore( aQuery, aCandidate );
+                 };
+
+    // Seen in the board editor: "rst" put Ratsnest Mode first, by the "-st" run in "3-state"
+    BOOST_CHECK_GT( score( L"rst", L"Route Single Track" ), score( L"rst", L"Ratsnest Mode (3-state)" ) );
+
+    // Initials that do not begin with the label's first word are not that abbreviation
+    BOOST_CHECK_GT( score( L"rst", L"Route Single Track" ),
+                    score( L"rst", L"Show relative skew of diff pair tracks" ) );
+
+    BOOST_CHECK_GT( score( L"rdp", L"Route Differential Pair" ), score( L"rdp", L"Redraw Pads" ) );
+
+    // The emphasis follows the initials
+    std::vector<int> pos;
+    std::vector<int> initials = { 0, 5, 18 };
+
+    BOOST_REQUIRE_GT( COMMAND_PALETTE_MODEL::FuzzyScore( wxS( "fat" ), wxS( "Flip All Selected Tracks" ), &pos ),
+                      0 );
+    BOOST_CHECK_EQUAL_COLLECTIONS( pos.begin(), pos.end(), initials.begin(), initials.end() );
+
+    // A whole word typed out still beats its own initials elsewhere
+    BOOST_CHECK_GT( score( L"zone", L"Zones" ), score( L"zone", L"Zoom Out Net Edges" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( FuzzyScore_ReportsMatchedPositions )
 {
     std::vector<int> pos;
@@ -172,6 +201,7 @@ BOOST_AUTO_TEST_CASE( Filter_FindsByAbbreviation )
     COMMAND_PALETTE_MODEL model = boardModel();
 
     BOOST_CHECK_EQUAL( top( model, wxS( "rst" ) ), "route.single" );
+    BOOST_CHECK_EQUAL( top( model, wxS( "drc" ) ), "drc.run" );
     BOOST_CHECK_EQUAL( top( model, wxS( "rdp" ) ), "route.diff" );
     BOOST_CHECK_EQUAL( top( model, wxS( "fill" ) ), "zone.fill" );
     BOOST_CHECK_EQUAL( top( model, wxS( "unf" ) ), "zone.unfill" );

@@ -34,6 +34,8 @@ const int SCORE_MATCH = 16;        // every matched character
 const int BONUS_FIRST_CHAR = 48;   // matched at the very start of the candidate
 const int BONUS_WORD_START = 32;   // matched at the start of a word
 const int BONUS_CONSECUTIVE = 36;  // matched right after the previous match
+const int BONUS_PREFIX = 16;       // per character, when the label begins with the query
+const int BONUS_INITIAL = 14;      // per character, when the query is the label's initials
 const int PENALTY_GAP = 6;         // each break between matched characters
 const int PENALTY_LEADING_MAX = 9; // per skipped character before the first match, capped
 
@@ -182,6 +184,33 @@ int COMMAND_PALETTE_MODEL::FuzzyScore( const wxString& aQuery, const wxString& a
                 --j;
             else
                 j = (size_t) bestAt[at( i - 1, j - 2 )];
+        }
+    }
+
+    // Initials typed from the first word on ("rst" for Route Single Track) are a deliberate
+    // abbreviation: they outrank a fit that merely strings better runs together elsewhere
+    // ("Ratsnest Mode (3-state)").
+    // ...but not a label that simply begins with what was typed ("zone" for Zones).
+    if( cand.StartsWith( query ) )
+    {
+        best += (int) n * BONUS_PREFIX;
+    }
+    else if( n >= 2 && query[0] == cand[0] )
+    {
+        std::vector<int> initials = { 0 };
+
+        for( size_t j = 1; j < len && initials.size() < n; ++j )
+        {
+            if( isWordStart( shape, j ) && cand[j] == query[initials.size()] )
+                initials.push_back( (int) j );
+        }
+
+        if( initials.size() == n )
+        {
+            best += (int) n * BONUS_INITIAL;
+
+            if( aPositions )
+                *aPositions = std::move( initials );
         }
     }
 

@@ -313,6 +313,11 @@ wxString COMMAND_PALETTE::CategoryFromActionName( const std::string& aActionName
         return wxEmptyString;
 
     size_t      first = aActionName.rfind( '.', last - 1 );
+
+    // "app.action" names no tool; the application's name would say nothing
+    if( first == std::string::npos )
+        return wxEmptyString;
+
     std::string tool = aActionName.substr( first == std::string::npos ? 0 : first + 1,
                                            first == std::string::npos ? last : last - first - 1 );
 
