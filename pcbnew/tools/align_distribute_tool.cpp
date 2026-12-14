@@ -21,6 +21,7 @@
 #include "tool/selection.h"
 #include "align_distribute_tool.h"
 #include "hover_picker.h"
+#include "view_overlay_holder.h"
 #include "pcb_actions.h"
 #include "pcb_midpoint.h"
 #include "pcb_selection_tool.h"
@@ -42,7 +43,10 @@
 #include <kiplatform/ui.h>
 #include <status_popup.h>
 #include <geometry/distribute.h>
+#include <pcb_painter.h>
+#include <render_settings.h>
 #include <view/view_controls.h>
+#include <view/view_overlay.h>
 
 
 static TOOL_ACTION centerBetweenXY( TOOL_ACTION_ARGS()
@@ -271,6 +275,74 @@ size_t ALIGN_DISTRIBUTE_TOOL::GetSelections( std::vector<std::pair<BOARD_ITEM*, 
 }
 
 
+namespace
+{
+class MIDPOINT_PREVIEW : public VIEW_OVERLAY_HOLDER
+{
+public:
+    using VIEW_OVERLAY_HOLDER::VIEW_OVERLAY_HOLDER;
+
+    void Update( const VECTOR2I& aFirst, BOARD_ITEM* aSecond, const VECTOR2I& aOrigin,
+                 const BOX2I& aBounds, PCB_MIDPOINT::AXIS aAxis )
+    {
+        const double pixel = m_view->ToWorld( 1.0 );
+        const std::optional<VECTOR2I> end = aSecond ? std::make_optional( aSecond->GetCenter() )
+                                                    : std::nullopt;
+
+        // Moving inside the same pad should not rebuild the overlay on every mouse event.
+        if( pixel == m_pixel && aFirst == m_first && end == m_end )
+            return;
+
+        m_first = aFirst;
+        m_end = end;
+        m_pixel = pixel;
+
+        const auto color = m_view->GetPainter()->GetSettings()->GetLayerColor( LAYER_ANCHOR );
+        m_overlay->Clear();
+        m_overlay->SetIsStroke( true );
+        m_overlay->SetIsFill( false );
+        m_overlay->SetLineWidth( pixel );
+        m_overlay->SetStrokeColor( color.WithAlpha( 0.85 ) );
+        m_overlay->Circle( aFirst, 4 * pixel );
+
+        if( end )
+        {
+            const VECTOR2I mid = PCB_MIDPOINT::Center( aFirst, *end );
+            const VECTOR2D landing( aAxis == PCB_MIDPOINT::AXIS::Y ? aOrigin.x : mid.x,
+                                    aAxis == PCB_MIDPOINT::AXIS::X ? aOrigin.y : mid.y );
+            const VECTOR2D offset = landing - VECTOR2D( aOrigin );
+
+            m_overlay->Circle( *end, 4 * pixel );
+            m_overlay->Line( aFirst, *end );
+
+            // On a single axis the true midpoint and the landing point may differ.
+            if( landing != VECTOR2D( mid ) )
+            {
+                m_overlay->Circle( mid, 3 * pixel );
+                m_overlay->Line( mid, landing );
+            }
+
+            m_overlay->SetLineWidth( 1.5 * pixel );
+            m_overlay->SetStrokeColor( color.WithAlpha( 1.0 ) );
+            m_overlay->Circle( landing, 7 * pixel );
+            m_overlay->Cross( landing, std::max( 1, int( 4 * pixel ) ) );
+            m_overlay->SetIsFill( true );
+            m_overlay->SetFillColor( color.WithAlpha( 0.10 ) );
+            m_overlay->Rectangle( VECTOR2D( aBounds.GetOrigin() ) + offset,
+                                  VECTOR2D( aBounds.GetEnd() ) + offset );
+        }
+
+        m_view->Update( m_overlay.get() );
+    }
+
+private:
+    double                  m_pixel = -1.0;
+    VECTOR2I                m_first{ 0, 0 };
+    std::optional<VECTOR2I> m_end;
+};
+}
+
+
 int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
 {
     using PCB_MIDPOINT::AXIS;
@@ -344,6 +416,7 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
         return aItem.Type() != PCB_MARKER_T && aItem.Type() != PCB_TABLECELL_T && !moves( &aItem );
     };
 
+    MIDPOINT_PREVIEW    preview( getView() );
     HOVER_PICKER        hover( m_toolMgr );
     STATUS_TEXT_POPUP   prompt( m_frame );
     std::optional<KIID> first;
@@ -406,12 +479,16 @@ int ALIGN_DISTRIBUTE_TOOL::CenterBetween( const TOOL_EVENT& aEvent )
 
         hover.BrightenOnly( lit );
 
+        if( ref )
+            preview.Update( ref->GetCenter(), hit == ref ? nullptr : hit, origin, bounds, axis );
+
         if( !click || !hit || hit == ref )
             continue;
 
         if( !first )
         {
             first = hit->m_Uuid;
+            preview.Update( hit->GetCenter(), nullptr, origin, bounds, axis );
             prompt.SetText( _( "Pick the second reference pad or item." ) );
         }
         else
