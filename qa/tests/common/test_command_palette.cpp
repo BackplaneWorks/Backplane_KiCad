@@ -333,6 +333,57 @@ BOOST_AUTO_TEST_CASE( Recent_KeepsLatestFirstWithoutRepeatsAndBounded )
 }
 
 
+BOOST_AUTO_TEST_CASE( Filter_ScopeCharacterSwitchesToPlaces )
+{
+    COMMAND_PALETTE_MODEL model = boardModel();
+
+    std::vector<COMMAND_PALETTE_ENTRY> entries = model.Entries();
+    const size_t                       commands = entries.size();
+
+    auto place = []( const std::string& aId, const wxString& aLabel, wchar_t aScope,
+                     const wxString& aDetail = wxEmptyString )
+                 {
+                     COMMAND_PALETTE_ENTRY e = entry( aId, aLabel, wxEmptyString, aDetail );
+                     e.scope = aScope;
+                     return e;
+                 };
+
+    entries.push_back( place( "fp.R1", wxS( "R1" ), L'@', wxS( "10k Resistor" ) ) );
+    entries.push_back( place( "fp.R10", wxS( "R10" ), L'@', wxS( "4k7" ) ) );
+    entries.push_back( place( "fp.U3", wxS( "U3" ), L'@', wxS( "Regulator" ) ) );
+    entries.push_back( place( "net.route", wxS( "/ROUTE_EN" ), L'#' ) );
+    entries.push_back( place( "net.gnd", wxS( "GND" ), L'#' ) );
+    model.SetEntries( entries );
+
+    // Places never mix with the commands
+    BOOST_CHECK_EQUAL( model.Filter( wxEmptyString ).size(), commands );
+    BOOST_CHECK( !contains( model, wxS( "route" ), "net.route" ) );
+    BOOST_CHECK( !contains( model, wxS( "r1" ), "fp.R1" ) );
+
+    // The scope character alone lists that kind, and only that kind
+    BOOST_CHECK_EQUAL( model.Filter( wxS( "@" ) ).size(), 3u );
+    BOOST_CHECK_EQUAL( model.Filter( wxS( "#" ) ).size(), 2u );
+
+    // The rest of the query ranks within the kind; the exact reference beats the longer one
+    BOOST_CHECK_EQUAL( top( model, wxS( "@r1" ) ), "fp.R1" );
+    BOOST_CHECK_EQUAL( top( model, wxS( " @ r10" ) ), "fp.R10" );
+    BOOST_CHECK_EQUAL( top( model, wxS( "@regulator" ) ), "fp.U3" );
+    BOOST_CHECK_EQUAL( top( model, wxS( "#route" ) ), "net.route" );
+    BOOST_CHECK( !contains( model, wxS( "#route" ), "route.single" ) );
+    BOOST_CHECK( model.Filter( wxS( "@gnd" ) ).empty() );
+
+    wxString rest;
+
+    BOOST_CHECK( model.QueryScope( wxS( "#gnd" ), &rest ) == L'#' );
+    BOOST_CHECK( rest == wxS( "gnd" ) );
+
+    // A character no entry claims is ordinary text
+    BOOST_CHECK( model.QueryScope( wxS( ":top" ), &rest ) == 0 );
+    BOOST_CHECK( rest == wxS( ":top" ) );
+    BOOST_CHECK( model.QueryScope( wxEmptyString ) == 0 );
+}
+
+
 BOOST_AUTO_TEST_CASE( Filter_HandlesNonAsciiLabels )
 {
     COMMAND_PALETTE_MODEL model;

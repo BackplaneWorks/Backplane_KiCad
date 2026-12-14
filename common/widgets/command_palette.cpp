@@ -52,6 +52,13 @@ std::map<FRAME_T, std::vector<std::string>>& recentByFrame()
 }
 
 
+std::map<FRAME_T, COMMAND_PALETTE_PROVIDER>& providers()
+{
+    static std::map<FRAME_T, COMMAND_PALETTE_PROVIDER> s_providers;
+    return s_providers;
+}
+
+
 wxColour blend( const wxColour& aA, const wxColour& aB, double aT )
 {
     return wxColour( (unsigned char) ( aA.Red() + ( aB.Red() - aA.Red() ) * aT ),
@@ -235,6 +242,14 @@ protected:
             x += aDc.GetTextExtent( run ).x;
             pos = end;
         }
+
+        // A place shows what it is beside its name: the value of a footprint, say
+        if( entry.scope != 0 && !entry.detail.empty() )
+        {
+            aDc.SetFont( m_small );
+            aDc.SetTextForeground( dim );
+            aDc.DrawText( entry.detail, x + pad, midY - aDc.GetCharHeight() / 2 );
+        }
     }
 
 private:
@@ -247,6 +262,46 @@ private:
     int    m_rowHeight;
     int    m_iconSize;
 };
+
+
+void COMMAND_PALETTE::RegisterProvider( FRAME_T aFrameType, COMMAND_PALETTE_PROVIDER aProvider )
+{
+    if( aProvider )
+        providers()[aFrameType] = std::move( aProvider );
+    else
+        providers().erase( aFrameType );
+}
+
+
+std::function<void()> COMMAND_PALETTE::ChosenRun() const
+{
+    auto it = m_itemRuns.find( m_chosen );
+
+    return it == m_itemRuns.end() ? std::function<void()>() : it->second;
+}
+
+
+wxString COMMAND_PALETTE::scopeHint() const
+{
+    // "@ Footprint   # Net   : Layer", from what the provider supplied
+    std::vector<wchar_t> seen;
+    wxString             hint;
+
+    for( const COMMAND_PALETTE_ENTRY& entry : m_model.Entries() )
+    {
+        if( entry.scope == 0 || std::find( seen.begin(), seen.end(), entry.scope ) != seen.end() )
+            continue;
+
+        seen.push_back( entry.scope );
+
+        if( !hint.empty() )
+            hint += wxS( "   " );
+
+        hint += wxString( wxUniChar( entry.scope ) ) + wxS( " " ) + entry.category;
+    }
+
+    return hint;
+}
 
 
 wxString COMMAND_PALETTE::CategoryFromActionName( const std::string& aActionName )
@@ -357,7 +412,31 @@ COMMAND_PALETTE::COMMAND_PALETTE( EDA_BASE_FRAME* aParent ) :
         m_status( nullptr ),
         m_closing( false )
 {
-    m_model.SetEntries( CollectCommands( aParent->GetToolManager() ) );
+    std::vector<COMMAND_PALETTE_ENTRY> entries = CollectCommands( aParent->GetToolManager() );
+
+    auto provider = providers().find( aParent->GetFrameType() );
+
+    if( provider != providers().end() )
+    {
+        std::vector<COMMAND_PALETTE_ITEM> items;
+
+        provider->second( aParent, items );
+        entries.reserve( entries.size() + items.size() );
+
+        for( COMMAND_PALETTE_ITEM& item : items )
+        {
+            // Only scoped items with something to do; a clash with an action's name is dropped
+            if( item.entry.scope == 0 || !item.run || item.entry.id.empty()
+                || !m_itemRuns.emplace( item.entry.id, std::move( item.run ) ).second )
+            {
+                continue;
+            }
+
+            entries.push_back( std::move( item.entry ) );
+        }
+    }
+
+    m_model.SetEntries( std::move( entries ) );
     m_model.SetRecent( recentByFrame()[aParent->GetFrameType()] );
 
     const int margin = FromDIP( 8 );
@@ -366,7 +445,14 @@ COMMAND_PALETTE::COMMAND_PALETTE( EDA_BASE_FRAME* aParent ) :
 
     m_search = new wxTextCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
                                wxTE_PROCESS_ENTER );
-    m_search->SetHint( _( "Type a command: route, zone fill, flip, 3d..." ) );
+
+    wxString scopes = scopeHint();
+
+    if( scopes.empty() )
+        m_search->SetHint( _( "Type a command: route, zone fill, flip, 3d..." ) );
+    else
+        m_search->SetHint( _( "Type a command, or go to:" ) + wxS( "   " ) + scopes );
+
     m_search->SetFont( m_search->GetFont().Larger() );
     sizer->Add( m_search, 0, wxEXPAND | wxALL, margin );
 
@@ -413,7 +499,8 @@ bool COMMAND_PALETTE::Run( EDA_BASE_FRAME* aFrame )
     if( !aFrame || !aFrame->GetToolManager() )
         return false;
 
-    std::string chosen;
+    std::string           chosen;
+    std::function<void()> itemRun;
 
     {
         COMMAND_PALETTE palette( aFrame );
@@ -422,12 +509,13 @@ bool COMMAND_PALETTE::Run( EDA_BASE_FRAME* aFrame )
             return false;
 
         chosen = palette.Chosen();
+        itemRun = palette.ChosenRun();
     }
 
     TOOL_MANAGER* toolMgr = aFrame->GetToolManager();
-    TOOL_ACTION*  action = toolMgr->GetActionManager()->FindAction( chosen );
+    TOOL_ACTION*  action = itemRun ? nullptr : toolMgr->GetActionManager()->FindAction( chosen );
 
-    if( !action )
+    if( !action && !itemRun )
         return false;
 
     std::vector<std::string>& recent = recentByFrame()[aFrame->GetFrameType()];
@@ -437,6 +525,13 @@ bool COMMAND_PALETTE::Run( EDA_BASE_FRAME* aFrame )
 
     if( recent.size() > COMMAND_PALETTE_MODEL::MAX_RECENT )
         recent.resize( COMMAND_PALETTE_MODEL::MAX_RECENT );
+
+    if( itemRun )
+    {
+        // A place to go to: the palette is gone, the frame has the focus back
+        itemRun();
+        return true;
+    }
 
     // Posted, not run: the palette's own handler returns first, so the command starts from a
     // clean tool stack exactly as it does from a menu.

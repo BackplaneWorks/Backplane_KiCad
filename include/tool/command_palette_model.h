@@ -38,6 +38,13 @@ struct COMMAND_PALETTE_ENTRY
     int         icon = -1;   ///< BITMAPS value, or -1
     bool        enabled = true;
     bool        checked = false;
+
+    /**
+     * Zero for a command.  Otherwise the character that brings this kind of entry up when the
+     * query begins with it ('@' for a footprint, '#' for a net, ':' for a layer): such entries
+     * are places to go to, far too many to mix with the commands.
+     */
+    wchar_t     scope = 0;
 };
 
 
@@ -79,10 +86,19 @@ public:
      * somewhere (label, category, detail or hotkey).  With an empty query all entries come
      * back: the recently used first, the rest by label.
      *
+     * Only the commands are ranked, unless the query begins with the scope character of some
+     * entries: then only those are, against the rest of the query.
+     *
      * Among equal fits a recently used command comes first, then an enabled one before a
      * disabled one, then the shorter label.
      */
     std::vector<COMMAND_PALETTE_MATCH> Filter( const wxString& aQuery ) const;
+
+    /**
+     * The scope a query asks for: its first character when some entry has that scope, else
+     * zero.  @a aRest receives the query without the scope character.
+     */
+    wchar_t QueryScope( const wxString& aQuery, wxString* aRest = nullptr ) const;
 
     /**
      * Record that a command was run, so it ranks first next time.

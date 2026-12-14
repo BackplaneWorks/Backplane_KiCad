@@ -20,11 +20,14 @@
 #ifndef COMMAND_PALETTE_H
 #define COMMAND_PALETTE_H
 
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include <wx/dialog.h>
 
+#include <frame_type.h>
 #include <tool/command_palette_model.h>
 
 class COMMAND_PALETTE_LIST;
@@ -32,6 +35,21 @@ class EDA_BASE_FRAME;
 class TOOL_MANAGER;
 class wxStaticText;
 class wxTextCtrl;
+
+/**
+ * Something a palette row does that is not a TOOL_ACTION: a place to go to, supplied by an
+ * editor (a footprint to zoom to, a net to highlight, a layer to make active).
+ */
+struct COMMAND_PALETTE_ITEM
+{
+    COMMAND_PALETTE_ENTRY entry;   ///< Its @c scope says what the person types to list it
+    std::function<void()> run;
+};
+
+/// Fills in the items an editor frame offers at the moment the palette opens.
+using COMMAND_PALETTE_PROVIDER =
+        std::function<void( EDA_BASE_FRAME* aFrame, std::vector<COMMAND_PALETTE_ITEM>& aItems )>;
+
 
 /**
  * The command palette: a small box over the editor where every command of the frame is found
@@ -58,13 +76,22 @@ public:
     static std::vector<COMMAND_PALETTE_ENTRY> CollectCommands( TOOL_MANAGER* aToolManager );
 
     /**
+     * Have the palette of one kind of frame also list what a provider supplies.  Registering
+     * again for the same frame type replaces the provider.
+     */
+    static void RegisterProvider( FRAME_T aFrameType, COMMAND_PALETTE_PROVIDER aProvider );
+
+    /**
      * Make a readable category from an action's name
      * ("pcbnew.InteractiveRouter.SingleTrack" gives "Interactive Router").
      */
     static wxString CategoryFromActionName( const std::string& aActionName );
 
-    /// The action picked, or empty when the palette was dismissed.
+    /// The entry picked (an action's name or a provider item's id), or empty when dismissed.
     const std::string& Chosen() const { return m_chosen; }
+
+    /// What a provider's item does, by its id; empty for an action.
+    std::function<void()> ChosenRun() const;
 
 private:
     void onText( wxCommandEvent& aEvent );
@@ -78,7 +105,10 @@ private:
     void accept();
     void dismiss();
 
+    wxString scopeHint() const;
+
     COMMAND_PALETTE_MODEL              m_model;
+    std::map<std::string, std::function<void()>> m_itemRuns;
     std::vector<COMMAND_PALETTE_MATCH> m_matches;
 
     wxTextCtrl*           m_search;

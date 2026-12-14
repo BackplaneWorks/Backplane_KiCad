@@ -226,12 +226,42 @@ int COMMAND_PALETTE_MODEL::recentRank( const std::string& aId ) const
 }
 
 
+wchar_t COMMAND_PALETTE_MODEL::QueryScope( const wxString& aQuery, wxString* aRest ) const
+{
+    wxString query = aQuery;
+    query.Trim( false );
+
+    if( aRest )
+        *aRest = query;
+
+    if( query.empty() )
+        return 0;
+
+    const wchar_t first = query[0];
+
+    for( const COMMAND_PALETTE_ENTRY& entry : m_entries )
+    {
+        if( entry.scope != 0 && entry.scope == first )
+        {
+            if( aRest )
+                *aRest = query.Mid( 1 );
+
+            return first;
+        }
+    }
+
+    return 0;
+}
+
+
 std::vector<COMMAND_PALETTE_MATCH> COMMAND_PALETTE_MODEL::Filter( const wxString& aQuery ) const
 {
     std::vector<COMMAND_PALETTE_MATCH> result;
     result.reserve( m_entries.size() );
 
-    wxArrayString words = wxStringTokenize( aQuery, wxS( " \t" ), wxTOKEN_STRTOK );
+    wxString      rest;
+    const wchar_t scope = QueryScope( aQuery, &rest );
+    wxArrayString words = wxStringTokenize( rest, wxS( " \t" ), wxTOKEN_STRTOK );
 
     // What decides between two rows of the same score
     auto tieBreak = [this]( const COMMAND_PALETTE_MATCH& a, const COMMAND_PALETTE_MATCH& b )
@@ -257,6 +287,9 @@ std::vector<COMMAND_PALETTE_MATCH> COMMAND_PALETTE_MODEL::Filter( const wxString
     {
         for( int i = 0; i < (int) m_entries.size(); ++i )
         {
+            if( m_entries[i].scope != scope )
+                continue;
+
             COMMAND_PALETTE_MATCH match;
             match.entry = i;
 
@@ -289,6 +322,10 @@ std::vector<COMMAND_PALETTE_MATCH> COMMAND_PALETTE_MODEL::Filter( const wxString
     for( int i = 0; i < (int) m_entries.size(); ++i )
     {
         const COMMAND_PALETTE_ENTRY& entry = m_entries[i];
+
+        if( entry.scope != scope )
+            continue;
+
         COMMAND_PALETTE_MATCH        match;
         bool                         all = true;
 
