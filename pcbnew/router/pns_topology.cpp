@@ -39,6 +39,7 @@
 
 #include "pns_diff_pair.h"
 #include "pns_topology.h"
+#include "time_limit.h"
 
 #include "pcb_track.h"
 
@@ -1236,7 +1237,7 @@ bool clusterOrderTieLess( const ITEM* aA, const ITEM* aB )
 
 const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, double aAreaExpansionLimit,
                                                   NET_HANDLE aExcludedNet, int aOverrideClearance,
-                                                  size_t aMaxItems )
+                                                  size_t aMaxItems, const TIME_LIMIT* aTimeLimit )
 {
     CLUSTER cluster;
     std::deque<ITEM*> pending;
@@ -1267,6 +1268,12 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
 
     while( !pending.empty() )
     {
+        if( aTimeLimit && aTimeLimit->Expired() )
+        {
+            cluster.m_truncated = true;
+            return cluster;
+        }
+
         NODE::OBSTACLES obstacles;
         ITEM* top = pending.front();
 
