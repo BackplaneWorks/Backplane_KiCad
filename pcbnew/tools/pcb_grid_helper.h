@@ -29,6 +29,7 @@
 
 #include <settings/snap_settings.h>
 #include <tool/grid_helper.h>
+#include <snap/smart_guides.h>
 #include <snap/snap_resolver.h>
 #include <geometry/intersection.h>
 #include <geometry/nearest.h>
@@ -119,6 +120,39 @@ public:
     {
         m_suppressedSnapSubtypes = std::move( aSubtypes );
     }
+
+    /**
+     * Let this helper acquire alignment references and offer smart guides while it resolves a
+     * rigid move.
+     *
+     * Off unless the caller asks: the guides only make sense while an object is carried across
+     * the board, and a caller that resolves a single point would be handed axis snaps it never
+     * asked for.  The user's preference still has to allow them.
+     */
+    void SetSmartGuidesAllowed( bool aAllow );
+
+    /**
+     * Tell the smart guides where the moving object's own anchor is relative to the cursor.
+     *
+     * When a move does not warp the cursor onto the drag origin, the two stay apart by a fixed
+     * offset, and it is the anchor rather than the cursor that should land on a guide.
+     */
+    void SetSmartGuideAnchorOffset( const VECTOR2I& aOffset ) { m_smartGuideAnchorOffset = aOffset; }
+
+    /// The references acquired so far, for tools that act on them and for tests.
+    SNAP_SMART_GUIDES&       SmartGuides() { return m_smartGuides; }
+    const SNAP_SMART_GUIDES& SmartGuides() const { return m_smartGuides; }
+
+    /**
+     * The points of \a aItem that brushing the cursor over can acquire as alignment references.
+     *
+     * @param aInsideFootprint true in the footprint editor, where a footprint's children are the
+     *                         layout objects and the footprint itself offers nothing.
+     */
+    static std::vector<SNAP_SMART_GUIDE_REFERENCE> SmartGuideReferences( const BOARD_ITEM& aItem,
+                                                                         bool aInsideFootprint );
+
+    void FullReset() override;
 
     GRID_HELPER_GRIDS GetItemGrid( const EDA_ITEM* aItem ) const override;
 
@@ -222,6 +256,10 @@ private:
     std::unordered_map<const EDA_ITEM*, const FOOTPRINT*> m_constructionParents;
 
     std::set<SNAP_CANDIDATE_SUBTYPE> m_suppressedSnapSubtypes;
+
+    bool                             m_smartGuidesAllowed = false;
+    VECTOR2I                         m_smartGuideAnchorOffset;
+    SNAP_SMART_GUIDES                m_smartGuides;
 };
 
 #endif

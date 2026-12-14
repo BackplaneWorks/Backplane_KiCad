@@ -195,6 +195,11 @@ void GRID_HELPER::applySnapResultGuides( const SNAP_RESULT& aResult )
                         guide.start.x == guide.end.x ? 'y' : 'x', guide.start.x, guide.start.y, guide.end.x,
                         guide.end.y );
         }
+        else if( guide.style == SNAP_GUIDE_STYLE::INFERENCE_LINE || guide.style == SNAP_GUIDE_STYLE::INFERENCE_SPAN )
+        {
+            // Drawn by the helper that owns the acquired references, alongside their markers
+            continue;
+        }
         else if( !snapLine )
         {
             snapLine = &guide;

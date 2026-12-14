@@ -763,6 +763,7 @@ void SNAP_MANAGER::updateView()
         bool showAnything = m_constructionManager.HasActiveConstruction()
                             || m_snapLineManager.HasCompleteSnapLine()
                             || GetViewItem().HasDimensionBrackets()
+                            || GetViewItem().HasInference()
                             || ( m_snapLineManager.GetSnapLineOrigin()
                                  && !m_snapLineManager.GetDirections().empty() );
 
@@ -778,6 +779,18 @@ void SNAP_MANAGER::SetDimensionBrackets( std::vector<SEG> aBrackets )
         return;
 
     GetViewItem().SetDimensionBrackets( std::move( aBrackets ) );
+    updateView();
+}
+
+
+void SNAP_MANAGER::SetInference( std::vector<KIGFX::CONSTRUCTION_GEOM::INFERENCE_GUIDE> aGuides,
+                                 std::vector<VECTOR2I>                                  aReferences )
+{
+    // Every resolve calls this, so an unchanged set must not force a canvas refresh.
+    if( aGuides == GetViewItem().InferenceGuides() && aReferences == GetViewItem().InferenceReferences() )
+        return;
+
+    GetViewItem().SetInference( std::move( aGuides ), std::move( aReferences ) );
     updateView();
 }
 
@@ -900,5 +913,6 @@ void SNAP_MANAGER::Clear()
     m_snapLineManager.ClearSnapLine();
     m_constructionManager.Clear();
     GetViewItem().SetDimensionBrackets( {} );
+    GetViewItem().SetInference( {}, {} );
     UpdateSnapGuides();
 }

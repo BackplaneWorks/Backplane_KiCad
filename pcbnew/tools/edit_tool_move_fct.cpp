@@ -1101,6 +1101,10 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
     bool            updateBBox = true;
     LSET            layers( { editFrame->GetActiveLayer() } );
     PCB_GRID_HELPER grid( m_toolMgr, editFrame->GetMagneticItemsSettings() );
+
+    // References picked up by brushing over them last for this move only
+    grid.SetSmartGuidesAllowed( true );
+
     std::shared_ptr<BOARD_CONSTRAINT_MOVE_SESSION> constraintMoveSession;
 
     // Scans every footprint, and cannot change for the duration of the move
@@ -1635,6 +1639,9 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
 
                     originalPos = selection.GetReferencePoint();
                     buildConstraintMoveSession( originalPos );
+
+                    // Without cursor warping the drag origin trails the cursor by a fixed offset
+                    grid.SetSmartGuideAnchorOffset( selection.GetReferencePoint() - m_cursor );
                 }
 
                 // Update variables for bounding box collision calculations

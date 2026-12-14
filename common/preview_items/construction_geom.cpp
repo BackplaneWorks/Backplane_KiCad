@@ -84,6 +84,13 @@ void CONSTRUCTION_GEOM::ClearDrawables()
 }
 
 
+void CONSTRUCTION_GEOM::SetInference( std::vector<INFERENCE_GUIDE> aGuides, std::vector<VECTOR2I> aReferences )
+{
+    m_inferenceGuides = std::move( aGuides );
+    m_inferenceReferences = std::move( aReferences );
+}
+
+
 const BOX2I CONSTRUCTION_GEOM::ViewBBox() const
 {
     // We could be a bit more circumspect here, but much of the time the
@@ -205,6 +212,63 @@ void CONSTRUCTION_GEOM::ViewDraw( int aLayer, VIEW* aView ) const
 
         for( const SEG& segment : DimensionBracketSegments( bracket, tickLength, edgeOffset ) )
             gal.DrawLine( segment.A, segment.B );
+    }
+
+    if( !m_inferenceGuides.empty() || !m_inferenceReferences.empty() )
+    {
+        // Sized in pixels so the guides stay crisp at any zoom
+        const double pixel = 1.0 / gal.GetWorldScale();
+        const int    dashSize = aView->ToWorld( 6 );
+        const int    markerSize = aView->ToWorld( 5 );
+        const int    midpointSize = aView->ToWorld( 4 );
+
+        gal.SetIsFill( false );
+        gal.SetIsStroke( true );
+
+        for( const INFERENCE_GUIDE& guide : m_inferenceGuides )
+        {
+            const SEG& segment = guide.Segment;
+
+            if( segment.A == segment.B )
+                continue;
+
+            if( guide.Span )
+            {
+                // The two references whose midpoint is in use, joined so it is clear which pair
+                gal.SetStrokeColor( m_persistentColor.WithAlpha( 0.5 ) );
+                gal.SetLineWidth( pixel );
+                gal.DrawLine( segment.A, segment.B );
+
+                const VECTOR2I middle = segment.Center();
+
+                gal.SetStrokeColor( m_persistentColor );
+                gal.SetLineWidth( 1.5 * pixel );
+                gal.DrawCircle( middle, midpointSize );
+            }
+            else
+            {
+                gal.SetStrokeColor( m_persistentColor );
+                gal.SetLineWidth( 1.5 * pixel );
+                KIGFX::DrawDashedLine( gal, segment, dashSize );
+            }
+        }
+
+        gal.SetStrokeColor( m_persistentColor );
+        gal.SetLineWidth( 1.5 * pixel );
+
+        // A diamond, which no other snap marker uses
+        for( const VECTOR2I& reference : m_inferenceReferences )
+        {
+            const VECTOR2I left( reference.x - markerSize, reference.y );
+            const VECTOR2I right( reference.x + markerSize, reference.y );
+            const VECTOR2I top( reference.x, reference.y - markerSize );
+            const VECTOR2I bottom( reference.x, reference.y + markerSize );
+
+            gal.DrawLine( left, top );
+            gal.DrawLine( top, right );
+            gal.DrawLine( right, bottom );
+            gal.DrawLine( bottom, left );
+        }
     }
 
     if( haveSnapLine )

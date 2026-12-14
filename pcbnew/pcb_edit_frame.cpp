@@ -1370,6 +1370,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
 
     mgr->SetConditions( PCB_ACTIONS::toggleAutoConstraints, CHECK( autoConstraintsCond ) );
 
+    auto smartGuidesCond =
+            []( const SELECTION& )
+            {
+                PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+                return cfg && cfg->m_SnapInference.smartGuides;
+            };
+
+    mgr->SetConditions( PCB_ACTIONS::smartGuidesToggle, CHECK( smartGuidesCond ) );
+
     auto boardFlippedCond =
             [this]( const SELECTION& )
             {

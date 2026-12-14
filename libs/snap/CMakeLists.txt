@@ -20,6 +20,7 @@ if( COMPILER_SUPPORTS_WARNINGS )
 endif()
 
 add_library( snap STATIC
+    smart_guides.cpp
     snap_inference.cpp
     snap_resolver.cpp
 )
