@@ -49,6 +49,7 @@
 #include <eeschema_settings.h>
 #include <footprint_filter.h>
 #include <sch_edit_frame.h>
+#include <tools/sch_command_palette.h>
 #include <libraries/symbol_library_adapter.h>
 #include <symbol_edit_frame.h>
 #include <symbol_viewer_frame.h>
@@ -862,6 +863,7 @@ bool IFACE::OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway )
     aProgram->GetSettingsManager().RegisterSettings( KifaceSettings() );
 
     start_common( aCtlBits );
+    SCH_COMMAND_PALETTE::Register();
 
     m_kiway = aKiway;
 
