@@ -3918,11 +3918,14 @@ void SCH_SELECTION_TOOL::ZoomFitCrossProbeBBox( const BOX2I& aBBox )
     // fullscreen zoom ratio to arrive at the final ratio itself.
     ratio *= compRatioBent;
 
-    bool alwaysZoom = false; // DEBUG - allows us to minimize zooming or not
-
-    // Try not to zoom on every cross-probe; it gets very noisy
-    if( ( ratio < 0.5 || ratio > 1.0 ) || alwaysZoom )
+    // Preserve the current scale across similarly sized probes.
+    if( ratio < 0.5 || ratio > 1.0 )
         getView()->SetScale( getView()->GetScale() / ratio );
+
+    // FocusOnLocation only checks the center. A bus can straddle the viewport
+    // edge even when that center is visible, especially after changing scale.
+    if( !getView()->GetViewport().Contains( BOX2D( aBBox.GetOrigin(), aBBox.GetSize() ) ) )
+        getView()->SetCenter( aBBox.Centre() );
 }
 
 
@@ -3931,7 +3934,7 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
 {
     SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame );
 
-    if( !editFrame )
+    if( !editFrame || ( m_selection.Front() && m_selection.Front()->IsMoving() ) )
         return;
 
     double targetZoom = 0.0;
@@ -3963,7 +3966,7 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
         getView()->SetCenter( targetCenter );
     }
 
-    ClearSelection( items.size() > 0 ? true /*quiet mode*/ : false );
+    ClearSelection( !items.empty() /* quiet when a SelectedEvent follows */ );
 
     // Perform individual selection of each item before processing the event.
     for( SCH_ITEM* item : items )
@@ -3978,21 +3981,33 @@ void SCH_SELECTION_TOOL::SyncSelection( const std::optional<SCH_SHEET_PATH>& tar
         }
     }
 
-    BOX2I bbox = m_selection.GetBoundingBox();
+    const CROSS_PROBING_SETTINGS& probe = m_frame->eeconfig()->m_CrossProbing;
 
-    if( bbox.GetWidth() != 0 && bbox.GetHeight() != 0 )
+    if( !probe.center_on_items || m_selection.Empty() )
     {
-        if( m_frame->eeconfig()->m_CrossProbing.center_on_items )
+        editFrame->FocusOnItem( nullptr );
+    }
+    else
+    {
+        BOX2I bbox = m_selection.GetBoundingBox();
+
+        if( probe.zoom_to_fit && bbox.GetWidth() && bbox.GetHeight() )
+            ZoomFitCrossProbeBBox( bbox );
+
+        // Keep all selected units in view. Centering on the first one after
+        // fitting the union clips items at the opposite edge of the sheet.
+        if( focusItem && m_selection.Size() == 1 )
         {
-            if( m_frame->eeconfig()->m_CrossProbing.zoom_to_fit )
-                ZoomFitCrossProbeBBox( bbox );
-
             editFrame->FocusOnItem( focusItem );
-
-            if( !focusItem )
-                editFrame->FocusOnLocation( bbox.Centre() );
+        }
+        else
+        {
+            editFrame->FocusOnItem( nullptr );
+            editFrame->FocusOnLocation( bbox.Centre() );
         }
     }
+
+    editFrame->GetCanvas()->Refresh();
 
     if( m_selection.Size() > 0 )
         m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );

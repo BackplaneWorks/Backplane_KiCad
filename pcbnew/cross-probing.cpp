@@ -98,23 +98,10 @@ using namespace kiapi::internal;
  */
 void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
 {
-    char        line[1024];
-    char*       idcmd;
-    char*       text;
-    int         netcode = -1;
-    bool        multiHighlight = false;
-    BOARD*      pcb = GetBoard();
-
-    CROSS_PROBING_SETTINGS& crossProbingSettings = GetPcbNewSettings()->m_CrossProbing;
-
-    KIGFX::VIEW*            view = m_toolManager->GetView();
-    KIGFX::RENDER_SETTINGS* renderSettings = view->GetPainter()->GetSettings();
-
-    strncpy( line, cmdline, sizeof(line) - 1 );
-    line[sizeof(line) - 1] = 0;
-
-    idcmd = strtok( line, " \n\r" );
-    text  = strtok( nullptr, "\"\n\r" );
+    // A wide bus can easily exceed 1 KiB. Keep the complete UTF-8 payload.
+    std::string line( cmdline );
+    char*       idcmd = strtok( line.data(), " \n\r" );
+    char*       text = strtok( nullptr, "\"\n\r" );
 
     if( idcmd == nullptr )
         return;
@@ -136,343 +123,145 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
     }
     else if( strcmp( idcmd, "$CLEAR" ) == 0 )
     {
-        auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
-
-        bool hadHighlight = renderSettings->IsHighlightEnabled();
-        bool hadChain = pcbRender && !pcbRender->GetHighlightedNetChain().IsEmpty();
-
-        if( hadHighlight )
-            renderSettings->SetHighlight( false );
-
-        if( hadChain )
-            pcbRender->SetHighlightedNetChain( wxString() );
-
-        if( hadHighlight || hadChain )
-            view->UpdateAllLayersColor();
-
-        if( pcb->IsHighLightNetON() )
-        {
-            pcb->ResetNetHighLight();
-            SetMsgPanel( pcb );
-        }
-
-        GetCanvas()->Refresh();
-        return;
+        HandleRemoteNetHighlight( {} );
     }
-    else if( strcmp( idcmd, "$NET:" ) == 0 )
+    else if( GetPcbNewSettings()->m_CrossProbing.auto_highlight )
     {
-        if( !crossProbingSettings.auto_highlight )
-            return;
-
-        wxString net_name = From_UTF8( text );
-
-        NETINFO_ITEM* netinfo = pcb->FindNet( net_name );
-
-        if( netinfo )
+        if( strcmp( idcmd, "$NET:" ) == 0 )
         {
-            netcode = netinfo->GetNetCode();
-
-            std::vector<MSG_PANEL_ITEM> items;
-            netinfo->GetMsgPanelInfo( this, items );
-            SetMsgPanel( items );
-
-            // If the incoming net belongs to a net chain, promote the single-net
-            // highlight into a multi-net highlight covering every chain member so
-            // the PCB mirrors the chain highlight happening on the schematic side.
-            const wxString& chainName = netinfo->GetNetChain();
-
-            if( !chainName.IsEmpty() )
-            {
-                pcb->SetHighLightNet( netcode );
-                renderSettings->SetHighlight( true, netcode );
-                multiHighlight = true;
-
-                for( NETINFO_ITEM* candidate : pcb->GetNetInfo() )
-                {
-                    if( !candidate || candidate == netinfo )
-                        continue;
-
-                    if( candidate->GetNetChain() == chainName )
-                    {
-                        pcb->SetHighLightNet( candidate->GetNetCode(), true );
-                        renderSettings->SetHighlight( true, candidate->GetNetCode(), true );
-                    }
-                }
-
-                if( auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings ) )
-                    pcbRender->SetHighlightedNetChain( chainName );
-
-                netcode = -1;
-            }
+            HandleRemoteNetHighlight( { From_UTF8( text ? text : "" ) } );
         }
-
-        // fall through to highlighting section
-    }
-    else if( strcmp( idcmd, "$NETS:" ) == 0 )
-    {
-        if( !crossProbingSettings.auto_highlight )
-            return;
-
-        wxStringTokenizer netsTok = wxStringTokenizer( From_UTF8( text ), ",", wxTOKEN_STRTOK );
-        bool first = true;
-
-        while( netsTok.HasMoreTokens() )
+        else if( strcmp( idcmd, "$NETS:" ) == 0 )
         {
-            NETINFO_ITEM* netinfo = pcb->FindNet( netsTok.GetNextToken().Trim( true ).Trim( false ) );
+            wxStringTokenizer     tokens( From_UTF8( text ? text : "" ), ",", wxTOKEN_STRTOK );
+            std::vector<wxString> names;
 
-            if( netinfo )
-            {
-                if( first )
-                {
-                    // TODO: Once buses are included in netlist, show bus name
-                    std::vector<MSG_PANEL_ITEM> items;
-                    netinfo->GetMsgPanelInfo( this, items );
-                    SetMsgPanel( items );
-                    first = false;
+            while( tokens.HasMoreTokens() )
+                names.push_back( tokens.GetNextToken().Trim( true ).Trim( false ) );
 
-                    pcb->SetHighLightNet( netinfo->GetNetCode() );
-                    renderSettings->SetHighlight( true, netinfo->GetNetCode() );
-                    multiHighlight = true;
-                }
-                else
-                {
-                    pcb->SetHighLightNet( netinfo->GetNetCode(), true );
-                    renderSettings->SetHighlight( true, netinfo->GetNetCode(), true );
-                }
-            }
-        }
-
-        netcode = -1;
-
-        // fall through to highlighting section
-    }
-
-    BOX2I bbox;
-
-    if( netcode > 0 || multiHighlight )
-    {
-        if( !multiHighlight )
-        {
-            renderSettings->SetHighlight( ( netcode >= 0 ), netcode );
-            pcb->SetHighLightNet( netcode );
-        }
-        else
-        {
-            // Just pick the first one for area calculation
-            netcode = *pcb->GetHighLightNetCodes().begin();
-        }
-
-        pcb->HighLightON();
-
-        auto merge_area =
-                [netcode, &bbox]( BOARD_CONNECTED_ITEM* aItem )
-                {
-                    if( aItem->GetNetCode() == netcode )
-                        bbox.Merge( aItem->GetBoundingBox() );
-                };
-
-        if( crossProbingSettings.center_on_items )
-        {
-            for( ZONE* zone : pcb->Zones() )
-                merge_area( zone );
-
-            for( PCB_TRACK* track : pcb->Tracks() )
-                merge_area( track );
-
-            for( FOOTPRINT* fp : pcb->Footprints() )
-            {
-                for( PAD* p : fp->Pads() )
-                    merge_area( p );
-            }
+            HandleRemoteNetHighlight( names );
         }
     }
-    else
-    {
-        renderSettings->SetHighlight( false );
-    }
-
-    if( crossProbingSettings.center_on_items && bbox.GetWidth() != 0 && bbox.GetHeight() != 0 )
-    {
-        if( crossProbingSettings.zoom_to_fit )
-            GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->ZoomFitCrossProbeBBox( bbox );
-
-        FocusOnLocation( bbox.Centre() );
-    }
-
-    view->UpdateAllLayersColor();
-
-    // Ensure the display is refreshed, because in some installs the refresh is done only
-    // when the gal canvas has the focus, and that is not the case when crossprobing from
-    // Eeschema:
-    GetCanvas()->Refresh();
 }
 
 
 void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNetNames )
 {
-    NETINFO_ITEM* netinfo;
-    int    netcode = -1;
-    bool   multiHighlight = false;
-    BOARD* pcb = GetBoard();
-
-    CROSS_PROBING_SETTINGS& crossProbingSettings = GetPcbNewSettings()->m_CrossProbing;
+    BOARD*                  pcb = GetBoard();
     KIGFX::VIEW*            view = m_toolManager->GetView();
-    KIGFX::RENDER_SETTINGS* renderSettings = view->GetPainter()->GetSettings();
+    KIGFX::RENDER_SETTINGS* settings = view->GetPainter()->GetSettings();
+    auto*                   pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( settings );
+    std::set<int>           codes;
+    wxString                chainName;
+    NETINFO_ITEM*           first = nullptr;
 
-    if( aNetNames.empty() || ( aNetNames.size() == 1 && aNetNames[0].empty() ) )
+    for( const wxString& name : aNetNames )
     {
-        auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
+        NETINFO_ITEM* net = pcb->FindNet( name );
 
-        bool hadHighlight = renderSettings->IsHighlightEnabled();
-        bool hadChain = pcbRender && !pcbRender->GetHighlightedNetChain().IsEmpty();
+        if( !net || net->GetNetCode() <= 0 )
+            continue;
 
-        if( hadHighlight )
-            renderSettings->SetHighlight( false );
+        if( !first )
+            first = net;
 
-        if( hadChain )
-            pcbRender->SetHighlightedNetChain( wxString() );
+        codes.insert( net->GetNetCode() );
+    }
 
-        if( hadHighlight || hadChain )
-            view->UpdateAllLayersColor();
+    // A single member stands for the entire chain. Explicit buses retain their own membership.
+    if( first && aNetNames.size() == 1 )
+    {
+        chainName = first->GetNetChain();
 
-        if( pcb->IsHighLightNetON() )
+        if( !chainName.empty() )
         {
+            for( NETINFO_ITEM* net : pcb->GetNetInfo() )
+            {
+                if( net && net->GetNetCode() > 0 && net->GetNetChain() == chainName )
+                    codes.insert( net->GetNetCode() );
+            }
+        }
+    }
+
+    const bool enabled = !codes.empty();
+    const bool recolor = settings->IsHighlightEnabled() != enabled
+                         || settings->GetHighlightNetCodes() != codes
+                         || ( pcbRender && pcbRender->GetHighlightedNetChain() != chainName );
+
+    if( recolor )
+    {
+        settings->SetHighlight( codes, enabled );
+
+        if( pcbRender )
+            pcbRender->SetHighlightedNetChain( chainName );
+    }
+
+    if( pcb->GetHighLightNetCodes() != codes || pcb->IsHighLightNetON() != enabled )
+    {
+        // SetHighLightNet ignores a code already present, even on replacement. Clear
+        // the previous bus first when narrowing the highlight to one of its members.
+        if( !enabled || pcb->GetHighLightNetCodes().contains( *codes.begin() ) )
             pcb->ResetNetHighLight();
-            SetMsgPanel( pcb );
-        }
 
-        GetCanvas()->Refresh();
-        return;
-    }
+        bool append = false;
 
-    if( aNetNames.size() == 1 && ( netinfo = pcb->FindNet( aNetNames[0] ) ) != nullptr )
-    {
-        netcode = netinfo->GetNetCode();
-
-        std::vector<MSG_PANEL_ITEM> items;
-        netinfo->GetMsgPanelInfo( this, items );
-        SetMsgPanel( items );
-
-        // If the incoming net belongs to a net chain, promote the single-net
-        // highlight into a multi-net highlight covering every chain member so
-        // the PCB mirrors the chain highlight happening on the schematic side.
-        const wxString& chainName = netinfo->GetNetChain();
-
-        if( !chainName.IsEmpty() )
+        for( int code : codes )
         {
-            pcb->SetHighLightNet( netcode );
-            renderSettings->SetHighlight( true, netcode );
-            multiHighlight = true;
-
-            for( NETINFO_ITEM* candidate : pcb->GetNetInfo() )
-            {
-                if( !candidate || candidate == netinfo )
-                    continue;
-
-                if( candidate->GetNetChain() == chainName )
-                {
-                    pcb->SetHighLightNet( candidate->GetNetCode(), true );
-                    renderSettings->SetHighlight( true, candidate->GetNetCode(), true );
-                }
-            }
-
-            if( auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings ) )
-                pcbRender->SetHighlightedNetChain( chainName );
-
-            netcode = -1;
-        }
-    }
-    else
-    {
-        bool first = true;
-
-        for( const wxString& netName : aNetNames )
-        {
-            netinfo = pcb->FindNet( netName );
-
-            if( netinfo )
-            {
-                if( first )
-                {
-                    // TODO: Once buses are included in netlist, show bus name
-                    std::vector<MSG_PANEL_ITEM> items;
-                    netinfo->GetMsgPanelInfo( this, items );
-                    SetMsgPanel( items );
-                    first = false;
-
-                    pcb->SetHighLightNet( netinfo->GetNetCode() );
-                    renderSettings->SetHighlight( true, netinfo->GetNetCode() );
-                    multiHighlight = true;
-                }
-                else
-                {
-                    pcb->SetHighLightNet( netinfo->GetNetCode(), true );
-                    renderSettings->SetHighlight( true, netinfo->GetNetCode(), true );
-                }
-            }
+            pcb->SetHighLightNet( code, append );
+            append = true;
         }
 
-        netcode = -1;
-    }
-
-    BOX2I bbox;
-
-    if( netcode > 0 || multiHighlight )
-    {
-        if( !multiHighlight )
-        {
-            renderSettings->SetHighlight( ( netcode >= 0 ), netcode );
-            pcb->SetHighLightNet( netcode );
-        }
+        if( enabled )
+            pcb->HighLightON();
         else
+            SetMsgPanel( pcb );
+    }
+
+    if( first )
+    {
+        std::vector<MSG_PANEL_ITEM> items;
+        first->GetMsgPanelInfo( this, items );
+        SetMsgPanel( items );
+    }
+
+    const CROSS_PROBING_SETTINGS& probe = GetPcbNewSettings()->m_CrossProbing;
+
+    if( enabled && probe.center_on_items )
+    {
+        // Fit the whole bus in one pass, including unrouted pads and zones.
+        BOX2I bbox;
+        auto merge = [&]( BOARD_CONNECTED_ITEM* aItem )
         {
-            // Just pick the first one for area calculation
-            netcode = *pcb->GetHighLightNetCodes().begin();
+            if( codes.contains( aItem->GetNetCode() ) )
+                bbox.Merge( aItem->GetBoundingBox() );
+        };
+
+        for( ZONE* zone : pcb->Zones() )
+            merge( zone );
+
+        for( PCB_TRACK* track : pcb->Tracks() )
+            merge( track );
+
+        for( FOOTPRINT* fp : pcb->Footprints() )
+        {
+            for( PAD* pad : fp->Pads() )
+                merge( pad );
         }
 
-        pcb->HighLightON();
-
-        auto merge_area =
-                [netcode, &bbox]( BOARD_CONNECTED_ITEM* aItem )
-                {
-                    if( aItem->GetNetCode() == netcode )
-                        bbox.Merge( aItem->GetBoundingBox() );
-                };
-
-        if( crossProbingSettings.center_on_items )
+        if( bbox.GetWidth() && bbox.GetHeight() )
         {
-            for( ZONE* zone : pcb->Zones() )
-                merge_area( zone );
+            if( probe.zoom_to_fit )
+                GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->ZoomFitCrossProbeBBox( bbox );
 
-            for( PCB_TRACK* track : pcb->Tracks() )
-                merge_area( track );
-
-            for( FOOTPRINT* fp : pcb->Footprints() )
-            {
-                for( PAD* p : fp->Pads() )
-                    merge_area( p );
-            }
+            FocusOnLocation( bbox.Centre() );
         }
     }
-    else
-    {
-        renderSettings->SetHighlight( false );
-    }
 
-    if( crossProbingSettings.center_on_items && bbox.GetWidth() != 0 && bbox.GetHeight() != 0 )
-    {
-        if( crossProbingSettings.zoom_to_fit )
-            GetToolManager()->GetTool<PCB_SELECTION_TOOL>()->ZoomFitCrossProbeBBox( bbox );
+    if( recolor )
+        view->UpdateAllLayersColor();
 
-        FocusOnLocation( bbox.Centre() );
-    }
-
-    view->UpdateAllLayersColor();
-
-    // Ensure the display is refreshed, because in some installs the refresh is done only
-    // when the gal canvas has the focus, and that is not the case when crossprobing from
-    // Eeschema:
-    GetCanvas()->Refresh();
+    if( recolor || ( enabled && probe.center_on_items ) )
+        GetCanvas()->Refresh();
 }
 
 

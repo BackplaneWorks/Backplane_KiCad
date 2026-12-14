@@ -3321,7 +3321,7 @@ void PCB_SELECTION_TOOL::doSyncSelection( const std::vector<BOARD_ITEM*>& aItems
             return;
     }
 
-    ClearSelection( true /*quiet mode*/ );
+    ClearSelection( !aItems.empty() /* quiet when a SelectedEvent follows */ );
 
     // Perform individual selection of each item before processing the event.
     for( BOARD_ITEM* item : aItems )
@@ -3330,20 +3330,22 @@ void PCB_SELECTION_TOOL::doSyncSelection( const std::vector<BOARD_ITEM*>& aItems
     if( aWithNets )
         selectConnections( aItems );
 
-    BOX2I bbox = m_selection.GetBoundingBox();
+    const CROSS_PROBING_SETTINGS& probe = m_frame->GetPcbNewSettings()->m_CrossProbing;
 
-    if( bbox.GetWidth() != 0 && bbox.GetHeight() != 0 )
+    if( probe.center_on_items && !m_selection.Empty() )
     {
-        if( m_frame->GetPcbNewSettings()->m_CrossProbing.center_on_items )
+        BOX2I bbox = m_selection.GetBoundingBox();
+
+        if( bbox.GetWidth() && bbox.GetHeight() )
         {
-            if( m_frame->GetPcbNewSettings()->m_CrossProbing.zoom_to_fit )
+            if( probe.zoom_to_fit )
                 ZoomFitCrossProbeBBox( bbox );
 
             m_frame->FocusOnLocation( bbox.Centre() );
         }
     }
 
-    m_frame->GetCanvas()->ForceRefresh();
+    m_frame->GetCanvas()->Refresh();
 
     if( m_selection.Size() > 0 )
         m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
@@ -3553,12 +3555,15 @@ void PCB_SELECTION_TOOL::ZoomFitCrossProbeBBox( const BOX2I& aBBox )
     // fullscreen zoom ratio to arrive at the final ratio itself.
     ratio *= compRatioBent;
 
-    bool alwaysZoom = false; // DEBUG - allows us to minimize zooming or not
-
-    // Try not to zoom on every cross-probe; it gets very noisy
-    if( ( ratio < 0.5 || ratio > 1.0 ) || alwaysZoom )
+    // Preserve the current scale across similarly sized probes.
+    if( ratio < 0.5 || ratio > 1.0 )
         view->SetScale( view->GetScale() / ratio );
 #endif // ifndef DEFAULT_PCBNEW_CODE
+
+    // FocusOnLocation only checks the center. A bus can straddle the viewport
+    // edge even when that center is visible, especially after changing scale.
+    if( !view->GetViewport().Contains( BOX2D( aBBox.GetOrigin(), aBBox.GetSize() ) ) )
+        view->SetCenter( aBBox.Centre() );
 }
 
 
