@@ -29,6 +29,7 @@
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
+#include <tools/pcb_selection_tool.h>
 #include <widgets/command_palette.h>
 
 
@@ -76,6 +77,13 @@ void PCB_COMMAND_PALETTE::CollectPlaces( BOARD* aBoard, PCB_BASE_FRAME* aFrame,
                            {
                                toolMgr->RunAction( ACTIONS::selectionClear );
                                toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, found );
+                           }
+
+                           // Zoomed to like a cross-probe, then centred and flashed
+                           if( TOOL_MANAGER* toolMgr = aFrame->GetToolManager() )
+                           {
+                               if( PCB_SELECTION_TOOL* selTool = toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+                                   selTool->ZoomFitCrossProbeBBox( found->GetBoundingBox() );
                            }
 
                            aFrame->FocusOnItem( found );
