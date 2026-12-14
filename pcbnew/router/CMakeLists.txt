@@ -21,6 +21,7 @@ include_directories(
 
 set( PCBNEW_PNS_SRCS
     time_limit.cpp
+    hdi_via_span.cpp
     pns_kicad_iface.cpp
     pns_algo_base.cpp
     pns_arc.cpp

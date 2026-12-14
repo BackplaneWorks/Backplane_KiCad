@@ -86,6 +86,7 @@ using namespace std::placeholders;
 #include <io/io_utils.h>
 
 #include "router_tool.h"
+#include "hdi_via_span.h"
 #include "router_status_view_item.h"
 #include "pns_block_dragger.h"
 #include "pns_router.h"
@@ -332,6 +333,36 @@ static const TOOL_ACTION ACT_SwitchCornerModeToNext( TOOL_ACTION_ARGS()
         .Tooltip( _( "Switches between sharp/rounded and 45°/90° corners when routing tracks." ) )
         .Icon( BITMAPS::switch_corner_rounding_shape ) );
 
+static const TOOL_ACTION ACT_ViaSpanModeNext( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.ViaSpanModeNext" )
+        .Scope( AS_CONTEXT )
+        .DefaultHotkey( MD_CTRL + MD_ALT + 'V' )
+        .FriendlyName( _( "Via Span on Layer Change: Next Mode" ) )
+        .Tooltip( _( "Cycles the via a layer change drops while routing: through via, the board's "
+                     "via spans, or the smallest span." ) )
+        .Icon( BITMAPS::via_buried ) );
+
+static const TOOL_ACTION ACT_ViaSpanModeThrough( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.ViaSpanModeThrough" )
+        .Scope( AS_CONTEXT )
+        .FriendlyName( _( "Through Via" ) )
+        .Tooltip( _( "A layer change while routing drops a through via." ) ) );
+
+static const TOOL_ACTION ACT_ViaSpanModeBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.ViaSpanModeBoard" )
+        .Scope( AS_CONTEXT )
+        .FriendlyName( _( "Board Via Spans" ) )
+        .Tooltip( _( "A layer change while routing drops the shortest via span the board defines "
+                     "(microvia stacks of Board Setup and the spans of vias already placed) that "
+                     "reaches both layers, or a through via when there is none." ) ) );
+
+static const TOOL_ACTION ACT_ViaSpanModeSmallest( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.ViaSpanModeSmallest" )
+        .Scope( AS_CONTEXT )
+        .FriendlyName( _( "Smallest Span" ) )
+        .Tooltip( _( "A layer change while routing drops a via between exactly the two layers: a "
+                     "microvia, blind or buried via." ) ) );
+
 // hotkeys W and Shift+W  are used to switch to track width changes
 static const TOOL_ACTION ACT_SwitchCornerMode45( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SwitchRounding45" )
@@ -365,9 +396,21 @@ static const TOOL_ACTION ACT_SwitchCornerModeArc90( TOOL_ACTION_ARGS()
 #define _(s) wxGetTranslation((s))
 
 
+static wxString viaSpanModeName( VIA_SPAN_MODE aMode )
+{
+    switch( aMode )
+    {
+    case VIA_SPAN_MODE::BOARD_SPANS: return _( "Board via spans" );
+    case VIA_SPAN_MODE::SMALLEST:    return _( "Smallest span" );
+    default:                         return _( "Through via" );
+    }
+}
+
+
 ROUTER_TOOL::ROUTER_TOOL() :
         TOOL_BASE( "pcbnew.InteractiveRouter" ),
         m_lastTargetLayer( UNDEFINED_LAYER ),
+        m_viaSpanTargetLayer( UNDEFINED_LAYER ),
         m_originalActiveLayer( UNDEFINED_LAYER ),
         m_viaStackResumeLayer( UNDEFINED_LAYER ),
         m_inRouterTool( false ),
@@ -739,6 +782,28 @@ bool ROUTER_TOOL::Init()
 
     menu.AddMenu( submenuCornerMode );
 
+    // The via a layer change drops while routing
+    CONDITIONAL_MENU* submenuViaSpan = new CONDITIONAL_MENU( this );
+    submenuViaSpan->SetTitle( _( "Via Span on Layer Change" ) );
+    submenuViaSpan->SetIcon( BITMAPS::via_buried );
+
+    submenuViaSpan->AddItem( ACT_ViaSpanModeNext, SELECTION_CONDITIONS::ShowAlways );
+    submenuViaSpan->AddSeparator( 1 );
+    submenuViaSpan->AddCheckItem( ACT_ViaSpanModeThrough, SELECTION_CONDITIONS::ShowAlways );
+    submenuViaSpan->AddCheckItem( ACT_ViaSpanModeBoard, SELECTION_CONDITIONS::ShowAlways );
+    submenuViaSpan->AddCheckItem( ACT_ViaSpanModeSmallest, SELECTION_CONDITIONS::ShowAlways );
+
+    menu.AddMenu( submenuViaSpan );
+
+    auto viaSpanModeCond =
+            [this]( VIA_SPAN_MODE aMode )
+            {
+                return [this, aMode]( const SELECTION& )
+                       {
+                           return m_router->Settings().GetViaSpanMode() == aMode;
+                       };
+            };
+
     // Manage check/uncheck marks in this submenu items
     auto cornerMode45Cond =
         [this]( const SELECTION& )
@@ -769,6 +834,9 @@ bool ROUTER_TOOL::Init()
     mgr->SetConditions( ACT_SwitchCornerMode90,       CHECK( cornerMode90Cond ) );
     mgr->SetConditions( ACT_SwitchCornerModeArc45,    CHECK( cornerModeArc45Cond ) );
     mgr->SetConditions( ACT_SwitchCornerModeArc90,    CHECK( cornerModeArc90Cond ) );
+    mgr->SetConditions( ACT_ViaSpanModeThrough,  CHECK( viaSpanModeCond( VIA_SPAN_MODE::THROUGH ) ) );
+    mgr->SetConditions( ACT_ViaSpanModeBoard,    CHECK( viaSpanModeCond( VIA_SPAN_MODE::BOARD_SPANS ) ) );
+    mgr->SetConditions( ACT_ViaSpanModeSmallest, CHECK( viaSpanModeCond( VIA_SPAN_MODE::SMALLEST ) ) );
 
     // Claim the spreading keys in spread mode only, or E never reaches PCB_ACTIONS::properties
     // and the track and via size dialog stops opening while routing.
@@ -1003,6 +1071,45 @@ void ROUTER_TOOL::handleCommonEvents( TOOL_EVENT& aEvent )
     }
 }
 
+int ROUTER_TOOL::handleViaSpanModeChange( const TOOL_EVENT& aEvent )
+{
+    PNS::ROUTING_SETTINGS& settings = m_router->Settings();
+    VIA_SPAN_MODE          mode = settings.GetViaSpanMode();
+
+    if( aEvent.IsAction( &ACT_ViaSpanModeThrough ) )
+    {
+        mode = VIA_SPAN_MODE::THROUGH;
+    }
+    else if( aEvent.IsAction( &ACT_ViaSpanModeBoard ) )
+    {
+        mode = VIA_SPAN_MODE::BOARD_SPANS;
+    }
+    else if( aEvent.IsAction( &ACT_ViaSpanModeSmallest ) )
+    {
+        mode = VIA_SPAN_MODE::SMALLEST;
+    }
+    else
+    {
+        switch( mode )
+        {
+        case VIA_SPAN_MODE::THROUGH:     mode = VIA_SPAN_MODE::BOARD_SPANS; break;
+        case VIA_SPAN_MODE::BOARD_SPANS: mode = VIA_SPAN_MODE::SMALLEST;    break;
+        default:                         mode = VIA_SPAN_MODE::THROUGH;     break;
+        }
+    }
+
+    settings.SetViaSpanMode( mode );
+    UpdateMessagePanel();
+
+    // Said where the eye is: the message panel only shows it while a track is being routed
+    frame()->GetInfoBar()->ShowMessageFor( wxString::Format( _( "Via span on layer change: %s" ),
+                                                             viaSpanModeName( mode ) ),
+                                           2000, wxICON_INFORMATION );
+
+    return 0;
+}
+
+
 int ROUTER_TOOL::handlePnSCornerModeChange( const TOOL_EVENT& aEvent )
 {
     bool asChanged = false;
@@ -1082,6 +1189,14 @@ void ROUTER_TOOL::switchLayerOnViaPlacement()
         m_router->SwitchLayer( activeLayer );
 
     std::optional<int> newLayer = m_router->Sizes().PairedLayer( currentLayer );
+
+    // A via span chosen for a layer change can be longer than the change: the track goes on
+    // the layer that was asked for, not the far end of the via.
+    if( m_viaSpanTargetLayer != UNDEFINED_LAYER )
+    {
+        newLayer = m_iface->GetPNSLayerFromBoardLayer( m_viaSpanTargetLayer );
+        m_viaSpanTargetLayer = UNDEFINED_LAYER;
+    }
 
     if( !newLayer )
         newLayer = m_router->Sizes().GetLayerTop();
@@ -1279,6 +1394,8 @@ int ROUTER_TOOL::onViaStackCommand( const TOOL_EVENT& aEvent )
     if( currentLayer == UNDEFINED_LAYER )
         return 0;
 
+    m_viaSpanTargetLayer = UNDEFINED_LAYER;
+
     const LSET enabled = board()->GetEnabledLayers();
 
     if( !enabled.Contains( preset.m_StartLayer ) || !enabled.Contains( preset.m_EndLayer ) )
@@ -1465,6 +1582,13 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     PCB_LAYER_ID currentLayer = m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() );
     PCB_LAYER_ID targetLayer  = UNDEFINED_LAYER;
 
+    // On a rigid-flex board the region under the track end may carry only some of the copper
+    // layers. The router cannot enter the others there, so do not offer them.
+    LSET regionLayers = enabledLayers;
+
+    if( m_router->RoutingInProgress() )
+        regionLayers = RegionCopperLayers( *brd, m_endSnapPoint );
+
     if( aEvent.IsAction( &PCB_ACTIONS::layerNext ) )
     {
         size_t idx = 0;
@@ -1484,7 +1608,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
         // idx + 1 layer may be invisible, switches to next visible layer
         for( size_t i = 0; i < layers.size() - 1; i++ )
         {
-            if( brd->IsLayerVisible( layers[target_idx] ) )
+            if( brd->IsLayerVisible( layers[target_idx] ) && regionLayers.test( layers[target_idx] ) )
             {
                 targetLayer = layers[target_idx];
                 break;
@@ -1521,7 +1645,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
 
         for( size_t i = 0; i < layers.size() - 1; i++ )
         {
-            if( brd->IsLayerVisible( layers[target_idx] ) )
+            if( brd->IsLayerVisible( layers[target_idx] ) && regionLayers.test( layers[target_idx] ) )
             {
                 targetLayer = layers[target_idx];
                 break;
@@ -1556,10 +1680,21 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
             return 0;
     }
 
+    const bool layerCommand = targetLayer != UNDEFINED_LAYER;
+
     if( targetLayer != UNDEFINED_LAYER )
     {
         if( targetLayer == currentLayer )
             return 0;
+
+        if( !regionLayers.test( targetLayer ) )
+        {
+            frame()->GetInfoBar()->ShowMessageFor( wxString::Format( _( "%s is not part of the stackup of the "
+                                                                        "rigid-flex region here." ),
+                                                                     brd->GetLayerName( targetLayer ) ),
+                                                   3000, wxICON_ERROR );
+            return 0;
+        }
 
         if( !aForceVia && m_router && m_router->SwitchLayer( m_iface->GetPNSLayerFromBoardLayer( targetLayer ) ) )
         {
@@ -1719,6 +1854,48 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
         }
     }
 
+    // The layers the via runs between. A span picked for a layer change may reach further
+    // than the two layers of the change.
+    PCB_LAYER_ID viaStart = currentLayer;
+    PCB_LAYER_ID viaEnd = targetLayer;
+
+    m_viaSpanTargetLayer = UNDEFINED_LAYER;
+
+    const VIA_SPAN_MODE spanMode = m_router->Settings().GetViaSpanMode();
+
+    if( layerCommand && spanMode != VIA_SPAN_MODE::THROUGH && m_router->RoutingInProgress() )
+    {
+        const HDI_VIA_SPAN span = ViaSpanForLayerChange( spanMode, CollectBoardViaSpans( *brd ), currentLayer,
+                                                         targetLayer, bds.GetCopperLayerCount(), regionLayers );
+
+        if( span.m_Type != VIATYPE::THROUGH )
+        {
+            viaType = span.m_Type;
+            viaStart = span.m_Start;
+            viaEnd = span.m_End;
+            m_viaSpanTargetLayer = targetLayer;
+
+            // A microvia over several layers is a stack: routed as one via, expanded into the
+            // preset's hops when the route ends, as a stack dropped by hand is.
+            if( std::optional<VIA_STACK_PRESET> preset = StackPresetForSpan( *brd, span ) )
+            {
+                int net = NETINFO_LIST::UNCONNECTED;
+
+                if( !m_router->GetCurrentNets().empty() )
+                {
+                    if( NETINFO_ITEM* ni = static_cast<NETINFO_ITEM*>( m_router->GetCurrentNets()[0] ) )
+                        net = ni->GetNetCode();
+                }
+
+                if( m_pendingStackedExpansions.empty() )
+                    m_preRouteExpandableVias = PCB_VIA_STACK::CollectExpandableMicrovias( board() );
+
+                m_pendingStackedExpansions.push_back( { viaStart, viaEnd, net, *preset, std::nullopt } );
+                m_stackDropAwaitingVia = true;
+            }
+        }
+    }
+
     sizes.SetViaDiameter( bds.m_ViasMinSize );
     sizes.SetViaDrill( bds.m_MinThroughDrill );
 
@@ -1726,7 +1903,7 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     {
         PCB_VIA dummyVia( board() );
         dummyVia.SetViaType( viaType );
-        dummyVia.SetLayerPair( currentLayer, targetLayer );
+        dummyVia.SetLayerPair( viaStart, viaEnd );
 
         if( !m_router->GetCurrentNets().empty() )
             dummyVia.SetNet( static_cast<NETINFO_ITEM*>( m_router->GetCurrentNets()[0] ) );
@@ -1750,8 +1927,8 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     }
 
     sizes.SetViaType( viaType );
-    sizes.AddLayerPair( m_iface->GetPNSLayerFromBoardLayer( currentLayer ),
-                        m_iface->GetPNSLayerFromBoardLayer( targetLayer ) );
+    sizes.AddLayerPair( m_iface->GetPNSLayerFromBoardLayer( viaStart ),
+                        m_iface->GetPNSLayerFromBoardLayer( viaEnd ) );
 
     m_router->UpdateSizes( sizes );
 
@@ -1767,6 +1944,9 @@ int ROUTER_TOOL::handleLayerSwitch( const TOOL_EVENT& aEvent, bool aForceVia )
     {
         updateStartItem( aEvent );
     }
+
+    if( m_viaSpanTargetLayer != UNDEFINED_LAYER )
+        UpdateMessagePanel();
 
     return 0;
 }
@@ -1793,6 +1973,7 @@ bool ROUTER_TOOL::prepareInteractive( VECTOR2D aStartPosition )
     }
 
     m_originalActiveLayer = editFrame->GetActiveLayer();
+    m_viaSpanTargetLayer = UNDEFINED_LAYER;
 
     // The layer change and the highlight below both recolour the whole view, and nothing is
     // painted between them. Hold the first back so the highlight does the only pass.
@@ -4256,6 +4437,31 @@ void ROUTER_TOOL::UpdateMessagePanel()
         if( m_router->Settings().GetOrthogonalPadEntry() )
             items.emplace_back( _( "Pad Entry" ), _( "Orthogonal" ) );
 
+        if( m_router->Settings().GetViaSpanMode() != VIA_SPAN_MODE::THROUGH )
+        {
+            wxString span = viaSpanModeName( m_router->Settings().GetViaSpanMode() );
+
+            // The via about to be dropped, when it is one picked for a layer change
+            if( m_router->IsPlacingVia() && m_viaSpanTargetLayer != UNDEFINED_LAYER )
+            {
+                wxString type;
+
+                switch( sizes.ViaType() )
+                {
+                case VIATYPE::MICROVIA: type = _( "Microvia" ); break;
+                case VIATYPE::BLIND:    type = _( "Blind" );    break;
+                case VIATYPE::BURIED:   type = _( "Buried" );   break;
+                default:                type = _( "Through" );  break;
+                }
+
+                span = wxString::Format( wxT( "%s %s - %s" ), type,
+                                         board()->GetLayerName( m_iface->GetBoardLayerFromPNSLayer( sizes.GetLayerTop() ) ),
+                                         board()->GetLayerName( m_iface->GetBoardLayerFromPNSLayer( sizes.GetLayerBottom() ) ) );
+            }
+
+            items.emplace_back( _( "Via Span" ), span );
+        }
+
 #define FORMAT_VALUE( x ) frame()->MessageTextFromValue( x )
 
         if( m_router->Mode() == PNS::ROUTER_MODE::PNS_MODE_ROUTE_DIFF_PAIR )
@@ -4381,6 +4587,11 @@ void ROUTER_TOOL::setTransitions()
 
     Go( &ROUTER_TOOL::CustomTrackWidthDialog, ACT_CustomTrackWidth.MakeEvent() );
     Go( &ROUTER_TOOL::onTrackViaSizeChanged,  PCB_ACTIONS::trackViaSizeChanged.MakeEvent() );
+
+    Go( &ROUTER_TOOL::handleViaSpanModeChange, ACT_ViaSpanModeNext.MakeEvent() );
+    Go( &ROUTER_TOOL::handleViaSpanModeChange, ACT_ViaSpanModeThrough.MakeEvent() );
+    Go( &ROUTER_TOOL::handleViaSpanModeChange, ACT_ViaSpanModeBoard.MakeEvent() );
+    Go( &ROUTER_TOOL::handleViaSpanModeChange, ACT_ViaSpanModeSmallest.MakeEvent() );
 
     Go( &ROUTER_TOOL::handlePnSCornerModeChange, ACT_SwitchCornerModeToNext.MakeEvent() );
     Go( &ROUTER_TOOL::handlePnSCornerModeChange, ACT_SwitchCornerMode45.MakeEvent() );
