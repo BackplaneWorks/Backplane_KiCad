@@ -637,6 +637,7 @@ enum class BITMAPS : unsigned int
     teardrop_sizes,
     teardrop_rect_sizes,
     teardrop_track_sizes,
+    teardrop_tjunction_sizes,
     text,
     text_align_left,
     text_align_center,

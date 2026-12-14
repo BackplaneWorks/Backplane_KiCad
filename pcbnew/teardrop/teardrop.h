@@ -142,7 +142,54 @@ public:
     void AddTeardropsOnTracks( BOARD_COMMIT& aCommit, const std::set<PCB_TRACK*>* aTracks,
                                bool aForceFullUpdate = false, bool aSetPriorities = true );
 
+    /**
+     * Add fillets in the two inside corners of each T-junction of tracks (TARGET_TJUNCTION): a
+     * straight track whose end meets another straight track of the same net and layer away
+     * from that track's ends, or meets two others there that run on in line.  Each fillet runs
+     * L up the stem from the edge of the crossing track and spans W along it, centred on the
+     * stem (TEARDROP_PARAMETERS::m_BestLengthRatio and m_BestWidthRatio of the crossing track
+     * width, capped by m_TdMaxLen and m_TdMaxWidth).  A fillet that would come too near copper of
+     * another net, into a keepout that bars tracks, or within the edge clearance of the board
+     * outline is shrunk until it fits, or left out.
+     *
+     * The fillets are TEARDROP_TYPE::TD_TRACKEND teardrops, the file format of track-to-track
+     * ones, so a board with them opens in any version that reads teardrops.
+     *
+     * @param aTracks the tracks that changed; a junction is rebuilt when its stem or crossing
+     *                track is one of them (ignored with aForceFullUpdate)
+     */
+    void AddTeardropsOnTJunctions( BOARD_COMMIT& aCommit, const std::set<PCB_TRACK*>* aTracks,
+                                   bool aForceFullUpdate = false, bool aSetPriorities = true );
+
+    /**
+     * Delete the teardrops of tracks: track-to-track teardrops and T-junction fillets, which
+     * share TEARDROP_TYPE::TD_TRACKEND.
+     */
     void DeleteTrackToTrackTeardrops( BOARD_COMMIT& aCommit );
+
+    /// One inside corner of a T-junction, the geometry its fillet is built from.
+    struct TJUNCTION_CORNER
+    {
+        VECTOR2I junction;        ///< where the centrelines of the stem and crossing track meet
+        VECTOR2D stemDir;         ///< unit, from the junction up the stem
+        VECTOR2D crossDir;        ///< unit, from the junction along the crossing track, this side
+        int      stemHalfWidth;
+        int      crossHalfWidth;
+        int      stemReach;       ///< length of stem copper from the junction
+        int      crossReach;      ///< length of crossing copper from the junction, this side
+    };
+
+    /**
+     * Build the outline of a T-junction fillet at aScale of the size aParams ask for.  The
+     * outline covers the copper of both tracks near the corner so the fillet joins them, and its
+     * flank is a curve tangent to both track edges (m_CurvedEdges) or a straight chamfer.
+     *
+     * @return false if the corner leaves no room for a fillet (tracks nearly in line, or too
+     *         short for any of it)
+     */
+    static bool ComputeTJunctionFillet( const TEARDROP_PARAMETERS& aParams,
+                                        const TJUNCTION_CORNER& aCorner, double aScale,
+                                        int aMaxError, std::vector<VECTOR2I>& aPoints );
 
     static int GetWidth( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer );
     static bool IsRound( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer );
@@ -176,8 +223,16 @@ private:
                        PCB_LAYER_ID aLayer ) const;
 
     /// Build the copper collision index, deferred so a commit with no teardrop candidate
-    /// never pays for it.
+    /// never pays for it.  It gathers the keepouts that bar tracks and the board edges too.
     void ensureCopperIndex() const;
+
+    /// @return the edge clearance aSourceTrack owes aEdge, less the DRC epsilon.
+    int edgeClearance( PCB_TRACK* aSourceTrack, BOARD_ITEM* aEdge, PCB_LAYER_ID aLayer ) const;
+
+    /// @return true if aTeardrop reaches into a keepout that bars tracks on aLayer (DRC takes a
+    /// teardrop for a track), or within the edge clearance of the board outline.
+    bool violatesKeepoutOrEdge( const SHAPE_POLY_SET& aTeardrop, PCB_TRACK* aSourceTrack,
+                                PCB_LAYER_ID aLayer ) const;
 
     /**
      * @return true if a teardrop with the given outline would touch copper of another net.
@@ -385,6 +440,13 @@ private:
             m_zoneConnectionCache;
 
     mutable std::unordered_map<PTR_PTR_LAYER_CACHE_KEY, int> m_pairClearanceCache;
+
+    /// Rule areas that disallow tracks (board and footprint ones), gathered with the copper.
+    mutable std::vector<ZONE*>                               m_trackKeepouts;
+
+    /// Board outline items (Edge.Cuts graphics, footprint ones included) and their shapes.
+    mutable std::vector<std::pair<BOARD_ITEM*, std::shared_ptr<SHAPE>>> m_edges;
+    mutable std::unordered_map<PTR_PTR_LAYER_CACHE_KEY, int>            m_edgeClearanceCache;
 };
 
 #endif  // ifndef TEARDROP_H
