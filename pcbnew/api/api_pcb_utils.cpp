@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <unordered_map>
 
 #include <api/api_pcb_utils.h>
 #include <api/api_enums.h>
@@ -325,76 +326,88 @@ std::vector<BOARD_ITEM*> FindItemsFromSyncSelection(
 {
     using kiapi::internal::SelectionSpec;
 
-    std::vector<std::pair<int, BOARD_ITEM*>> orderPairs;
     wxCHECK( aBoard, {} );
 
-    // Unpacking rebuilds a KIID per path element, so do it once rather than per footprint
-    std::vector<KIID_PATH> sheetPaths( aItems.size() );
+    if( aItems.empty() )
+        return {};
+
+    struct REQUESTS
+    {
+        std::vector<int>                               footprints;
+        std::unordered_map<wxString, std::vector<int>> pads;
+    };
+
+    // Index the request, not the board. References and pad numbers need not be unique.
+    std::unordered_map<wxString, REQUESTS> byReference;
+    std::vector<std::pair<int, KIID_PATH>> sheets;
 
     for( int index = 0; index < aItems.size(); ++index )
     {
-        if( aItems[index].spec_case() == SelectionSpec::SpecCase::kSheetPath )
-            sheetPaths[index] = kiapi::common::UnpackSheetPath( aItems[index].sheet_path() );
+        const SelectionSpec& spec = aItems[index];
+
+        switch( spec.spec_case() )
+        {
+        case SelectionSpec::SpecCase::kFootprint:
+            byReference[wxString::FromUTF8( spec.footprint().reference() )].footprints.push_back( index );
+            break;
+
+        case SelectionSpec::SpecCase::kPad:
+            byReference[wxString::FromUTF8( spec.pad().reference() )]
+                    .pads[wxString::FromUTF8( spec.pad().number() )].push_back( index );
+            break;
+
+        case SelectionSpec::SpecCase::kSheetPath:
+            sheets.emplace_back( index, kiapi::common::UnpackSheetPath( spec.sheet_path() ) );
+            break;
+
+        default: break;
+        }
     }
+
+    // Buckets keep request order and board order within a spec without a final sort.
+    std::vector<std::vector<BOARD_ITEM*>> matches( aItems.size() );
 
     for( FOOTPRINT* footprint : aBoard->Footprints() )
     {
-        wxString fpRef = footprint->GetReference();
-
-        for( int index = 0; index < aItems.size(); ++index )
+        for( const auto& [index, path] : sheets )
         {
-            const SelectionSpec& spec = aItems[index];
+            if( footprint->IsWithinSchematicSheet( path ) )
+                matches[index].push_back( footprint );
+        }
 
-            switch( spec.spec_case() )
+        if( byReference.empty() )
+            continue;
+
+        auto ref = byReference.find( footprint->GetReference() );
+
+        if( ref == byReference.end() )
+            continue;
+
+        for( int index : ref->second.footprints )
+            matches[index].push_back( footprint );
+
+        if( ref->second.pads.empty() )
+            continue;
+
+        for( PAD* pad : footprint->Pads() )
+        {
+            auto hit = ref->second.pads.find( pad->GetNumber() );
+
+            if( hit != ref->second.pads.end() )
             {
-            case SelectionSpec::SpecCase::kFootprint:
-            {
-                if( fpRef == wxString::FromUTF8( spec.footprint().reference() ) )
-                    orderPairs.emplace_back( index, footprint );
-
-                break;
-            }
-
-            case SelectionSpec::SpecCase::kPad:
-            {
-                if( fpRef == wxString::FromUTF8( spec.pad().reference() ) )
-                {
-                    wxString padNumber = wxString::FromUTF8( spec.pad().number() );
-
-                    for( PAD* pad : footprint->Pads() )
-                    {
-                        if( padNumber == pad->GetNumber() )
-                            orderPairs.emplace_back( index, pad );
-                    }
-                }
-
-                break;
-            }
-
-            case SelectionSpec::SpecCase::kSheetPath:
-            {
-                if( footprint->IsWithinSchematicSheet( sheetPaths[index] ) )
-                    orderPairs.emplace_back( index, footprint );
-
-                break;
-            }
-
-            default: break;
+                for( int index : hit->second )
+                    matches[index].push_back( pad );
             }
         }
     }
 
-    std::ranges::sort( orderPairs,
-                       []( const std::pair<int, BOARD_ITEM*>& a, const std::pair<int, BOARD_ITEM*>& b ) -> bool
-                       {
-                           return a.first < b.first;
-                       } );
+    if( matches.size() == 1 )
+        return std::move( matches.front() );
 
     std::vector<BOARD_ITEM*> items;
-    items.reserve( orderPairs.size() );
 
-    for( BOARD_ITEM* val : orderPairs | std::views::values )
-        items.push_back( val );
+    for( const auto& bucket : matches )
+        items.insert( items.end(), bucket.begin(), bucket.end() );
 
     return items;
 }
