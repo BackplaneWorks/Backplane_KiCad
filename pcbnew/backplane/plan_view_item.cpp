@@ -42,6 +42,15 @@ namespace
 // pads, silk and the ratsnest drew over the plan and its labels).
 constexpr int PLAN_GAL_LAYER = LAYER_SELECT_OVERLAY;
 
+// The depth of the plan being drawn (see PLAN_DEPTH_CURSOR); null outside ViewDraw().
+PLAN_DEPTH_CURSOR* g_depth = nullptr;
+
+void advanceDepth( KIGFX::GAL* aGal )
+{
+    if( g_depth )
+        aGal->SetLayerDepth( g_depth->Advance() );
+}
+
 // The plan view's palette: a near-black board, light outlines, grey parts.
 const COLOR4D BACKDROP( 0.075, 0.090, 0.090, 1.0 );   // plan view: the board recedes entirely
 const COLOR4D OUTLINE( 0.86, 0.88, 0.88, 0.95 );
@@ -111,7 +120,7 @@ void text( KIGFX::GAL* aGal, const wxString& aText, const VECTOR2D& aAt, double 
            GR_TEXT_H_ALIGN_T aH = GR_TEXT_H_ALIGN_CENTER,
            GR_TEXT_V_ALIGN_T aV = GR_TEXT_V_ALIGN_CENTER )
 {
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( false );
     aGal->SetIsStroke( true );
     aGal->SetStrokeColor( aColor );
@@ -131,7 +140,7 @@ void pill( KIGFX::GAL* aGal, const VECTOR2D& aCenter, double aW, double aH, cons
     // A rounded pill: a thick segment.
     double r = aH / 2;
     double half = std::max( 0.0, aW / 2 - r );
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
     aGal->SetFillColor( aEdge );
@@ -224,7 +233,7 @@ std::vector<VECTOR2I> prefix( const std::vector<VECTOR2I>& aPath, double aFracti
 void iconCheck( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR4D& aColor )
 {
     aGal->SetIsStroke( true );
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( false );
     aGal->SetStrokeColor( aColor );
     aGal->SetLineWidth( aSize * 0.18 );
@@ -234,12 +243,12 @@ void iconCheck( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR
 
 void iconLock( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR4D& aColor )
 {
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
     aGal->SetFillColor( aColor );
     aGal->DrawRectangle( aAt + VECTOR2D( -0.35, -0.05 ) * aSize, aAt + VECTOR2D( 0.35, 0.45 ) * aSize );
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( false );
     aGal->SetIsStroke( true );
     aGal->SetStrokeColor( aColor );
@@ -252,7 +261,7 @@ void iconLock( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR4
 void iconPencil( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR4D& aColor )
 {
     aGal->SetIsStroke( true );
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( false );
     aGal->SetStrokeColor( aColor );
     aGal->SetLineWidth( aSize * 0.2 );
@@ -266,12 +275,12 @@ void iconWarn( KIGFX::GAL* aGal, const VECTOR2D& aAt, double aSize, const COLOR4
     std::deque<VECTOR2D> tri = { aAt + VECTOR2D( 0, -0.45 ) * aSize,
                                  aAt + VECTOR2D( 0.5, 0.4 ) * aSize,
                                  aAt + VECTOR2D( -0.5, 0.4 ) * aSize };
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
     aGal->SetFillColor( aColor );
     aGal->DrawPolygon( tri );
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( false );
     aGal->SetIsStroke( true );
     aGal->SetStrokeColor( COLOR4D( 0.1, 0.1, 0.1, 1 ) );
@@ -427,7 +436,9 @@ std::vector<int> PLAN_VIEW_ITEM::ViewGetLayers() const
 
 void PLAN_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 {
-    if( aLayer != PLAN_GAL_LAYER || !m_board || !m_shown )
+    // Hidden, the plan is not drawn over the board view at all (nor its "view only" tag); plan
+    // view, which is asked for, still draws it.
+    if( aLayer != PLAN_GAL_LAYER || !m_board || ( !m_shown && !m_planView ) )
         return;
 
     const BOARD_PLAN& plan = m_board->GetPlan();
@@ -437,6 +448,12 @@ void PLAN_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 
     KIGFX::GAL* gal = aView->GetGAL();
     KIGFX::GAL_SCOPED_ATTRS attrs( *gal, KIGFX::GAL_SCOPED_ATTRS::ALL_ATTRS );
+
+    // Everything the plan draws stays behind the rest of its layer (PLAN_DEPTH_CURSOR).
+    PLAN_DEPTH_CURSOR depth( aView->GetLayerOrder( aLayer ) );
+    g_depth = &depth;
+    struct RESET { ~RESET() { g_depth = nullptr; } } reset;
+    gal->SetLayerDepth( depth.Start() );
 
     std::string layer = layerName( m_board, m_activeLayer );
 
@@ -514,7 +531,7 @@ void PLAN_VIEW_ITEM::drawOverview( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
     m_overviewHits.clear();
 
     // Its own column: an opaque strip, so it never reads as part of the board.
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
     aGal->SetFillColor( COLOR4D( 0.05, 0.06, 0.06, 1.0 ) );
@@ -561,7 +578,7 @@ void PLAN_VIEW_ITEM::drawOverview( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
 
         bool active = l.layer == aActive;
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( true );
         aGal->SetFillColor( BACKDROP );
@@ -607,7 +624,7 @@ void PLAN_VIEW_ITEM::drawOverview( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
                 continue;
 
             poly.CacheTriangulation();
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( false );
             aGal->SetFillColor( PlaneColor( p ).WithAlpha( 0.85 ) );
@@ -619,7 +636,7 @@ void PLAN_VIEW_ITEM::drawOverview( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             if( c.layer != l.layer || c.path.size() < 2 )
                 continue;
 
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( false );
             aGal->SetIsStroke( true );
             aGal->SetStrokeColor( CorridorColor( plan, c ).WithAlpha( 0.95 ) );
@@ -633,7 +650,7 @@ void PLAN_VIEW_ITEM::drawOverview( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
 
         if( m_board->GetBoardPolygonOutlines( outline, true ) )
         {
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( false );
             aGal->SetIsStroke( true );
             aGal->SetStrokeColor( OUTLINE.WithAlpha( 0.8 ) );
@@ -656,7 +673,7 @@ void PLAN_VIEW_ITEM::drawPlanBackdrop( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) co
 {
     BOX2D vp = aView->GetViewport();
 
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
     aGal->SetFillColor( BACKDROP );
@@ -668,7 +685,7 @@ void PLAN_VIEW_ITEM::drawPlanBackdrop( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) co
 
     if( m_board->GetBoardPolygonOutlines( outline, true ) )
     {
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( OUTLINE );
@@ -703,7 +720,7 @@ void PLAN_VIEW_ITEM::drawPlanBackdrop( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) co
             done = (double) it->second.routed / it->second.pins;
         }
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( false );
         aGal->SetFillColor( PART_FILL.WithAlpha( 0.35 ) );
@@ -718,7 +735,7 @@ void PLAN_VIEW_ITEM::drawPlanBackdrop( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) co
                                  VECTOR2D( box.GetRight(), box.GetBottom() ) );
         }
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( PART_EDGE );
@@ -862,13 +879,13 @@ void PLAN_VIEW_ITEM::drawPlanes( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         else if( p->status == PLAN_STATUS::ROUTED || p->status == PLAN_STATUS::VERIFIED )
             fillAlpha *= 0.35;   // the zone is real copper now
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( false );
         aGal->SetFillColor( color.WithAlpha( fillAlpha ) );
         aGal->DrawPolygon( poly );
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( selected ? SELECT
@@ -880,7 +897,7 @@ void PLAN_VIEW_ITEM::drawPlanes( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
 
         if( selected || p->id == m_hovered )
         {
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetFillColor( SELECT );
 
@@ -954,7 +971,7 @@ void PLAN_VIEW_ITEM::drawPlanes( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         }
 
         stripes.BooleanIntersection( overlaps );
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( false );
         aGal->SetFillColor( PROBLEM.WithAlpha( 0.25 ) );
@@ -964,12 +981,12 @@ void PLAN_VIEW_ITEM::drawPlanes( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         if( !stripes.IsEmpty() )
         {
             stripes.CacheTriangulation();
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetFillColor( PROBLEM.WithAlpha( 0.9 ) );
             aGal->DrawPolygon( stripes );
         }
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( PROBLEM );
@@ -984,7 +1001,7 @@ void PLAN_VIEW_ITEM::drawPlanes( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             continue;
 
         aGal->SetIsStroke( true );
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetStrokeColor( COLOR4D( 1, 1, 1, 0.9 ) );
         aGal->SetLineWidth( 1.5 * px );
@@ -1062,7 +1079,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         if( !aFaint && group && c->path.size() >= 2 )
         {
             aGal->SetIsStroke( true );
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( false );
             aGal->SetStrokeColor( color.WithAlpha( 0.55 ) );
             aGal->SetLineWidth( 0.8 * px );
@@ -1118,11 +1135,11 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         if( hovered && !aFaint )
             fillA += 0.10;
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
 
         if( fillA > 0 )
         {
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( false );
             aGal->SetFillColor( color.WithAlpha( fillA ) );
@@ -1138,7 +1155,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             if( done.OutlineCount() )
             {
                 done.CacheTriangulation();
-                aGal->AdvanceDepth();
+                advanceDepth( aGal );
                 aGal->SetIsFill( true );
                 aGal->SetFillColor( color.Brightened( 0.15 ).WithAlpha( 0.92 ) );
                 aGal->DrawPolygon( done );
@@ -1152,7 +1169,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         double  edgeW = ( selected ? 2.5 : problems > 0 || verified ? 2.0
                           : routed ? 1.0 : c->locked ? 2.0 : 1.3 ) * px;
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( edgeColor );
@@ -1165,7 +1182,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         // The centreline, so a wide band still reads as a path (not once copper is there).
         if( !routed && !verified )
         {
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( false );
             aGal->SetIsStroke( true );
             aGal->SetStrokeColor( color.WithAlpha( 0.9 ) );
@@ -1183,7 +1200,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
                            : c->path.back();
         };
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( false );
         aGal->SetIsStroke( true );
         aGal->SetStrokeColor( color.WithAlpha( 0.7 ) );
@@ -1205,11 +1222,11 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             std::deque<VECTOR2D> diamond = { VECTOR2D( v.x, v.y - d ), VECTOR2D( v.x + d, v.y ),
                                              VECTOR2D( v.x, v.y + d ), VECTOR2D( v.x - d, v.y ),
                                              VECTOR2D( v.x, v.y - d ) };
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetFillColor( BACKDROP.WithAlpha( 0.9 ) );
             aGal->DrawPolygon( diamond );
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( false );
             aGal->DrawPolyline( diamond );
         }
@@ -1223,7 +1240,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
 
         if( selected )
         {
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( true );
             aGal->SetFillColor( color );
@@ -1335,7 +1352,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
                 start += dir / len * std::min( len / 2, aView->ToWorld( 16.0 ) );
 
             double small = aView->ToWorld( 9.0 );
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( true );
             aGal->SetFillColor( color.WithAlpha( 0.95 ) );
@@ -1374,7 +1391,7 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         if( poly.OutlineCount() )
         {
             poly.CacheTriangulation();
-            aGal->AdvanceDepth();
+            advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( true );
             aGal->SetFillColor( COLOR4D( 1, 1, 1, 0.18 ) );
@@ -1402,7 +1419,7 @@ void PLAN_VIEW_ITEM::drawNotesAndAudit( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         double   w = size * 0.62 * label.Length() + size;
         VECTOR2D at( n.at );
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( true );
         aGal->SetFillColor( NOTE_FILL );
@@ -1418,7 +1435,7 @@ void PLAN_VIEW_ITEM::drawNotesAndAudit( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         if( w.layer != aLayer || w.at == VECTOR2I() )
             continue;
 
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetIsStroke( true );
         aGal->SetFillColor( WARN.WithAlpha( 0.9 ) );
@@ -1442,8 +1459,8 @@ void PLAN_VIEW_ITEM::drawOverlayTag( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) cons
                                  : wxString::Format( _( "Routing plan shown (view only): %s to edit it in plan view" ),
                                                      key );
 
-    aGal->AdvanceDepth();
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( true );
     aGal->SetLineWidth( 1 * px );
@@ -1479,8 +1496,8 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
     double small = 11 * px;
     double chipW = big * 0.78 * chip.Length() + 14 * px;
 
-    aGal->AdvanceDepth();
-    aGal->AdvanceDepth();
+    advanceDepth( aGal );
+    advanceDepth( aGal );
     aGal->SetIsFill( true );
     aGal->SetIsStroke( false );
 
@@ -1521,7 +1538,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         double   barH = 5 * px;
         VECTOR2D bar = at + VECTOR2D( 0, ( stack.IsEmpty() ? 16 : 38 ) * px );
         aGal->SetIsStroke( false );
-        aGal->AdvanceDepth();
+        advanceDepth( aGal );
         aGal->SetIsFill( true );
         aGal->SetFillColor( COLOR4D( 1, 1, 1, 0.15 ) );
         aGal->DrawRectangle( bar, bar + VECTOR2D( barW, barH ) );
