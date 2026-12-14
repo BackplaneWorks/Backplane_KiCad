@@ -1418,6 +1418,27 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
                     snapLineSnap = *constructionSnap;
             }
 
+            // The snap line runs from the last anchor snapped to, and its snap takes both axes at
+            // once.  When that anchor is also an acquired reference the smart guides already
+            // offer the same horizontal and vertical one axis at a time, which is what lets one
+            // of them hold together with a guide through another reference.
+            if( snapLineSnap && smartGuidesEnabled )
+            {
+                const OPT_VECTOR2I& snapLineOrigin = snapLineManager.GetSnapLineOrigin();
+
+                if( snapLineOrigin && ( snapLineSnap->x == snapLineOrigin->x || snapLineSnap->y == snapLineOrigin->y ) )
+                {
+                    for( const SNAP_SMART_GUIDE_REFERENCE& reference : m_smartGuides.References() )
+                    {
+                        if( reference.position == *snapLineOrigin )
+                        {
+                            snapLineSnap.reset();
+                            break;
+                        }
+                    }
+                }
+            }
+
             if( snapLineSnap && m_skipPoint != *snapLineSnap )
             {
                 wxLogTrace( traceSnap, "    Snap line found at (%d, %d)", snapLineSnap->x, snapLineSnap->y );
