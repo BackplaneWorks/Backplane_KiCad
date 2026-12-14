@@ -612,6 +612,7 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
 
         optimizer.SetEffortLevel( OPTIMIZER::MERGE_SEGMENTS );
         optimizer.SetCollisionMask( aCollisionMask );
+        optimizer.SetTimeLimit( m_moveTimeLimit );
 
         using WALKAROUND::WP_CW;
         using WALKAROUND::WP_CCW;
@@ -628,7 +629,8 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
             LINE tmpHead, tmpTail;
 
 
-            OPTIMIZER::Optimize( &wr.lines[WP_CW], OPTIMIZER::MERGE_SEGMENTS, m_currentNode );
+            OPTIMIZER::Optimize( &wr.lines[WP_CW], OPTIMIZER::MERGE_SEGMENTS, m_currentNode,
+                                 VECTOR2I(), m_moveTimeLimit );
 
             if( splitHeadTail( wr.lines[WP_CW], m_tail, tmpHead, tmpTail ) )
             {
@@ -648,7 +650,8 @@ bool LINE_PLACER::rhWalkBase( const VECTOR2I& aP, LINE& aWalkLine, int aCollisio
 
             LINE tmpHead, tmpTail;
 
-            OPTIMIZER::Optimize( &wr.lines[WP_CCW], OPTIMIZER::MERGE_SEGMENTS, m_currentNode );
+            OPTIMIZER::Optimize( &wr.lines[WP_CCW], OPTIMIZER::MERGE_SEGMENTS, m_currentNode,
+                                 VECTOR2I(), m_moveTimeLimit );
 
             if( splitHeadTail( wr.lines[WP_CCW], m_tail, tmpHead, tmpTail ) )
             {
@@ -813,7 +816,7 @@ bool LINE_PLACER::rhWalkOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTail
         aNewHead.AppendVia( makeVia( aNewHead.CLastPoint() ) );
     }
 
-    OPTIMIZER::Optimize( &aNewHead, effort, m_currentNode );
+    OPTIMIZER::Optimize( &aNewHead, effort, m_currentNode, VECTOR2I(), m_moveTimeLimit );
 
     PNS_DBG( Dbg(), AddItem, &aNewHead, GREEN, 100000, wxString::Format( "walk-new-head" ) );
     PNS_DBG( Dbg(), AddItem, &aNewTail, BLUE, 100000, wxT( "walk-new-tail" ) );
@@ -1025,7 +1028,7 @@ bool LINE_PLACER::rhShoveOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTai
         if( newHead.EndsWithVia() )
             aNewHead.AppendVia( newHead.Via() );
 
-        OPTIMIZER::Optimize( &aNewHead, effort, m_currentNode );
+        OPTIMIZER::Optimize( &aNewHead, effort, m_currentNode, VECTOR2I(), m_moveTimeLimit );
         PNS_DBG( Dbg(), AddItem, &aNewHead, GREEN, 1000000, "head-sh-postopt" );
 
         return true;
@@ -1108,7 +1111,8 @@ bool LINE_PLACER::optimizeTailHeadTransition()
 
     PNS_DBG( Dbg(), AddItem, &new_head, LIGHTCYAN, 10000, wxT( "ht-newline" ) );
 
-    if( OPTIMIZER::Optimize( &new_head, OPTIMIZER::MERGE_SEGMENTS, m_currentNode ) )
+    if( OPTIMIZER::Optimize( &new_head, OPTIMIZER::MERGE_SEGMENTS, m_currentNode, VECTOR2I(),
+                             m_moveTimeLimit ) )
     {
         LINE tmp( m_tail, opt_line );
 

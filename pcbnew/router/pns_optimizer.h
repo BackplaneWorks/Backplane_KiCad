@@ -36,6 +36,7 @@ namespace PNS {
 
 class NODE;
 class ROUTER;
+class TIME_LIMIT;
 class LINE;
 class DIFF_PAIR;
 class ITEM;
@@ -118,8 +119,11 @@ public:
     ~OPTIMIZER();
 
     /// A quick shortcut to optimize a line without creating and setting up an optimizer.
+    /// With a time limit, segment merging stops once it has expired; the line is then as far
+    /// merged as it got, and valid.
     static bool Optimize( LINE* aLine, int aEffortLevel, NODE* aWorld,
-                          const VECTOR2I& aV = VECTOR2I(0, 0) );
+                          const VECTOR2I& aV = VECTOR2I(0, 0),
+                          const TIME_LIMIT* aTimeLimit = nullptr );
 
     bool Optimize( const LINE* aLine, LINE* aResult = nullptr, LINE* aRoot = nullptr );
     bool Optimize( DIFF_PAIR* aPair );
@@ -133,6 +137,9 @@ public:
     {
         m_collisionKindMask = aMask;
     }
+
+    /// Stop merging segments once the limit has expired; what was merged until then is kept.
+    void SetTimeLimit( const TIME_LIMIT* aTimeLimit ) { m_timeLimit = aTimeLimit; }
 
     void SetEffortLevel( int aEffort )
     {
@@ -218,6 +225,7 @@ private:
     NODE*               m_world;
     int                 m_collisionKindMask;
     int                 m_effortLevel;
+    const TIME_LIMIT* m_timeLimit = nullptr;
 
     VECTOR2I            m_preservedVertex;
     std::vector<SEG>    m_preservedSegments;

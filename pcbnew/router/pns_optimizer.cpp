@@ -37,6 +37,7 @@
 #include "pns_utils.h"
 #include "pns_router.h"
 #include "pns_debug_decorator.h"
+#include "time_limit.h"
 
 
 namespace PNS {
@@ -642,6 +643,10 @@ bool OPTIMIZER::mergeFull( LINE* aLine )
         if( step < 1 )
             break;
 
+        // Every merge so far left a valid path, so running out of time only costs corners
+        if( m_timeLimit && m_timeLimit->Expired() )
+            break;
+
         bool found_anything = mergeStep( aLine, current_path, step );
 
         if( !found_anything )
@@ -907,6 +912,9 @@ bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step
 
     for( int n = 0; n < n_segs - step; n++ )
     {
+        if( m_timeLimit && m_timeLimit->Expired() )
+            return false;
+
         // Do not attempt to merge false segments that are part of an arc
         if( aCurrentPath.IsArcSegment( n )
             || aCurrentPath.IsArcSegment( static_cast<std::size_t>( n ) + step ) )
@@ -1308,9 +1316,12 @@ bool OPTIMIZER::runSmartPads( LINE* aLine )
 }
 
 
-bool OPTIMIZER::Optimize( LINE* aLine, int aEffortLevel, NODE* aWorld, const VECTOR2I& aV )
+bool OPTIMIZER::Optimize( LINE* aLine, int aEffortLevel, NODE* aWorld, const VECTOR2I& aV,
+                          const TIME_LIMIT* aTimeLimit )
 {
     OPTIMIZER opt( aWorld );
+
+    opt.SetTimeLimit( aTimeLimit );
 
     opt.SetEffortLevel( aEffortLevel );
     opt.SetCollisionMask( -1 );
