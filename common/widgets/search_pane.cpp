@@ -161,7 +161,8 @@ void SEARCH_PANE::OnLanguageChange( wxCommandEvent& aEvent )
         wxCHECK( tab, /* void */ );
 
         tab->RefreshColumnNames();
-        m_notebook->SetPageText( i, wxGetTranslation( tab->GetSearchHandler()->GetName() ) );
+        updateTabLabel( i, static_cast<int>( i ) == m_notebook->GetSelection()
+                                   && !m_lastQuery.IsEmpty() );
     }
 
     aEvent.Skip();
@@ -183,14 +184,24 @@ void SEARCH_PANE::RefreshSearch()
     SEARCH_PANE_TAB* tab = GetCurrentTab();
 
     if( tab )
+    {
         tab->Search( m_lastQuery );
+
+        const int sel = m_notebook->GetSelection();
+
+        if( sel != wxNOT_FOUND )
+            updateTabLabel( static_cast<size_t>( sel ), !m_lastQuery.IsEmpty() );
+    }
 }
 
 
 void SEARCH_PANE::ClearAllResults()
 {
-    for( SEARCH_PANE_TAB* tab : m_tabs )
-        tab->Clear();
+    for( size_t i = 0; i < m_tabs.size(); ++i )
+    {
+        m_tabs[i]->Clear();
+        updateTabLabel( i, false );
+    }
 }
 
 
@@ -205,15 +216,57 @@ void SEARCH_PANE::OnSearchTextEntry( wxCommandEvent& aEvent )
 void SEARCH_PANE::FocusSearch()
 {
     m_searchCtrl1->SetFocus();
+    m_searchCtrl1->SelectAll();
 }
 
 
 void SEARCH_PANE::OnNotebookPageChanged( wxBookCtrlEvent& aEvent )
 {
-    SEARCH_PANE_TAB* tab = GetCurrentTab();
+    const int oldSel = aEvent.GetOldSelection();
 
-    if( tab )
-        tab->Search( m_lastQuery );
+    if( oldSel != wxNOT_FOUND )
+        updateTabLabel( static_cast<size_t>( oldSel ), false );
+
+    RefreshSearch();
+}
+
+
+void SEARCH_PANE::updateTabLabel( size_t aPageIdx, bool aShowCount )
+{
+    if( aPageIdx >= m_notebook->GetPageCount() )
+        return;
+
+    SEARCH_PANE_TAB* tab = dynamic_cast<SEARCH_PANE_TAB*>( m_notebook->GetPage( aPageIdx ) );
+
+    if( !tab || !tab->GetSearchHandler() )
+        return;
+
+    const wxString baseName = wxGetTranslation( tab->GetSearchHandler()->GetName() );
+
+    if( aShowCount )
+        m_notebook->SetPageText( aPageIdx,
+                                 wxString::Format( wxS( "%s (%d)" ), baseName,
+                                                   tab->GetResultCount() ) );
+    else
+        m_notebook->SetPageText( aPageIdx, baseName );
+}
+
+
+bool SEARCH_PANE::isSearchCtrlFocused() const
+{
+    if( !m_searchCtrl1 )
+        return false;
+
+    for( wxWindow* w = wxWindow::FindFocus(); w; w = w->GetParent() )
+    {
+        if( w == m_searchCtrl1 )
+            return true;
+
+        if( w == this )
+            break;
+    }
+
+    return false;
 }
 
 
@@ -241,6 +294,44 @@ void SEARCH_PANE::OnCharHook( wxKeyEvent& aEvent )
     {
         aEvent.Skip();
         return;
+    }
+
+    const int key  = aEvent.GetKeyCode();
+    const int mods = aEvent.GetModifiers();
+
+    if( key == 'F' && mods == wxMOD_CONTROL )
+    {
+        FocusSearch();
+        return;
+    }
+
+    if( key == WXK_TAB && ( mods == wxMOD_CONTROL || mods == ( wxMOD_CONTROL | wxMOD_SHIFT ) )
+        && m_notebook && m_notebook->GetPageCount() > 1 )
+    {
+        const int count = static_cast<int>( m_notebook->GetPageCount() );
+        const int cur   = m_notebook->GetSelection();
+        const int step  = ( mods & wxMOD_SHIFT ) ? -1 : 1;
+        const int next  = ( cur + step + count ) % count;
+        m_notebook->SetSelection( next );
+        return;
+    }
+
+    if( isSearchCtrlFocused() )
+    {
+        if( key == WXK_ESCAPE && !m_searchCtrl1->GetValue().IsEmpty() )
+        {
+            m_searchCtrl1->Clear();
+            return;
+        }
+
+        if( key == WXK_DOWN || key == WXK_RETURN || key == WXK_NUMPAD_ENTER )
+        {
+            if( SEARCH_PANE_TAB* tab = GetCurrentTab() )
+            {
+                if( tab->FocusFirstResult( key == WXK_RETURN || key == WXK_NUMPAD_ENTER ) )
+                    return;
+            }
+        }
     }
 
     // Try to let the tool framework handle the event
