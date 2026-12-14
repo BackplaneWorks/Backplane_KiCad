@@ -219,9 +219,20 @@ def main():
 
         design_rules = request(commands.GetBoardDesignRules, commands.BoardDesignRulesResponse).rules
         design_rules.constraints.min_clearance.value_nm = 230000
-        assert len(design_rules.teardrops.target_params) == 3
+        # Round, rect and track (neckdown) targets, and since bp.13.7 the T-junction one
+        assert len(design_rules.teardrops.target_params) == 4, design_rules.teardrops
+        tjunction = [entry for entry in design_rules.teardrops.target_params
+                     if entry.target == rules.TDT_T_JUNCTION]
+        assert len(tjunction) == 1, design_rules.teardrops
+        assert design_rules.teardrops.HasField("target_t_junction")
+        assert not design_rules.teardrops.target_t_junction, design_rules.teardrops
+        # Its width is the span along the crossing track: 300% of its width by default
+        assert abs(tjunction[0].params.best_width_ratio - 3.0) < 1e-9, tjunction[0]
         design_rules.teardrops.target_vias = not design_rules.teardrops.target_vias
+        design_rules.teardrops.target_t_junction = True
         design_rules.teardrops.target_params[0].params.max_length.value_nm = 1700000
+        tjunction[0].params.best_width_ratio = 2.5
+        tjunction[0].params.max_length.value_nm = 1500000
         request(commands.SetBoardDesignRules, commands.BoardDesignRulesResponse, rules=design_rules)
         assert request(commands.GetBoardDesignRules, commands.BoardDesignRulesResponse).rules.constraints.min_clearance.value_nm == 230000
         assert request(commands.GetBoardDesignRules, commands.BoardDesignRulesResponse).rules.teardrops == design_rules.teardrops
