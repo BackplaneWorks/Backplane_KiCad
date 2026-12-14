@@ -147,6 +147,9 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
 
     std::vector<PNS::SKETCH_CONNECTION> connections;
 
+    // The board's time stamp the router's world was made from
+    int syncedStamp = -1;
+
     // The ratsnest describes the board as it is now; make sure the router sees the same.  The
     // resync replaces every router item, so forget any we were holding on to.
     auto syncWorld =
@@ -158,6 +161,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                 m_router->SyncWorld();
                 m_startItem = nullptr;
                 m_endItem = nullptr;
+                syncedStamp = board()->GetTimeStamp();
             };
 
     auto collect =
@@ -307,12 +311,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    if( hadSelection && connections.empty() )
-    {
-        // Nothing to do for what was selected, but the tool can still pick something else
-        picks.clear();
-    }
-
+    // With nothing to do for what was selected, the tool can still pick something else
     picksFromConnections( connections );
     collect();
 
@@ -512,13 +511,22 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                 }
                 else
                 {
+                    // A freehand stroke is shown as the guide it will become, which also keeps
+                    // the ribbon cheap to build on every move
                     SHAPE_LINE_CHAIN guide;
 
-                    for( const VECTOR2I& pt : guidePoints )
-                        guide.Append( pt );
+                    if( stroke == STROKE::GUIDE )
+                    {
+                        guide = SKETCH_GESTURE::Simplify( guidePoints, KiROUND( view->ToWorld( 4.0 ) ) );
+                    }
+                    else
+                    {
+                        for( const VECTOR2I& pt : guidePoints )
+                            guide.Append( pt );
 
-                    if( stroke != STROKE::GUIDE && !guidePoints.empty() && stroke != STROKE::PICK )
-                        guide.Append( aCursor );
+                        if( stroke == STROKE::NONE && !guidePoints.empty() )
+                            guide.Append( aCursor );
+                    }
 
                     std::vector<SKETCH_ROUTE_OVERLAY::LINK> picked = links( nullptr );
 
@@ -580,7 +588,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                 discardPreview();
 
                 // Something else may have changed the board since the picks were made
-                if( !m_iface->IsWorldInSync() )
+                if( board()->GetTimeStamp() != syncedStamp )
                 {
                     syncWorld();
                     collect();
@@ -892,7 +900,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
 
         // An undo, or anything else that changed the board under the tool: start from what is
         // there now
-        if( phase == PHASE::SKETCH && stroke == STROKE::NONE && !m_iface->IsWorldInSync() )
+        if( phase == PHASE::SKETCH && stroke == STROKE::NONE && board()->GetTimeStamp() != syncedStamp )
         {
             syncWorld();
             collect();
