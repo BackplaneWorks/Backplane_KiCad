@@ -70,8 +70,9 @@ public:
     int MainLoop( const TOOL_EVENT& aEvent );
     int RouteSelected( const TOOL_EVENT& aEvent );
     /**
-     * Route the unrouted connections of the selection with the sketch router, optionally along
-     * a path the user sketches first.
+     * Sketch Route: pick connections by sweeping across them (or start from the selection),
+     * draw a guide, see the routes, accept them.  As Autoroute Selected, route the selection's
+     * connections at once without a guide.  See router_tool_sketch.cpp.
      */
     int SketchRoute( const TOOL_EVENT& aEvent );
     int OptimizeSelected( const TOOL_EVENT& aEvent );
@@ -121,12 +122,6 @@ private:
     void performRouting( VECTOR2D aStartPosition );
     void performDragging( int aMode = PNS::DM_ANY );
     void breakTrack();
-    /**
-     * Let the user sketch a path by clicking points or dragging freehand.
-     *
-     * @return false if the sketch was cancelled.
-     */
-    bool drawSketchPath( const TOOL_EVENT& aEvent, SHAPE_LINE_CHAIN& aSketch );
     void restoreSelection( const PCB_SELECTION& aOriginalSelection );
 
     void handleCommonEvents( TOOL_EVENT& evt );

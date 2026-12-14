@@ -59,11 +59,14 @@ set( PCBNEW_PNS_SRCS
     pns_multi_dragger.cpp
     pns_sketch_router.cpp
     sketch_route_board.cpp
+    sketch_route_gesture.cpp
     optimize_tracks_board.cpp
     pns_tracks_spreader.cpp
     router_preview_item.cpp
     router_status_view_item.cpp
     router_tool.cpp
+    router_tool_sketch.cpp
+    sketch_route_overlay.cpp
 )
 
 
@@ -105,6 +108,7 @@ set( PCBNEW_PNS_QA_SRCS
     pns_multi_dragger.cpp
     pns_sketch_router.cpp
     sketch_route_board.cpp
+    sketch_route_gesture.cpp
     optimize_tracks_board.cpp
     router_preview_item.cpp
 )

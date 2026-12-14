@@ -3500,8 +3500,11 @@ TOOL_ACTION PCB_ACTIONS::routerSketchRoute( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SketchRoute" )
         .Scope( AS_GLOBAL )
         .DefaultHotkey( MD_SHIFT + 'K' )
-        .FriendlyName( _( "Sketch Route Selected" ) )
-        .Tooltip( _( "Sketch a path for the selected connections and route them along it as a bundle" ) )
+        .FriendlyName( _( "Sketch Route" ) )
+        .Tooltip( _( "Sweep across pads or ratsnest lines to pick connections (or start from the "
+                     "selection), draw a guide, and see them routed along it as a bundle before "
+                     "accepting" ) )
+        .Icon( BITMAPS::ps_router )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::routerSketchAutoroute( TOOL_ACTION_ARGS()
