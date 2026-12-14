@@ -712,8 +712,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                         if( entry.contains( "td_curve_segcount" ) )
                         {
-                            if( entry["td_curve_segcount"].get<int>() > 0 )
-                                td_prm->m_CurvedEdges = true;
+                            // 0 is straight; a default that curves must still load as saved
+                            td_prm->m_CurvedEdges = entry["td_curve_segcount"].get<int>() > 0;
                         }
 
                         if( entry.contains( "td_on_pad_in_zone" ) )
@@ -788,8 +788,8 @@ BOARD_DESIGN_SETTINGS::BOARD_DESIGN_SETTINGS( JSON_SETTINGS* aParent, const std:
 
                         if( entry.contains( "td_curve_segcount" ) )
                         {
-                            if( entry["td_curve_segcount"].get<int>() > 0 )
-                                td_prm->m_CurvedEdges = true;
+                            // 0 is straight; a default that curves must still load as saved
+                            td_prm->m_CurvedEdges = entry["td_curve_segcount"].get<int>() > 0;
                         }
 
                         if( entry.contains( "td_width_to_size_filter_ratio" ) )

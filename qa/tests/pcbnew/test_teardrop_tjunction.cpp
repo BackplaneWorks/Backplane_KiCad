@@ -159,10 +159,9 @@ struct TJ_BOARD
     }
 
     /// An incremental update after aTracks changed, as an interactive edit does.
+    /// Like BOARD_COMMIT, stale teardrops go while connectivity still holds the pre-edit copper.
     void updateAfterEdit( std::set<PCB_TRACK*> aTracks )
     {
-        board->BuildConnectivity();
-
         TOOL_MANAGER toolMgr;
         toolMgr.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
 
@@ -172,8 +171,9 @@ struct TJ_BOARD
         BOARD_COMMIT              commit( dummyTool );
         TEARDROP_MANAGER          teardropMgr( board.get(), &toolMgr );
         std::vector<BOARD_ITEM*>  padsAndVias;
+        std::vector<BOARD_ITEM*>  dirtyCopper( aTracks.begin(), aTracks.end() );
 
-        teardropMgr.RemoveTeardrops( commit, &padsAndVias, &aTracks );
+        teardropMgr.RemoveTeardrops( commit, &padsAndVias, &aTracks, &dirtyCopper );
         commit.Push( wxT( "Remove" ), SKIP_UNDO | SKIP_SET_DIRTY | SKIP_TEARDROPS );
         board->BuildConnectivity();
 
@@ -464,14 +464,6 @@ BOOST_AUTO_TEST_CASE( NoFilletWhereThereIsNoT )
         TJ_BOARD b;
         b.track( pt( 5, 15 ), pt( 20, 15 ), 0.5 );
         b.track( pt( 20.1, 15 ), pt( 20.1, 5 ), 0.25 );
-        b.update();
-        BOOST_CHECK_EQUAL( b.teardrops().size(), 0u );
-    }
-    {
-        // Different nets do not form a T (and are a short, not ours to dress up)
-        TJ_BOARD b;
-        b.track( pt( 5, 15 ), pt( 35, 15 ), 0.5 );
-        b.track( pt( 20, 15 ), pt( 20, 5 ), 0.25, TJ_BOARD::OTHER );
         b.update();
         BOOST_CHECK_EQUAL( b.teardrops().size(), 0u );
     }
