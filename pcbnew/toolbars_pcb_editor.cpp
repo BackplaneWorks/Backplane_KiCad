@@ -67,9 +67,105 @@
 #include <toolbars_pcb_editor.h>
 #include <settings/settings_manager.h>
 #include <eda_text.h>
+#include <unordered_map>
+#include <layer_pairs.h>
+#include <layer_pair_ux.h>
 #include <tools/pcb_control.h>
 #include <pcb_draw_panel_gal.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
+
+namespace
+{
+
+class LAYER_PAIR_QUICK_MENU : public ACTION_MENU
+{
+public:
+    explicit LAYER_PAIR_QUICK_MENU( TOOL_INTERACTIVE* aTool ) :
+            ACTION_MENU( false, aTool )
+    {
+    }
+
+protected:
+    ACTION_MENU* create() const override
+    {
+        return new LAYER_PAIR_QUICK_MENU( m_tool );
+    }
+
+    void update() override
+    {
+        Clear();
+        m_idToPair.clear();
+
+        PCB_EDIT_FRAME* frame = getToolManager()
+                ? dynamic_cast<PCB_EDIT_FRAME*>( getToolManager()->GetToolHolder() )
+                : nullptr;
+
+        if( !frame || !frame->GetBoard() || !frame->GetLayerPairSettings() )
+        {
+            Add( PCB_ACTIONS::selectLayerPair );
+            return;
+        }
+
+        BOARD*               board    = frame->GetBoard();
+        LAYER_PAIR_SETTINGS* settings = frame->GetLayerPairSettings();
+
+        const auto entries = LAYER_PAIR_UX::BuildQuickLayerPairs(
+                board->GetEnabledLayers().CuStack(), settings->GetLayerPairs(),
+                settings->GetCurrentLayerPair() );
+
+        bool addedPreset = false;
+        bool addedAutoSep = false;
+
+        for( const LAYER_PAIR_UX::QUICK_PAIR_ENTRY& entry : entries )
+        {
+            if( entry.m_IsPreset )
+            {
+                addedPreset = true;
+            }
+            else if( addedPreset && !addedAutoSep )
+            {
+                AppendSeparator();
+                addedAutoSep = true;
+            }
+
+            wxString label = LAYER_PAIR_UX::FormatQuickPairLabel(
+                    board->GetLayerName( entry.m_Top ),
+                    board->GetLayerName( entry.m_Bottom ),
+                    entry );
+
+            wxMenuItem* item = AppendCheckItem( wxID_ANY, label );
+            Check( item->GetId(), entry.m_IsActive );
+            m_idToPair[item->GetId()] = LAYER_PAIR{ entry.m_Top, entry.m_Bottom };
+        }
+
+        if( !entries.empty() )
+            AppendSeparator();
+
+        Add( PCB_ACTIONS::selectLayerPair, false, _( "Configure Layer Pairs..." ) );
+    }
+
+    OPT_TOOL_EVENT eventHandler( const wxMenuEvent& aEvent ) override
+    {
+        auto it = m_idToPair.find( aEvent.GetId() );
+
+        if( it != m_idToPair.end() )
+        {
+            PCB_EDIT_FRAME* frame = getToolManager()
+                    ? dynamic_cast<PCB_EDIT_FRAME*>( getToolManager()->GetToolHolder() )
+                    : nullptr;
+
+            if( frame && frame->GetLayerPairSettings() )
+                frame->GetLayerPairSettings()->SetCurrentLayerPair( it->second );
+        }
+
+        return OPT_TOOL_EVENT();
+    }
+
+private:
+    std::unordered_map<int, LAYER_PAIR> m_idToPair;
+};
+
+} // namespace
 
 /* Data to build the layer pair indicator button */
 static wxBitmapBundle LayerPairBitmap;
@@ -112,6 +208,24 @@ void PCB_EDIT_FRAME::PrepareLayerIndicator( bool aForceRebuild )
         {
             m_tbTopAux->SetToolBitmap( PCB_ACTIONS::selectLayerPair, LayerPairBitmap );
             m_tbTopAux->Refresh();
+        }
+    }
+
+    if( m_tbTopAux && GetBoard() )
+    {
+        PCB_LAYER_ID             topLayer = GetScreen()->m_Route_Layer_TOP;
+        PCB_LAYER_ID             botLayer = GetScreen()->m_Route_Layer_BOTTOM;
+        LAYER_PAIR_UX::SPAN_KIND spanKind = LAYER_PAIR_UX::ClassifyPairSpan(
+                topLayer, botLayer, GetBoard()->GetCopperLayerCount() );
+        wxString tip = LAYER_PAIR_UX::FormatLayerPairTooltip(
+                GetBoard()->GetLayerName( topLayer ),
+                GetBoard()->GetLayerName( botLayer ),
+                spanKind );
+
+        if( wxAuiToolBarItem* tbItem = m_tbTopAux->FindTool( PCB_ACTIONS::selectLayerPair.GetUIId() ) )
+        {
+            if( tbItem->GetShortHelp() != tip )
+                tbItem->SetShortHelp( tip );
         }
     }
 }
@@ -410,7 +524,13 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
 
         config.AppendSeparator()
               .AppendControl( ACTION_TOOLBAR_CONTROLS::layerSelector )
-              .AppendAction( PCB_ACTIONS::selectLayerPair );
+              .AppendAction( PCB_ACTIONS::selectLayerPair )
+              .WithContextMenu(
+                  []( TOOL_MANAGER* aMgr ) -> std::unique_ptr<ACTION_MENU>
+                  {
+                      PCB_SELECTION_TOOL* selTool = aMgr->GetTool<PCB_SELECTION_TOOL>();
+                      return std::make_unique<LAYER_PAIR_QUICK_MENU>( selTool );
+                  } );
 
         config.AppendSeparator()
               .AppendControl( ACTION_TOOLBAR_CONTROLS::gridSelect );
