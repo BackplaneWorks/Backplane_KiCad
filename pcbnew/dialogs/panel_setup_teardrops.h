@@ -23,6 +23,11 @@
 #include <widgets/unit_binder.h>
 #include <panel_setup_teardrops_base.h>
 
+#include <memory>
+
+class wxCheckBox;
+class wxSpinCtrlDouble;
+
 class PCB_EDIT_FRAME;
 class BOARD;
 class PAGED_DIALOG;
@@ -39,6 +44,10 @@ public:
     void ImportSettingsFrom( BOARD* aBoard );
 
 private:
+    /// The T-junction section, built here below the track-to-track one (the base panel is
+    /// generated, and this keeps it as its form describes).
+    void buildTJunctionSection( PCB_EDIT_FRAME* aFrame );
+
     BOARD_DESIGN_SETTINGS*  m_BrdSettings;
 
     UNIT_BINDER             m_teardropMaxLenRound;
@@ -47,6 +56,13 @@ private:
     UNIT_BINDER             m_teardropMaxWidthRect;
     UNIT_BINDER             m_teardropMaxLenT2T;
     UNIT_BINDER             m_teardropMaxWidthT2T;
+
+    wxSpinCtrlDouble*            m_spLenPercentTJ = nullptr;
+    wxSpinCtrlDouble*            m_spWidthPercentTJ = nullptr;
+    wxSpinCtrlDouble*            m_spStemPercentTJ = nullptr;
+    wxCheckBox*                  m_cbCurvedEdgesTJ = nullptr;
+    std::unique_ptr<UNIT_BINDER> m_teardropMaxLenTJ;
+    std::unique_ptr<UNIT_BINDER> m_teardropMaxWidthTJ;
 };
 
 

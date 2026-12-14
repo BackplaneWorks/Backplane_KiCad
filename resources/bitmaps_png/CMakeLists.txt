@@ -720,6 +720,7 @@ set( BMAPS_256
     teardrop_sizes
     teardrop_rect_sizes
     teardrop_track_sizes
+    teardrop_tjunction_sizes
     )
 
 # Tuning images (250x156 native size )
