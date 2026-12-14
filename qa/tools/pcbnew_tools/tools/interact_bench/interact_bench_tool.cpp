@@ -48,6 +48,7 @@
 #include <router/pns_item.h>
 #include <router/pns_itemset.h>
 #include <router/pns_kicad_iface.h>
+#include <router/pns_placement_algo.h>
 #include <router/pns_router.h>
 #include <router/pns_routing_settings.h>
 #include <router/pns_sizes_settings.h>
@@ -67,6 +68,12 @@ struct STAGE
 {
     std::string         name;
     std::vector<double> samples;
+
+    /// For the routing stages: how often the router did what was asked, which a time limit
+    /// that gives up early would otherwise pass off as speed.
+    int moveOk = -1;
+    int reachedCursor = -1;
+    int reachedTarget = -1;
 
     double Median() const
     {
@@ -368,6 +375,10 @@ static int interact_bench_main_func( int argc, char** argv )
                                                              : "pns_move_walkaround" );
                 int started = 0;
 
+                move.moveOk = 0;
+                move.reachedCursor = 0;
+                move.reachedTarget = 0;
+
                 router.Settings().SetMode( mode );
 
                 for( size_t j = 0; j < jobs.size(); j += stride )
@@ -375,8 +386,7 @@ static int interact_bench_main_func( int argc, char** argv )
                     VECTOR2I from = jobs[j].first->GetPosition();
                     VECTOR2I to = jobs[j].second->GetPosition();
 
-                    PNS::ITEM* startItem = nullptr;
-
+                    PNS::ITEM*    startItem = nullptr;
                     PNS::ITEM_SET hovered = router.QueryHoverItems( from );
 
                     for( PNS::ITEM* candidate : hovered.Items() )
@@ -400,16 +410,29 @@ static int interact_bench_main_func( int argc, char** argv )
                     {
                         VECTOR2I cursor( from.x + (int64_t) ( to.x - from.x ) * m / moves,
                                          from.y + (int64_t) ( to.y - from.y ) * m / moves );
+                        bool     ok = false;
 
                         move.samples.push_back(
-                                timeUs( [&]() { router.Move( cursor, nullptr ); } ) );
+                                timeUs( [&]() { ok = router.Move( cursor, nullptr ); } ) );
+
+                        bool atCursor = router.Placer()
+                                        && router.Placer()->CurrentEnd() == cursor;
+
+                        move.moveOk += ok ? 1 : 0;
+                        move.reachedCursor += atCursor ? 1 : 0;
+
+                        if( m == moves && atCursor )
+                            move.reachedTarget++;
                     }
 
                     router.StopRouting();
                 }
 
                 if( !json )
-                    std::cout << move.name << ": " << started << " connections" << std::endl;
+                    std::cout << move.name << ": " << started << " connections, "
+                              << move.moveOk << "/" << move.samples.size() << " moves ok, "
+                              << move.reachedCursor << " at the cursor, " << move.reachedTarget
+                              << " reached the far pad" << std::endl;
             }
         }
 
@@ -429,8 +452,15 @@ static int interact_bench_main_func( int argc, char** argv )
 
             std::cout << ( i ? "," : "" ) << "\"" << s.name << "\":{\"n\":" << s.samples.size()
                       << std::fixed << std::setprecision( 1 ) << ",\"median_us\":" << s.Median()
-                      << ",\"p95_us\":" << s.Percentile( 0.95 ) << ",\"max_us\":" << s.Worst()
-                      << "}";
+                      << ",\"p95_us\":" << s.Percentile( 0.95 ) << ",\"max_us\":" << s.Worst();
+
+            if( s.moveOk >= 0 )
+            {
+                std::cout << ",\"move_ok\":" << s.moveOk << ",\"at_cursor\":" << s.reachedCursor
+                          << ",\"reached_target\":" << s.reachedTarget;
+            }
+
+            std::cout << "}";
         }
 
         std::cout << "}}" << std::endl;

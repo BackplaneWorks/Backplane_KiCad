@@ -45,6 +45,15 @@ def main():
         if pct > args.fail_over and max(va, vb) >= 50:
             worse.append(name)
 
+    for name, sa in a["stages"].items():
+        sb = b["stages"].get(name, {})
+        if "move_ok" in sa or "move_ok" in sb:
+            q = lambda d: "/".join(str(d.get(k, "-")) for k in ("move_ok", "at_cursor", "reached_target"))
+            print(f"{name:<22}ok/at-cursor/reached-pad of {sa.get('n')}: {q(sa)} -> {q(sb)}")
+            # Fewer heads following the cursor is a loss whatever the timing says
+            if "at_cursor" in sa and "at_cursor" in sb and sb["at_cursor"] < sa["at_cursor"] * 0.97:
+                worse.append(name + " (quality)")
+
     if worse:
         print("SLOWER: " + ", ".join(worse))
         return 1
