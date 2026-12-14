@@ -67,6 +67,7 @@
 #include <drc/drc_profile.h>
 #include <math/util.h>      // for KiROUND
 #include "zone_filler.h"
+#include "zone_fill_grid.h"
 #include "project.h"
 #include "project/project_local_settings.h"
 #include "pcb_barcode.h"
@@ -231,9 +232,7 @@ static bool applyTiled( SHAPE_POLY_SET& aPolys, int aReach,
     ParallelForIdle( nx * ny,
             [&]( int aIdx )
             {
-                BOX2I core( VECTOR2I( bbox.GetX() + ( aIdx % nx ) * tile,
-                                      bbox.GetY() + ( aIdx / nx ) * tile ),
-                            VECTOR2I( tile, tile ) );
+                BOX2I core = ZONE_FILL_GRID::Core( bbox, nx, tile, aIdx );
                 BOX2I reach = core.GetInflated( aReach );
 
                 SHAPE_POLY_SET polys = clipper.Clip( reach );
@@ -3700,8 +3699,7 @@ struct ZONE_FILLER::TILED_FILL
 
     BOX2I Core( int aIdx ) const
     {
-        return BOX2I( VECTOR2I( bbox.GetX() + ( aIdx % nx ) * tile, bbox.GetY() + ( aIdx / nx ) * tile ),
-                      VECTOR2I( tile, tile ) );
+        return ZONE_FILL_GRID::Core( bbox, nx, tile, aIdx );
     }
 
     /// Calls \a aFunc for the tiles that \a aBox comes within \a aMargin of
