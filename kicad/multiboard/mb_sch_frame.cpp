@@ -25,8 +25,10 @@
 #include <multiboard/mb_eco.h>
 
 #include <wx/button.h>
+#include <wx/choice.h>
 #include <wx/choicdlg.h>
 #include <wx/dcbuffer.h>
+#include <wx/dialog.h>
 #include <wx/filedlg.h>
 #include <wx/graphics.h>
 #include <wx/listctrl.h>
@@ -822,24 +824,139 @@ void MB_SCH_FRAME::OnAddConnection( wxCommandEvent& )
         return;
     }
 
-    const auto& m0 = m_schematic.modules[0];
-    const auto& m1 = m_schematic.modules[1];
-    if( m0.entries.empty() || m1.entries.empty() )
+    wxDialog dlg( this, wxID_ANY, _( "Add Multi-Board Connection" ), wxDefaultPosition,
+                  wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER );
+    auto* root = new wxBoxSizer( wxVERTICAL );
+    auto* grid = new wxFlexGridSizer( 2, 8, 10 );
+    grid->AddGrowableCol( 1, 1 );
+
+    auto* fromModChoice = new wxChoice( &dlg, wxID_ANY );
+    auto* fromEntryChoice = new wxChoice( &dlg, wxID_ANY );
+    auto* toModChoice = new wxChoice( &dlg, wxID_ANY );
+    auto* toEntryChoice = new wxChoice( &dlg, wxID_ANY );
+    auto* typeChoice = new wxChoice( &dlg, wxID_ANY );
+    auto* labelCtrl = new wxTextCtrl( &dlg, wxID_ANY );
+
+    int defaultFrom = 0;
+    for( size_t i = 0; i < m_schematic.modules.size(); ++i )
     {
-        wxMessageBox( _( "Both modules must have at least one discovered connector entry." ),
+        const auto& m = m_schematic.modules[i];
+        const wxString label = wxString::FromUTF8( m.id + " — " + m.name );
+        fromModChoice->Append( label );
+        toModChoice->Append( label );
+        if( m.id == m_selectedModuleId )
+            defaultFrom = static_cast<int>( i );
+    }
+    const int defaultTo = ( defaultFrom == 0 ) ? 1 : 0;
+    fromModChoice->SetSelection( defaultFrom );
+    toModChoice->SetSelection( defaultTo );
+
+    typeChoice->Append( _( "Direct (Board-to-Board)" ) );
+    typeChoice->Append( _( "Wire" ) );
+    typeChoice->Append( _( "Cable" ) );
+    typeChoice->Append( _( "Harness" ) );
+    typeChoice->SetSelection( 0 );
+
+    auto populateEntries = [&]( wxChoice* aModChoice, wxChoice* aEntryChoice )
+    {
+        aEntryChoice->Clear();
+        const int sel = aModChoice->GetSelection();
+        if( sel < 0 || static_cast<size_t>( sel ) >= m_schematic.modules.size() )
+            return;
+        for( const auto& entry : m_schematic.modules[sel].entries )
+        {
+            aEntryChoice->Append( wxString::Format( "%s (%zu pins)",
+                                                    wxString::FromUTF8( entry.reference ),
+                                                    entry.pins.size() ) );
+        }
+        if( aEntryChoice->GetCount() > 0 )
+            aEntryChoice->SetSelection( 0 );
+    };
+
+    populateEntries( fromModChoice, fromEntryChoice );
+    populateEntries( toModChoice, toEntryChoice );
+
+    fromModChoice->Bind( wxEVT_CHOICE, [&]( wxCommandEvent& )
+                         { populateEntries( fromModChoice, fromEntryChoice ); } );
+    toModChoice->Bind( wxEVT_CHOICE, [&]( wxCommandEvent& )
+                       { populateEntries( toModChoice, toEntryChoice ); } );
+
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "From Board:" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( fromModChoice, 1, wxEXPAND );
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "From Connector:" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( fromEntryChoice, 1, wxEXPAND );
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "To Board:" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( toModChoice, 1, wxEXPAND );
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "To Connector:" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( toEntryChoice, 1, wxEXPAND );
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "Connection Type:" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( typeChoice, 1, wxEXPAND );
+    grid->Add( new wxStaticText( &dlg, wxID_ANY, _( "Label (optional):" ) ), 0, wxALIGN_CENTER_VERTICAL );
+    grid->Add( labelCtrl, 1, wxEXPAND );
+
+    root->Add( grid, 1, wxEXPAND | wxALL, 12 );
+    root->Add( dlg.CreateStdDialogButtonSizer( wxOK | wxCANCEL ), 0,
+               wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10 );
+    dlg.SetSizerAndFit( root );
+    dlg.SetMinSize( wxSize( 440, dlg.GetSize().GetHeight() ) );
+    dlg.CentreOnParent();
+
+    if( dlg.ShowModal() != wxID_OK )
+        return;
+
+    const int fmIdx = fromModChoice->GetSelection();
+    const int tmIdx = toModChoice->GetSelection();
+    const int feIdx = fromEntryChoice->GetSelection();
+    const int teIdx = toEntryChoice->GetSelection();
+
+    if( fmIdx < 0 || tmIdx < 0 || feIdx < 0 || teIdx < 0 )
+    {
+        wxMessageBox( _( "Both selected modules must have at least one discovered connector entry." ),
                       _( "Add Connection" ), wxOK | wxICON_WARNING, this );
         return;
     }
 
+    const auto& m0 = m_schematic.modules[fmIdx];
+    const auto& m1 = m_schematic.modules[tmIdx];
+    const auto& e0 = m0.entries[feIdx];
+    const auto& e1 = m1.entries[teIdx];
+
+    if( m0.id == m1.id && e0.reference == e1.reference )
+    {
+        wxMessageBox( _( "Cannot connect a connector to itself." ),
+                      _( "Add Connection" ), wxOK | wxICON_WARNING, this );
+        return;
+    }
+
+    size_t nextNum = m_schematic.connections.size() + 1;
+    std::string newId;
+    while( true )
+    {
+        newId = "CONN_" + std::to_string( nextNum++ );
+        const bool exists = std::any_of( m_schematic.connections.begin(),
+                                         m_schematic.connections.end(),
+                                         [&]( const MB_CONNECTION& c ) { return c.id == newId; } );
+        if( !exists )
+            break;
+    }
+
     MB_CONNECTION conn;
-    conn.id = "CONN_" + std::to_string( m_schematic.connections.size() + 1 );
-    conn.label = m0.entries[0].reference + "_TO_" + m1.entries[0].reference;
-    conn.type = CONN_TYPE::DIRECT;
+    conn.id = newId;
+    const std::string customLabel = labelCtrl->GetValue().Trim().Trim( false ).ToStdString();
+    conn.label = customLabel.empty() ? ( e0.reference + "_TO_" + e1.reference ) : customLabel;
+    switch( typeChoice->GetSelection() )
+    {
+    case 1: conn.type = CONN_TYPE::WIRE; break;
+    case 2: conn.type = CONN_TYPE::CABLE; break;
+    case 3: conn.type = CONN_TYPE::HARNESS; break;
+    default: conn.type = CONN_TYPE::DIRECT; break;
+    }
     conn.from_module = m0.id;
-    conn.from_entry = m0.entries[0].reference;
+    conn.from_entry = e0.reference;
     conn.to_module = m1.id;
-    conn.to_entry = m1.entries[0].reference;
-    conn.pin_mappings = AutoMapEntryPins( m0.entries[0], m1.entries[0] );
+    conn.to_entry = e1.reference;
+    conn.pin_mappings = AutoMapEntryPins( e0, e1 );
+    m_selectedConnId = conn.id;
     m_schematic.connections.push_back( std::move( conn ) );
     RefreshAll();
 }

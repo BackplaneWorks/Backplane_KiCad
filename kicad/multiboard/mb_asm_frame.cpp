@@ -1077,6 +1077,12 @@ void MB_ASM_FRAME::PopulateLists()
                                                inst.transform.rotation_deg[2] ) );
     }
 
+    if( m_selectedInst >= 0 && m_selectedInst < m_instList->GetItemCount() )
+    {
+        m_instList->SetItemState( m_selectedInst, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                  wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED );
+    }
+
     m_mateList->DeleteAllItems();
     for( size_t i = 0; i < m_assembly.mates.size(); ++i )
     {
@@ -1085,6 +1091,12 @@ void MB_ASM_FRAME::PopulateLists()
         m_mateList->SetItem( r, 1, wxString::FromUTF8( m.from_instance + ":" + m.from_connector ) );
         m_mateList->SetItem( r, 2, wxString::FromUTF8( m.to_instance + ":" + m.to_connector ) );
         m_mateList->SetItem( r, 3, wxString::Format( "%.2f mm", m.standoff_mm ) );
+    }
+
+    if( m_selectedMate >= 0 && m_selectedMate < m_mateList->GetItemCount() )
+    {
+        m_mateList->SetItemState( m_selectedMate, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                  wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED );
     }
 
     m_collisionList->DeleteAllItems();
@@ -1160,7 +1172,27 @@ void MB_ASM_FRAME::OnApplyTransform( wxCommandEvent& )
     inst.transform.rotation_deg = { m_rx->GetValue(), m_ry->GetValue(), m_rz->GetValue() };
     m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
     PopulateLists();
-    m_viewport->Refresh();
+
+    if( m_collisions.empty() )
+    {
+        m_collisionBanner->SetLabel( _( "PASS: 0 OCCT 3D collisions (mated connectors engaged)" ) );
+        m_collisionBanner->SetForegroundColour( wxColour( 74, 222, 128 ) );
+    }
+    else
+    {
+        m_collisionBanner->SetLabel( wxString::Format(
+                _( "INTERFERENCE: %zu OCCT 3D collision(s) detected!" ), m_collisions.size() ) );
+        m_collisionBanner->SetForegroundColour( wxColour( 248, 113, 113 ) );
+    }
+
+    SetStatusText( wxString::Format( _( "Boards: %zu  |  Mates: %zu  |  OCCT Collisions: %zu" ),
+                                     m_assembly.instances.size(), m_assembly.mates.size(),
+                                     m_collisions.size() ),
+                   0 );
+    SetStatusText( wxString::Format( _( "Updated transform for %s" ), wxString::FromUTF8( inst.id ) ), 1 );
+
+    if( m_viewport )
+        m_viewport->Refresh();
 }
 
 void MB_ASM_FRAME::OnApplyMate( wxCommandEvent& )
