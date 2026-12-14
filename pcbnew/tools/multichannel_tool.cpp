@@ -3175,8 +3175,6 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
     refPoly.AddOutline( aRefArea->m_zone->Outline()->COutline( 0 ) );
     refPoly.CacheTriangulation();
 
-    std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
-
     // Group placement targets let RepeatLayout() reuse the existing target group, and m_groupItems
     // flat-groups every copy into one rule-area group. Reconstructing source groups here in either
     // case strands their members and leaves empty phantom clones behind (issue 22316).
@@ -3298,24 +3296,21 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
         const bool    channelScope = aRefArea->m_fromSelection || linkedChannelGroup( board(), aTargetArea );
         std::set<int> targetChannelNets;
 
-        for( int net : targetGroupNets )
+        if( channelScope && aTargetArea->m_group && !targetGroupNets.empty() )
         {
-            if( !channelScope )
+            // GetNetItems walks the entire connectivity graph per net. Collect unique
+            // footprint owners in one pass, including pads outside the target area.
+            auto owners = buildNetOwners( board() );
+
+            for( int net : targetGroupNets )
             {
-                targetChannelNets.insert( net );
-                continue;
+                if( net > 0 && isChannelNet( owners[net], aTargetArea->m_components ) )
+                    targetChannelNets.insert( net );
             }
-
-            std::vector<FOOTPRINT*> owners;
-
-            for( BOARD_CONNECTED_ITEM* pad : connectivity->GetNetItems( net, { PCB_PAD_T } ) )
-            {
-                if( std::ranges::find( owners, pad->GetParentFootprint() ) == owners.end() )
-                    owners.push_back( pad->GetParentFootprint() );
-            }
-
-            if( isChannelNet( owners, aTargetArea->m_components ) )
-                targetChannelNets.insert( net );
+        }
+        else if( !channelScope )
+        {
+            targetChannelNets = std::move( targetGroupNets );
         }
 
         for( BOARD_CONNECTED_ITEM* item : targetRouting )
@@ -3789,20 +3784,23 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
             // Copy 3D model settings
             targetFP->Models() = refFP->Models();
 
-            std::set<PAD*> consumedPads;
+            // Preserve first-unused matching for duplicate and unnumbered pads.
+            std::unordered_map<wxString, std::vector<PAD*>> padsByNumber;
+
+            for( PAD* pad : targetFP->Pads() )
+                padsByNumber[pad->GetNumber()].push_back( pad );
+
+            for( auto& [number, pads] : padsByNumber )
+                std::ranges::reverse( pads );
 
             for( PAD* refPad : refFP->Pads() )
             {
-                for( PAD* targetPad : targetFP->Pads() )
-                {
-                    if( consumedPads.contains( targetPad ) || targetPad->GetNumber() != refPad->GetNumber() )
-                    {
-                        continue;
-                    }
+                auto& pads = padsByNumber[refPad->GetNumber()];
 
-                    consumedPads.insert( targetPad );
-                    targetPad->ImportSettingsFrom( *refPad );
-                    break;
+                if( !pads.empty() )
+                {
+                    pads.back()->ImportSettingsFrom( *refPad );
+                    pads.pop_back();
                 }
             }
 
@@ -4196,6 +4194,15 @@ bool MULTICHANNEL_TOOL::resolveConnectionTopology( RULE_AREA* aRefArea, RULE_ARE
 bool MULTICHANNEL_TOOL::pruneExistingGroups( COMMIT& aCommit,
                                              const std::unordered_set<BOARD_ITEM*>& aItemsToRemove )
 {
+    if( aItemsToRemove.empty() )
+        return false;
+
+    std::unordered_set<KIID> removed;
+    removed.reserve( aItemsToRemove.size() );
+
+    for( BOARD_ITEM* item : aItemsToRemove )
+        removed.insert( item->m_Uuid );
+
     // Note: groups are only collections, not "real" hierarchy.  A group's members are still parented
     // by the board (and therefore nested groups are still in the board's list of groups).
     for( PCB_GROUP* group : board()->Groups() )
@@ -4204,11 +4211,8 @@ bool MULTICHANNEL_TOOL::pruneExistingGroups( COMMIT& aCommit,
 
         for( EDA_ITEM* refItem : group->GetItems() )
         {
-            for( BOARD_ITEM* testItem : aItemsToRemove )
-            {
-                if( refItem->m_Uuid == testItem->m_Uuid )
-                    pruneList.push_back( refItem );
-            }
+            if( removed.contains( refItem->m_Uuid ) )
+                pruneList.push_back( refItem );
         }
 
         if( !pruneList.empty() )
