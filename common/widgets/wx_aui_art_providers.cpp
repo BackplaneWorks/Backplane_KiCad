@@ -134,31 +134,34 @@ void WX_AUI_TOOLBAR_ART::DrawButton( wxDC& aDc, wxWindow* aWindow, const wxAuiTo
 
     if( !( aItem.GetState() & wxAUI_BUTTON_STATE_DISABLED ) )
     {
-        if( aItem.GetState() & wxAUI_BUTTON_STATE_PRESSED )
+        const wxColour faceBg = wxSystemSettings::GetColour( wxSYS_COLOUR_BTNFACE );
+        const bool     isPressed = ( aItem.GetState() & wxAUI_BUTTON_STATE_PRESSED ) != 0;
+        const bool     isHover   = ( ( aItem.GetState() & wxAUI_BUTTON_STATE_HOVER ) != 0 )
+                                   || aItem.IsSticky();
+        const bool     isChecked = ( aItem.GetState() & wxAUI_BUTTON_STATE_CHECKED ) != 0;
+
+        if( isPressed )
         {
             aDc.SetPen( wxPen( m_highlightColour ) );
-            aDc.SetBrush( wxBrush( m_highlightColour.ChangeLightness( isThemeDark ? 20 : 150 ) ) );
+            aDc.SetBrush( wxBrush( m_highlightColour.ChangeLightness( isThemeDark ? 32 : 145 ) ) );
             aDc.DrawRectangle( aRect );
         }
-        else if( ( aItem.GetState() & wxAUI_BUTTON_STATE_HOVER ) || aItem.IsSticky() )
+        else if( isChecked )
         {
+            // Distinct crisp accent fill for active/checked tools, slightly brighter on hover
             aDc.SetPen( wxPen( m_highlightColour ) );
-            aDc.SetBrush( wxBrush( m_highlightColour.ChangeLightness( isThemeDark ? 40 : 170 ) ) );
-
-            // draw an even lighter background for checked item hovers (since
-            // the hover background is the same color as the check background)
-            if( aItem.GetState() & wxAUI_BUTTON_STATE_CHECKED )
-                aDc.SetBrush(
-                        wxBrush( m_highlightColour.ChangeLightness( isThemeDark ? 50 : 180 ) ) );
-
+            const int lightness = isHover ? ( isThemeDark ? 52 : 178 )
+                                          : ( isThemeDark ? 42 : 168 );
+            aDc.SetBrush( wxBrush( m_highlightColour.ChangeLightness( lightness ) ) );
             aDc.DrawRectangle( aRect );
         }
-        else if( aItem.GetState() & wxAUI_BUTTON_STATE_CHECKED )
+        else if( isHover )
         {
-            // it's important to put this code in an else statement after the
-            // hover, otherwise hovers won't draw properly for checked items
-            aDc.SetPen( wxPen( m_highlightColour ) );
-            aDc.SetBrush( wxBrush( m_highlightColour.ChangeLightness( isThemeDark ? 40 : 170 ) ) );
+            // Subtle neutral hover surface so active tools stay visually dominant
+            const wxColour hoverBg     = faceBg.ChangeLightness( isThemeDark ? 122 : 91 );
+            const wxColour hoverBorder = faceBg.ChangeLightness( isThemeDark ? 150 : 75 );
+            aDc.SetPen( wxPen( hoverBorder ) );
+            aDc.SetBrush( wxBrush( hoverBg ) );
             aDc.DrawRectangle( aRect );
         }
     }
@@ -315,10 +318,22 @@ WX_AUI_DOCK_ART::WX_AUI_DOCK_ART() :
     m_captionSize = ( wxNORMAL_FONT->GetPointSize() * 7 ) / 4 + 6;
 #endif
 
-    SetColour( wxAUI_DOCKART_ACTIVE_CAPTION_TEXT_COLOUR,
-               wxSystemSettings::GetColour( wxSYS_COLOUR_BTNTEXT ) );
+    const bool     isThemeDark = KIPLATFORM::UI::IsDarkTheme();
+    const wxColour btnFace     = wxSystemSettings::GetColour( wxSYS_COLOUR_BTNFACE );
+    const wxColour btnText     = wxSystemSettings::GetColour( wxSYS_COLOUR_BTNTEXT );
+    const wxColour grayText    = wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+
+    // Crisp visual hierarchy: active docked pane gets elevated caption surface & full-contrast text;
+    // inactive panes stay calm and recede into the chrome.
+    SetColour( wxAUI_DOCKART_ACTIVE_CAPTION_COLOUR,
+               btnFace.ChangeLightness( isThemeDark ? 124 : 92 ) );
+    SetColour( wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,
+               btnFace.ChangeLightness( isThemeDark ? 104 : 97 ) );
+    SetColour( wxAUI_DOCKART_ACTIVE_CAPTION_TEXT_COLOUR, btnText );
     SetColour( wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR,
-               wxSystemSettings::GetColour( wxSYS_COLOUR_BTNTEXT ) );
+               wxColour( ( btnText.Red() * 2 + grayText.Red() ) / 3,
+                         ( btnText.Green() * 2 + grayText.Green() ) / 3,
+                         ( btnText.Blue() * 2 + grayText.Blue() ) / 3 ) );
 
     // Turn off the ridiculous looking gradient
     m_gradientType = wxAUI_GRADIENT_NONE;
