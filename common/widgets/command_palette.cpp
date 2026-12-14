@@ -410,7 +410,8 @@ COMMAND_PALETTE::COMMAND_PALETTE( EDA_BASE_FRAME* aParent ) :
         m_search( nullptr ),
         m_list( nullptr ),
         m_status( nullptr ),
-        m_closing( false )
+        m_closing( false ),
+        m_wasActive( false )
 {
     std::vector<COMMAND_PALETTE_ENTRY> entries = CollectCommands( aParent->GetToolManager() );
 
@@ -684,8 +685,15 @@ void COMMAND_PALETTE::onActivate( wxActivateEvent& aEvent )
 {
     aEvent.Skip();
 
-    // Clicking anywhere else puts the palette away
-    if( !aEvent.GetActive() && IsModal() )
+    if( aEvent.GetActive() )
+    {
+        m_wasActive = true;
+        return;
+    }
+
+    // Clicking anywhere else puts the palette away.  Some window managers deactivate a dialog
+    // once while it is being shown, before it was ever active: that is not the person leaving.
+    if( m_wasActive && IsModal() )
         CallAfter( &COMMAND_PALETTE::dismiss );
 }
 
