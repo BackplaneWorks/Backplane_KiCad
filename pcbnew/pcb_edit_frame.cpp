@@ -1547,6 +1547,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::routerShoveMode,      CHECK( isShoveMode ) );
     mgr->SetConditions( PCB_ACTIONS::routerWalkaroundMode, CHECK( isWalkaroundMode ) );
 
+    auto isOrthogonalPadEntry =
+            [this]( const SELECTION& )
+            {
+                ROUTER_TOOL* tool = m_toolManager->GetTool<ROUTER_TOOL>();
+                return tool && tool->GetOrthogonalPadEntry();
+            };
+
+    mgr->SetConditions( PCB_ACTIONS::routerOrthogonalPadEntry, CHECK( isOrthogonalPadEntry ) );
+
     auto isAutoTrackWidth =
             [this]( const SELECTION& )
             {

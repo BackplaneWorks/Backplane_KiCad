@@ -3379,6 +3379,14 @@ TOOL_ACTION PCB_ACTIONS::cycleRouterMode( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Cycle Router Mode" ) )
         .Tooltip( _( "Cycle router to the next mode" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::routerOrthogonalPadEntry( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.OrthogonalPadEntry" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Orthogonal Pad Entry/Exit" ) )
+        .Tooltip( _( "Make tracks leave and enter pads straight along the pad's own axes, "
+                     "bending only once clear of the pad" ) )
+        .Flags( AF_NONE ) );
+
 TOOL_ACTION PCB_ACTIONS::selectLayerPair( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SelectLayerPair" )
         .Scope( AS_GLOBAL )
