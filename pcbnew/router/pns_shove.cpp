@@ -211,6 +211,7 @@ SHOVE::SHOVE( NODE* aWorld, ROUTER* aRouter ) :
     m_restrictSpringbackTagId = 0;
     m_springbackDoNotTouchNode = nullptr;
     m_defaultPolicy = SHP_SHOVE;
+    m_hasIgnoredRootLine = false;
 }
 
 
@@ -1653,11 +1654,13 @@ SHOVE::SHOVE_STATUS SHOVE::shoveIteration( int aIter )
              iface->GetNetName( currentLine.Net() ),
              currentLine.EndsWithVia() ? 1 : 0 ) );
 
-    for( ITEM::PnsKind search_order : { ITEM::SOLID_T, ITEM::VIA_T, ITEM::SEGMENT_T, ITEM::HOLE_T } )
+    COLLISION_SEARCH_OPTIONS opts;
+    opts.m_overrideClearance = m_overrideClearance;
+
+    // Only install the per-candidate filter lambda when a custom filter or SHP_IGNORE policy
+    // is actually active; otherwise skip thousands of std::function calls + hash lookups.
+    if( m_collisionFilter || ( m_defaultPolicy & SHP_IGNORE ) || m_hasIgnoredRootLine )
     {
-        COLLISION_SEARCH_OPTIONS opts;
-        opts.m_kindMask = search_order;
-        opts.m_overrideClearance = m_overrideClearance;
         opts.m_filter = [ this ] ( const ITEM* item, const ITEM* aRefItem ) -> bool
         {
             bool rv = true;
@@ -1684,20 +1687,19 @@ SHOVE::SHOVE_STATUS SHOVE::shoveIteration( int aIter )
 
             return rv;
         };
+    }
 
-        nearest = m_currentNode->NearestObstacle( &currentLine, opts );
+    // Query all 4 obstacle kinds in a single R-tree pass, then resolve nearest by priority.
+    nearest = m_currentNode->NearestObstacleByPriority(
+            &currentLine, opts, { ITEM::SOLID_T, ITEM::VIA_T, ITEM::SEGMENT_T, ITEM::HOLE_T } );
 
-         if( nearest )
-         {
-            PNS_DBG( Dbg(), AddShape, nearest->m_item->Shape( currentLine.Layer() ), YELLOW, 10000,
-            wxString::Format( "nearest %p %s rank %d",
-                                                        nearest->m_item,
-                                                        nearest->m_item->KindStr(),
-                                                        nearest->m_item->Rank() ) );
-         }
-
-         if( nearest )
-            break;
+    if( nearest )
+    {
+        PNS_DBG( Dbg(), AddShape, nearest->m_item->Shape( currentLine.Layer() ), YELLOW, 10000,
+                 wxString::Format( "nearest %p %s rank %d",
+                                   nearest->m_item,
+                                   nearest->m_item->KindStr(),
+                                   nearest->m_item->Rank() ) );
     }
 
     if( !nearest )
@@ -2249,12 +2251,18 @@ void SHOVE::SetShovePolicy( const LINKED_ITEM* aItem, int aPolicy )
 {
     auto rl = touchRootLine( aItem );
     rl->policy = aPolicy;
+
+    if( aPolicy & SHP_IGNORE )
+        m_hasIgnoredRootLine = true;
 }
 
 void SHOVE::SetShovePolicy( const LINE& aLine, int aPolicy )
 {
     auto rl = touchRootLine( aLine );
     rl->policy = aPolicy;
+
+    if( aPolicy & SHP_IGNORE )
+        m_hasIgnoredRootLine = true;
 }
 
 
@@ -2530,6 +2538,9 @@ SHOVE::SHOVE_STATUS SHOVE::Run()
             headRoot->isHead = true;
             headRoot->rootLine = std::make_unique<PNS::LINE>( *headLineEntry.origHead );
             headRoot->policy = headLineEntry.policy;
+
+            if( headLineEntry.policy & SHP_IGNORE )
+                m_hasIgnoredRootLine = true;
             if( head.EndsWithVia() )
             {
                 m_rootLineHistory[ headLineEntry.origHead->Via().Uid() ] = headRoot;

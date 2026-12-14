@@ -320,8 +320,7 @@ int NODE::QueryColliding( const ITEM* aItem, NODE::OBSTACLES& aObstacles,
 NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
                                           const COLLISION_SEARCH_OPTIONS& aOpts )
 {
-    DIRECTION_45::CORNER_MODE cornerMode = ROUTER::GetInstance()->Settings().GetCornerMode();
-    OBSTACLES                 obstacleSet;
+    OBSTACLES obstacleSet;
 
     for( int i = 0; i < aLine->CLine().SegmentCount(); i++ )
     {
@@ -335,6 +334,69 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
 
     if( aLine->EndsWithVia() )
         QueryColliding( &aLine->Via(), obstacleSet, aOpts );
+
+    if( obstacleSet.empty() )
+        return OPT_OBSTACLE();
+
+    return nearestObstacleFromSet( aLine, obstacleSet, aOpts );
+}
+
+
+NODE::OPT_OBSTACLE NODE::NearestObstacleByPriority( const LINE* aLine,
+                                                    const COLLISION_SEARCH_OPTIONS& aOpts,
+                                                    std::initializer_list<ITEM::PnsKind> aPriorityOrder )
+{
+    int combinedMask = 0;
+
+    for( ITEM::PnsKind kind : aPriorityOrder )
+        combinedMask |= kind;
+
+    if( combinedMask == 0 )
+        return OPT_OBSTACLE();
+
+    COLLISION_SEARCH_OPTIONS queryOpts = aOpts;
+    queryOpts.m_kindMask = combinedMask;
+
+    OBSTACLES allObstacles;
+
+    for( int i = 0; i < aLine->CLine().SegmentCount(); i++ )
+    {
+        const SEGMENT s( *aLine, aLine->CLine().CSegment( i ) );
+        QueryColliding( &s, allObstacles, queryOpts );
+    }
+
+    if( aLine->EndsWithVia() )
+        QueryColliding( &aLine->Via(), allObstacles, queryOpts );
+
+    if( allObstacles.empty() )
+        return OPT_OBSTACLE();
+
+    for( ITEM::PnsKind kind : aPriorityOrder )
+    {
+        OBSTACLES bucket;
+
+        for( const OBSTACLE& obs : allObstacles )
+        {
+            if( obs.m_item && obs.m_item->OfKind( kind ) )
+                bucket.insert( obs );
+        }
+
+        if( !bucket.empty() )
+        {
+            queryOpts.m_kindMask = kind;
+            return nearestObstacleFromSet( aLine, bucket, queryOpts );
+        }
+    }
+
+    return OPT_OBSTACLE();
+}
+
+
+NODE::OPT_OBSTACLE NODE::nearestObstacleFromSet( const LINE* aLine,
+                                                 const OBSTACLES& obstacleSet,
+                                                 const COLLISION_SEARCH_OPTIONS& aOpts )
+{
+    DIRECTION_45::CORNER_MODE cornerMode = ROUTER::GetInstance()->Settings().GetCornerMode();
 
     if( obstacleSet.empty() )
         return OPT_OBSTACLE();

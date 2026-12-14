@@ -128,6 +128,8 @@ bool WALKAROUND::singleStep()
 {
     TOPOLOGY topo( m_world );
     TOPOLOGY::CLUSTER pendingClusters[MaxWalkPolicies];
+    const ITEM*       clusterSeed[MaxWalkPolicies] = {};
+    int               clusterMargins[MaxWalkPolicies] = {};
     COLLISION_SEARCH_OPTIONS opts;
 
     opts.m_overrideClearance = m_overrideClearance;
@@ -159,7 +161,26 @@ bool WALKAROUND::singleStep()
 
         int clusterMargin = 2 * obstacle->m_clearance + line.Width() ;
 
-        if( m_useClustering )
+        // Reuse an already-assembled cluster when multiple walkaround policies hit the same
+        // obstacle with the same cluster margin in the same step.
+        int reusedFrom = -1;
+
+        for( int j = 0; j < i; ++j )
+        {
+            if( clusterSeed[j] == obstacle->m_item && clusterMargins[j] == clusterMargin )
+            {
+                reusedFrom = j;
+                break;
+            }
+        }
+
+        if( reusedFrom >= 0 )
+        {
+            pendingClusters[i] = pendingClusters[reusedFrom];
+            clusterSeed[i] = obstacle->m_item;
+            clusterMargins[i] = clusterMargin;
+        }
+        else if( m_useClustering )
         {
             // In dense pad fields the margin joins whole BGAs into one cluster, and walking its
             // thousands of hulls on every step freezes routing. Rule clearance keeps them local
@@ -196,11 +217,16 @@ bool WALKAROUND::singleStep()
                 pendingClusters[ i ] = topo.AssembleCluster( obstacle->m_item, line.Layer(), 0.0, line.Net(),
                                                              RuleClearanceOverride );
             }
+
+            clusterSeed[i] = obstacle->m_item;
+            clusterMargins[i] = clusterMargin;
         }
         else
         {
             pendingClusters[ i ].m_key = nullptr;
             pendingClusters[ i ].m_items = { obstacle->m_item };
+            clusterSeed[i] = obstacle->m_item;
+            clusterMargins[i] = clusterMargin;
         }
 
         PNS_DBG( Dbg(), AddItem, obstacle->m_item, BLUE, 10000, wxString::Format( "col-item owner-depth %d cl-items=%d cl-margin=%d", static_cast<const NODE*>( obstacle->m_item->Owner() )->Depth(), (int) pendingClusters[i].m_items.size(), clusterMargin ) );
@@ -238,30 +264,28 @@ bool WALKAROUND::singleStep()
             const SHAPE_LINE_CHAIN& cachedHull = m_world->GetRuleResolver()->HullCache(
                     clItem, clearance, aLine.Width(), aLine.Layer() );
 
-            SHAPE_LINE_CHAIN hull;
+            SHAPE_LINE_CHAIN        simplifiedHull;
+            const SHAPE_LINE_CHAIN* hullPtr = &cachedHull;
 
             if( cornerMode == DIRECTION_45::MITERED_90 || cornerMode == DIRECTION_45::ROUNDED_90 )
             {
                 BOX2I bbox = cachedHull.BBox();
-                hull.Append( bbox.GetLeft(),  bbox.GetTop()    );
-                hull.Append( bbox.GetRight(), bbox.GetTop()    );
-                hull.Append( bbox.GetRight(), bbox.GetBottom() );
-                hull.Append( bbox.GetLeft(),  bbox.GetBottom() );
-                hull.SetClosed( true );
-            }
-            else
-            {
-                hull = cachedHull;
+                simplifiedHull.Append( bbox.GetLeft(),  bbox.GetTop()    );
+                simplifiedHull.Append( bbox.GetRight(), bbox.GetTop()    );
+                simplifiedHull.Append( bbox.GetRight(), bbox.GetBottom() );
+                simplifiedHull.Append( bbox.GetLeft(),  bbox.GetBottom() );
+                simplifiedHull.SetClosed( true );
+                hullPtr = &simplifiedHull;
             }
 
-            LINE tmp( aLine );
+            SHAPE_LINE_CHAIN walkedPath;
 
             aLine.Line().Simplify2();
 
-            bool stat = aLine.Walkaround( hull, tmp.Line(), aCw );
+            bool stat = aLine.Walkaround( *hullPtr, walkedPath, aCw );
 
-            PNS_DBG( Dbg(), AddShape, &hull, YELLOW, 10000, wxString::Format( "hull stat %d", stat?1:0 ) );
-            PNS_DBG( Dbg(), AddItem, &tmp, RED, 10000, wxString::Format( "walk stat %d", stat?1:0 ) );
+            PNS_DBG( Dbg(), AddShape, hullPtr, YELLOW, 10000, wxString::Format( "hull stat %d", stat?1:0 ) );
+            PNS_DBG( Dbg(), AddShape, &walkedPath, RED, 10000, wxString::Format( "walk stat %d", stat?1:0 ) );
             PNS_DBG( Dbg(), AddItem, clItem, WHITE, 10000, wxString::Format( "item stat %d", stat?1:0 ) );
 
             if( !stat )
@@ -270,7 +294,7 @@ bool WALKAROUND::singleStep()
                 return false;
             }
 
-            aLine.SetShape( tmp.CLine() );
+            aLine.SetShape( walkedPath );
         }
 
         PNS_DBGN( Dbg(), EndGroup );
@@ -278,21 +302,21 @@ bool WALKAROUND::singleStep()
         return true;
     };
 
-    if ( m_enabledPolicies[WP_CW] )
+    if( m_enabledPolicies[WP_CW] && m_currentResult.status[WP_CW] == ST_IN_PROGRESS )
     {
         bool stat = processCluster( pendingClusters[ WP_CW ], m_currentResult.lines[ WP_CW ], true );
         if( !stat )
             m_currentResult.status[ WP_CW ] = ST_STUCK;
     }
 
-    if ( m_enabledPolicies[WP_CCW] )
+    if( m_enabledPolicies[WP_CCW] && m_currentResult.status[WP_CCW] == ST_IN_PROGRESS )
     {
         bool stat = processCluster( pendingClusters[ WP_CCW ], m_currentResult.lines[ WP_CCW ], false );
         if( !stat )
             m_currentResult.status[ WP_CCW ] = ST_STUCK;
     }
 
-    if( m_enabledPolicies[WP_SHORTEST] )
+    if( m_enabledPolicies[WP_SHORTEST] && m_currentResult.status[WP_SHORTEST] == ST_IN_PROGRESS )
     {
         LINE& line = m_currentResult.lines[WP_SHORTEST];
         LINE  path_cw( line ), path_ccw( line );
