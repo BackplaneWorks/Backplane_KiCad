@@ -1018,6 +1018,17 @@ TOOL_ACTION PCB_ACTIONS::magneticSnapToggle( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Toggle Snapping Between Active and All Layers" ) )
         .Tooltip( _( "Toggles between snapping on all visible layers and only the active area" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::smartGuidesToggle( TOOL_ACTION_ARGS()
+        .Name( "common.Control.smartGuidesToggle" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_SHIFT + 'G' )
+        .FriendlyName( _( "Smart Alignment Guides" ) )
+        .Tooltip( _( "While moving items, brush the cursor over a pad, via, footprint or shape to pick it up "
+                     "as an alignment reference, then snap to guides through it and through the midpoint of "
+                     "two references" ) )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .Icon( BITMAPS::align_items_center ) );
+
 TOOL_ACTION PCB_ACTIONS::closeOutline( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveDrawing.closeOutline" )
         .Scope( AS_CONTEXT )

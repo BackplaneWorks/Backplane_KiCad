@@ -135,7 +135,11 @@ enum class SNAP_ID_KIND
     COPY_GAP_X,
     COPY_GAP_Y,
     GRID_X,
-    GRID_Y
+    GRID_Y,
+    SMART_GUIDE_X,
+    SMART_GUIDE_Y,
+    SMART_MIDPOINT_X,
+    SMART_MIDPOINT_Y
 };
 
 
@@ -167,7 +171,13 @@ SNAP_STABLE_ID MakeCompositeSnapId( SNAP_ID_KIND aKind, const std::vector<SNAP_T
 enum class SNAP_GUIDE_STYLE
 {
     SNAP_LINE,
-    DIMENSION_BRACKET
+    DIMENSION_BRACKET,
+
+    /// A dashed alignment guide running from an acquired reference through the moving object.
+    INFERENCE_LINE,
+
+    /// The span between the two acquired references whose midpoint is being snapped to.
+    INFERENCE_SPAN
 };
 
 

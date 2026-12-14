@@ -28,6 +28,8 @@
 #include <panel_snapping_base.h>
 #include <settings/snap_settings.h>
 
+class wxSpinCtrl;
+
 /**
  * The snapping preferences page.
  *
@@ -73,6 +75,11 @@ private:
     SNAP_INFERENCE_SETTINGS* m_inference;
     MAGNETIC_SETTINGS*       m_magnetics;
     std::function<VALUES()>  m_defaults;
+
+    // Board editors only.  Built by hand rather than in the form: the page is shared with the
+    // schematic editors, whose settings carry the same struct but which have no smart guides.
+    wxCheckBox* m_snapSmartGuides = nullptr;
+    wxSpinCtrl* m_smartGuideTolerance = nullptr;
 
     std::vector<MAGNETIC_OPTIONS> m_padOptions;
     std::vector<MAGNETIC_OPTIONS> m_trackOptions;

@@ -318,6 +318,12 @@ public:
     void UpdateSnapGuides();
     void SetDimensionBrackets( std::vector<SEG> aBrackets );
 
+    /**
+     * Set the smart alignment guides in use and the references acquired so far.
+     */
+    void SetInference( std::vector<KIGFX::CONSTRUCTION_GEOM::INFERENCE_GUIDE> aGuides,
+                       std::vector<VECTOR2I>                                  aReferences );
+
     void Clear();
 
 public:

@@ -639,6 +639,127 @@ void PCB_GRID_HELPER::forgetRemovedItems( const std::vector<BOARD_ITEM*>& aRemov
 }
 
 
+void PCB_GRID_HELPER::SetSmartGuidesAllowed( bool aAllow )
+{
+    m_smartGuidesAllowed = aAllow;
+
+    if( !aAllow )
+    {
+        m_smartGuides.Clear();
+        getSnapManager().SetInference( {}, {} );
+    }
+}
+
+
+void PCB_GRID_HELPER::FullReset()
+{
+    GRID_HELPER::FullReset();
+    m_smartGuides.Clear();
+}
+
+
+std::vector<SNAP_SMART_GUIDE_REFERENCE> PCB_GRID_HELPER::SmartGuideReferences( const BOARD_ITEM& aItem,
+                                                                               bool aInsideFootprint )
+{
+    // Feature indices are part of the reference's identity, so they must not be renumbered
+    enum FEATURE
+    {
+        POSITION = 0,
+        BOUNDS_CENTER,
+        BOUNDS_LEFT,
+        BOUNDS_RIGHT,
+        BOUNDS_TOP,
+        BOUNDS_BOTTOM,
+        SEGMENT_START,
+        SEGMENT_END,
+        ARC_CENTER
+    };
+
+    std::vector<SNAP_SMART_GUIDE_REFERENCE> references;
+    const SNAP_TARGET_ID                    target = SnapTargetId( aItem.m_Uuid );
+
+    const auto add = [&]( FEATURE aFeature, const VECTOR2I& aPosition )
+    {
+        for( const SNAP_SMART_GUIDE_REFERENCE& reference : references )
+        {
+            if( reference.position == aPosition )
+                return;
+        }
+
+        references.push_back( { { SNAP_ID_KIND::INTRINSIC_ANCHOR, target, aFeature, 0 }, aPosition } );
+    };
+
+    // The centre of an object and the middle of each of its sides: brushing a side picks up that
+    // edge on one axis and the object's centreline on the other.
+    const auto addBounds = [&]( const BOX2I& aBounds )
+    {
+        if( aBounds.GetWidth() <= 0 && aBounds.GetHeight() <= 0 )
+            return;
+
+        const VECTOR2I center = aBounds.Centre();
+
+        add( BOUNDS_CENTER, center );
+        add( BOUNDS_LEFT, VECTOR2I( aBounds.GetLeft(), center.y ) );
+        add( BOUNDS_RIGHT, VECTOR2I( aBounds.GetRight(), center.y ) );
+        add( BOUNDS_TOP, VECTOR2I( center.x, aBounds.GetTop() ) );
+        add( BOUNDS_BOTTOM, VECTOR2I( center.x, aBounds.GetBottom() ) );
+    };
+
+    switch( aItem.Type() )
+    {
+    case PCB_PAD_T:
+    case PCB_VIA_T:
+        add( POSITION, aItem.GetPosition() );
+        break;
+
+    case PCB_FOOTPRINT_T:
+        if( !aInsideFootprint )
+        {
+            add( POSITION, aItem.GetPosition() );
+            addBounds( layoutBounds( aItem ) );
+        }
+
+        break;
+
+    case PCB_SHAPE_T:
+    {
+        const PCB_SHAPE& shape = static_cast<const PCB_SHAPE&>( aItem );
+
+        switch( shape.GetShape() )
+        {
+        case SHAPE_T::SEGMENT:
+            add( SEGMENT_START, shape.GetStart() );
+            add( SEGMENT_END, shape.GetEnd() );
+            add( BOUNDS_CENTER, shape.GetBoundingBox().Centre() );
+            break;
+
+        case SHAPE_T::CIRCLE:
+            add( POSITION, shape.GetCenter() );
+            addBounds( shape.GetBoundingBox() );
+            break;
+
+        case SHAPE_T::ARC:
+            add( ARC_CENTER, shape.GetCenter() );
+            add( SEGMENT_START, shape.GetStart() );
+            add( SEGMENT_END, shape.GetEnd() );
+            break;
+
+        default:
+            addBounds( shape.GetBoundingBox() );
+            break;
+        }
+
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    return references;
+}
+
+
 BOX2I PCB_GRID_HELPER::layoutBounds( const BOARD_ITEM& aItem )
 {
     if( aItem.Type() == PCB_FOOTPRINT_T )
@@ -1106,6 +1227,57 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
             frame.candidates.push_back( std::move( candidate ) );
     }
 
+    // Smart guides: brushing the cursor over a point acquires it, and the few points acquired
+    // then offer guides wherever on the board the move goes.
+    const bool smartGuidesEnabled = m_smartGuidesAllowed && m_enableSnap && inferenceSettings.smartGuides
+                                    && context.movingBounds
+                                    && context.profile == SNAP_EDITOR_PROFILE::RIGID_PLACEMENT;
+
+    if( smartGuidesEnabled )
+    {
+        KIGFX::VIEW* view = m_toolMgr->GetView();
+        const int    tolerancePixels = std::clamp( inferenceSettings.smartGuideTolerance,
+                                                   SNAP_SMART_GUIDE_TOLERANCE_MIN, SNAP_SMART_GUIDE_TOLERANCE_MAX );
+        const int    tolerance = std::max( 1, KiROUND( view->ToWorld( tolerancePixels ) ) );
+
+        const bool                      insideFootprint = editingInsideFootprint();
+        std::unordered_set<BOARD_ITEM*> moving( aSkip.begin(), aSkip.end() );
+
+        for( BOARD_ITEM* item : aSkip )
+        {
+            for( FOOTPRINT* parent = item ? item->GetParentFootprint() : nullptr; parent;
+                 parent = parent->GetParentFootprint() )
+            {
+                moving.insert( parent );
+            }
+        }
+
+        std::vector<SNAP_SMART_GUIDE_REFERENCE> nearby;
+
+        for( BOARD_ITEM* item : visibleItems )
+        {
+            if( moving.count( item ) )
+                continue;
+
+            for( SNAP_SMART_GUIDE_REFERENCE& reference : SmartGuideReferences( *item, insideFootprint ) )
+                nearby.push_back( std::move( reference ) );
+        }
+
+        m_smartGuides.Brush( aOrigin, nearby, tolerance, SNAP_SMART_GUIDES::CLOCK::now() );
+
+        // What may land on a guide: the object's own anchor, and the centre of everything moving
+        BOX2I movingBounds = *context.movingBounds;
+
+        if( context.movingReferencePoint )
+            movingBounds.Offset( context.sourcePoint - *context.movingReferencePoint );
+
+        const std::vector<VECTOR2I> movingPoints = { aOrigin + m_smartGuideAnchorOffset, movingBounds.Centre() };
+        const int                   overshoot = KiROUND( view->ToWorld( 24 ) );
+
+        for( SNAP_CANDIDATE& candidate : m_smartGuides.Collect( context, movingPoints, tolerance, overshoot ) )
+            frame.candidates.push_back( std::move( candidate ) );
+    }
+
     emitSelfAndGridCandidates( frame.candidates, context, aOrigin, nearestGrid, snapScale, snapRange, m_enableGrid );
 
     const int snapIn = ranges.in;
@@ -1145,7 +1317,9 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
     wxLogTrace( traceSnap, "  snapDist: %s (value=%d)", snapDist ? "set" : "none", snapDist ? *snapDist : -1 );
     wxLogTrace( traceSnap, "  m_snapItem: %s", m_snapItem ? "exists" : "none" );
 
-    showConstructionGeometry( constructionEnabled );
+    // The acquired references stay marked between snaps, so they keep the overlay up too
+    showConstructionGeometry( constructionEnabled
+                              || ( smartGuidesEnabled && !m_smartGuides.References().empty() ) );
 
     SNAP_MANAGER&      snapManager = getSnapManager();
     SNAP_LINE_MANAGER& snapLineManager = snapManager.GetSnapLineManager();
@@ -1373,6 +1547,30 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
 
     applySnapResultGuides( result );
 
+    if( smartGuidesEnabled )
+    {
+        std::vector<KIGFX::CONSTRUCTION_GEOM::INFERENCE_GUIDE> inferenceGuides;
+        std::vector<VECTOR2I>                                  inferenceReferences;
+
+        for( const SNAP_GUIDE& guide : result.guides )
+        {
+            if( guide.style == SNAP_GUIDE_STYLE::INFERENCE_LINE )
+                inferenceGuides.push_back( { SEG( guide.start, guide.end ), false } );
+            else if( guide.style == SNAP_GUIDE_STYLE::INFERENCE_SPAN )
+                inferenceGuides.push_back( { SEG( guide.start, guide.end ), true } );
+        }
+
+        for( const SNAP_SMART_GUIDE_REFERENCE& reference : m_smartGuides.References() )
+            inferenceReferences.push_back( reference.position );
+
+        snapManager.SetInference( std::move( inferenceGuides ), std::move( inferenceReferences ) );
+    }
+    else
+    {
+        // Held references survive a suspended snap (Shift), but nothing is drawn meanwhile
+        snapManager.SetInference( {}, {} );
+    }
+
     static const bool canActivateByHitTest = ADVANCED_CFG::GetCfg().m_ExtensionSnapActivateOnHover;
 
     if( constructionEnabled && canActivateByHitTest && allowHoverActivation && !suppressHoverActivation )
@@ -1413,6 +1611,7 @@ void PCB_GRID_HELPER::ClearSnapFeedback()
 {
     m_snapItem = std::nullopt;
     getSnapManager().SetDimensionBrackets( {} );
+    getSnapManager().SetInference( {}, {} );
     SNAP_LINE_MANAGER& manager = getSnapManager().GetSnapLineManager();
     manager.ClearSnapLine();
     m_toolMgr->GetView()->SetVisible( &m_viewSnapPoint, false );

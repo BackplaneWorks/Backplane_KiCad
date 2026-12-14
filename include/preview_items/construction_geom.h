@@ -50,6 +50,18 @@ public:
         int      LineWidth;
     };
 
+    /// An alignment guide inferred from a reference the user acquired during a drag.
+    struct INFERENCE_GUIDE
+    {
+        SEG  Segment;
+        bool Span = false; ///< The span between two references rather than a guide line
+
+        bool operator==( const INFERENCE_GUIDE& aOther ) const
+        {
+            return Segment.A == aOther.Segment.A && Segment.B == aOther.Segment.B && Span == aOther.Span;
+        }
+    };
+
     CONSTRUCTION_GEOM();
 
     static std::array<SEG, 3> DimensionBracketSegments( const SEG& aSpan, int aTickLength, int aOffset = 0 );
@@ -72,6 +84,17 @@ public:
     bool HasDimensionBrackets() const { return !m_dimensionBrackets.empty(); }
     void ClearDrawables();
 
+    /**
+     * Set the smart alignment guides to draw, and the acquired references to mark.
+     *
+     * The references are marked whether or not a guide is active, so the user can see what a
+     * drag has picked up before anything snaps to it.
+     */
+    void SetInference( std::vector<INFERENCE_GUIDE> aGuides, std::vector<VECTOR2I> aReferences );
+    const std::vector<INFERENCE_GUIDE>& InferenceGuides() const { return m_inferenceGuides; }
+    const std::vector<VECTOR2I>& InferenceReferences() const { return m_inferenceReferences; }
+    bool HasInference() const { return !m_inferenceGuides.empty() || !m_inferenceReferences.empty(); }
+
     void SetSnapLine( const SEG& aLine ) { m_snapLine = aLine; }
     void ClearSnapLine() { m_snapLine.reset(); }
 
@@ -89,6 +112,9 @@ private:
     std::vector<DRAWABLE_INFO> m_drawables;
     std::vector<SNAP_GUIDE>    m_snapGuides;
     std::vector<SEG>           m_dimensionBrackets;
+
+    std::vector<INFERENCE_GUIDE> m_inferenceGuides;
+    std::vector<VECTOR2I>        m_inferenceReferences;
 
     // The snap line to draw
     std::optional<SEG> m_snapLine;
