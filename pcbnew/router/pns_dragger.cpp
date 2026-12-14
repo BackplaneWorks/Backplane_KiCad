@@ -435,12 +435,22 @@ bool DRAGGER::IsDragOrigin( const ITEM* aItem ) const
         return li && m_draggedLine.ContainsLink( li );
     }
 
-    if( !m_initialVia.valid || !m_world || !aItem->OfKind( ITEM::VIA_T | ITEM::SEGMENT_T | ITEM::ARC_T ) )
+    if( !m_world || !aItem->OfKind( ITEM::VIA_T | ITEM::SEGMENT_T | ITEM::ARC_T ) )
         return false;
 
-    const JOINT* jt = m_world->FindJoint( m_initialVia.pos, m_initialVia.layers.Start(), m_initialVia.net );
+    // Any of the dragged vias, and the tracks attached to each of them
+    for( const VIA_HANDLE& via : m_initialVias )
+    {
+        if( !via.valid )
+            continue;
 
-    return jt && alg::contains( jt->LinkList(), aItem );
+        const JOINT* jt = m_world->FindJoint( via.pos, via.layers.Start(), via.net );
+
+        if( jt && alg::contains( jt->LinkList(), aItem ) )
+            return true;
+    }
+
+    return false;
 }
 
 
