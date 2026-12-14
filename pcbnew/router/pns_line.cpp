@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <limits>
 #include <optional>
 #include <core/typeinfo.h>
 #include <math/box2.h>
@@ -471,7 +472,7 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     // point closest to the cursor
     bool inLast  = aObstacle.PointInside( CLastPoint() ) && !aObstacle.PointOnEdge( CLastPoint() );
     bool appendV = true;
-    int  lastDst = INT_MAX;
+    SEG::ecoord lastDst = std::numeric_limits<SEG::ecoord>::max();
 
 #ifdef TOM_EXTRA_DEBUG
     int i = 0;
@@ -621,7 +622,8 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
                 // just project the normal of the endpoint onto this next segment and call it quits.
                 if( inLast && v_next )
                 {
-                    int d = ( v_next->pos - CLastPoint() ).SquaredEuclideanNorm();
+                    // Squared, so this doesn't fit an int for anything further than 46 um away
+                    SEG::ecoord d = ( v_next->pos - CLastPoint() ).SquaredEuclideanNorm();
 
                     if( d < lastDst )
                     {

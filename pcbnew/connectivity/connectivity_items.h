@@ -150,6 +150,26 @@ public:
         return m_anchors.at( m_anchors.size() - 1 );
     }
 
+    /**
+     * Adds an anchor at each of the points.
+     *
+     * The anchors are made in one piece and stay around until the last of them is let go of,
+     * which saves an allocation for each point of the outline of a zone fill.
+     */
+    void AddAnchors( const std::vector<VECTOR2I>& aPoints )
+    {
+        std::shared_ptr<std::vector<CN_ANCHOR>> anchors = std::make_shared<std::vector<CN_ANCHOR>>();
+
+        anchors->reserve( aPoints.size() );
+        m_anchors.reserve( m_anchors.size() + aPoints.size() );
+
+        for( const VECTOR2I& pt : aPoints )
+        {
+            anchors->emplace_back( pt, this );
+            m_anchors.emplace_back( anchors, &anchors->back() );
+        }
+    }
+
     std::vector<std::shared_ptr<CN_ANCHOR>>& Anchors() { return m_anchors; }
 
     void SetValid( bool aValid ) { m_valid = aValid; }
