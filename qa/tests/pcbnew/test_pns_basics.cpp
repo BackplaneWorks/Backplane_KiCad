@@ -42,6 +42,7 @@
 #include <router/pns_routing_settings.h>
 #include <router/pns_arc.h>
 #include <router/pns_line.h>
+#include <router/pns_line_placer.h>
 #include <router/pns_item.h>
 #include <router/pns_kicad_iface.h>
 #include <router/pns_node.h>
@@ -1808,6 +1809,275 @@ BOOST_FIXTURE_TEST_CASE( PNSDragArcRejectsNear180, PNS_TEST_FIXTURE )
 }
 
 
+// In walkaround mode a drag that cannot be solved at the cursor, here because the dragged track
+// end lands inside another net's clearance, must leave the track at the closest point that can be
+// solved instead of throwing the drag away and showing the original track again.
+BOOST_FIXTURE_TEST_CASE( PNSDragWalkaroundStopsAtObstacle, PNS_TEST_FIXTURE )
+{
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    settings.SetMode( PNS::RM_Walkaround );
+    m_router->LoadSettings( &settings );
+
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+    PNS::NET_HANDLE otherNet = (PNS::NET_HANDLE) 2;
+
+    const VECTOR2I trackStart( 0, 0 );
+    const VECTOR2I trackEnd( 5000000, 0 );
+    const VECTOR2I obstaclePos( 8000000, 0 );
+
+    std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+    PNS::SEGMENT*              track = makeTestTrack( trackStart, trackEnd, net );
+    PNS::SEGMENT*              obstacle = makeTestTrack( obstaclePos, obstaclePos + VECTOR2I( 0, 1000 ), otherNet );
+    world->AddRaw( track );
+    world->AddRaw( obstacle );
+
+    // The dragged end is reachable until the two tracks are a clearance apart
+    const int limit =
+            obstaclePos.x - track->Width() / 2 - obstacle->Width() / 2 - m_ruleResolver.Clearance( track, obstacle );
+
+    // Where the dragged end of the track is in the dragger's current solution, if it has one
+    auto draggedEnd = [&]( PNS::DRAGGER& aDragger ) -> std::optional<VECTOR2I>
+    {
+        PNS::NODE::ITEM_VECTOR removed, added;
+        aDragger.CurrentNode()->GetUpdatedItems( removed, added );
+
+        if( removed.size() != 1 || added.size() != 1 || !added[0]->OfKind( PNS::ITEM::SEGMENT_T ) )
+            return std::nullopt;
+
+        BOOST_CHECK( !aDragger.CurrentNode()->CheckColliding( added[0] ) );
+
+        const SEG& seg = static_cast<PNS::SEGMENT*>( added[0] )->Seg();
+
+        return seg.A == trackStart ? seg.B : seg.A;
+    };
+
+    // The solution is valid and gets committed as it is shown, without resorting to highlighting collisions
+    auto solutionIsValid = [&]( PNS::DRAGGER& aDragger )
+    {
+        bool dragStatus = false;
+
+        return !aDragger.GetForceMarkObstaclesMode( &dragStatus ) && dragStatus;
+    };
+
+    auto startDrag = [&]( PNS::DRAGGER& aDragger )
+    {
+        PNS::ITEM_SET items;
+        items.Add( track );
+
+        aDragger.SetWorld( world.get() );
+        aDragger.SetMode( PNS::DM_CORNER );
+        BOOST_REQUIRE( aDragger.Start( trackEnd, items ) );
+    };
+
+    // The cursor creeps into the obstacle
+    {
+        PNS::DRAGGER dragger( m_router );
+        startDrag( dragger );
+
+        const VECTOR2I lastReachable( limit - 300000, 0 );
+
+        BOOST_CHECK( dragger.Drag( lastReachable ) );
+        BOOST_CHECK( draggedEnd( dragger ) == lastReachable );
+
+        for( int overshoot : { 100000, 400000, 800000 } )
+        {
+            BOOST_TEST_CONTEXT( "overshoot " << overshoot )
+            {
+                BOOST_CHECK( !dragger.Drag( VECTOR2I( limit + overshoot, 0 ) ) );
+                BOOST_CHECK( solutionIsValid( dragger ) );
+
+                std::optional<VECTOR2I> end = draggedEnd( dragger );
+
+                BOOST_REQUIRE( end.has_value() );
+                BOOST_CHECK_EQUAL( end->y, 0 );
+                BOOST_CHECK_LE( end->x, limit );
+                BOOST_CHECK_GE( end->x, limit - 10000 );
+            }
+        }
+
+        // Backing out of the obstacle follows the cursor again
+        BOOST_CHECK( dragger.Drag( lastReachable ) );
+        BOOST_CHECK( draggedEnd( dragger ) == lastReachable );
+    }
+
+    // The cursor jumps from far away straight into the obstacle
+    {
+        PNS::DRAGGER dragger( m_router );
+        startDrag( dragger );
+
+        BOOST_CHECK( dragger.Drag( trackEnd + VECTOR2I( 100000, 0 ) ) );
+        BOOST_CHECK( !dragger.Drag( obstaclePos ) );
+        BOOST_CHECK( solutionIsValid( dragger ) );
+
+        std::optional<VECTOR2I> end = draggedEnd( dragger );
+
+        BOOST_REQUIRE( end.has_value() );
+        BOOST_CHECK_EQUAL( end->y, 0 );
+        BOOST_CHECK_LE( end->x, limit );
+        BOOST_CHECK_GE( end->x, limit - 10000 );
+    }
+
+    world->KillChildren();
+}
+
+
+// Several vias dragged at once move as a group and take their tracks along, in every router mode.
+BOOST_FIXTURE_TEST_CASE( PNSDragMultipleVias, PNS_TEST_FIXTURE )
+{
+    PNS::NET_HANDLE net = (PNS::NET_HANDLE) 1;
+    PNS::NET_HANDLE otherNet = (PNS::NET_HANDLE) 2;
+
+    const PNS_LAYER_RANGE viaLayers( F_Cu, B_Cu );
+
+    // Two vias of the same net joined by a track, one of them with a track leading away, and a
+    // third via of another net with its own track.
+    const VECTOR2I viaA( 0, 0 );
+    const VECTOR2I viaB( 0, 2000000 );
+    const VECTOR2I viaC( 2000000, 0 );
+    const VECTOR2I stubA( -5000000, 0 );
+    const VECTOR2I stubC( 2000000, -5000000 );
+    const VECTOR2I delta( 1000000, 500000 );
+
+    for( PNS::PNS_MODE mode : { PNS::RM_MarkObstacles, PNS::RM_Walkaround, PNS::RM_Shove } )
+    {
+        BOOST_TEST_CONTEXT( "router mode " << mode )
+        {
+            PNS::ROUTING_SETTINGS settings( nullptr, "" );
+            settings.SetMode( mode );
+            m_router->LoadSettings( &settings );
+
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            std::vector<PNS::VIA*>     vias;
+
+            for( const auto& [pos, viaNet] : { std::pair{ viaB, net }, { viaC, otherNet }, { viaA, net } } )
+            {
+                vias.push_back( new PNS::VIA( pos, viaLayers, 600000, 300000, viaNet ) );
+                world->AddRaw( vias.back() );
+            }
+
+            world->AddRaw( makeTestTrack( viaA, viaB, net ) );
+            world->AddRaw( makeTestTrack( viaA, stubA, net ) );
+            world->AddRaw( makeTestTrack( viaC, stubC, otherNet ) );
+
+            PNS::ITEM_SET items;
+
+            for( PNS::VIA* via : vias )
+                items.Add( via );
+
+            PNS::DRAGGER dragger( m_router );
+            dragger.SetWorld( world.get() );
+            dragger.SetMode( PNS::DM_ANY );
+
+            // Picked up by via A, which isn't the first one in the set
+            BOOST_REQUIRE( dragger.Start( viaA, items ) );
+            BOOST_CHECK( dragger.Drag( viaA + delta ) );
+
+            bool dragStatus = false;
+
+            BOOST_CHECK( !dragger.GetForceMarkObstaclesMode( &dragStatus ) );
+            BOOST_CHECK( dragStatus );
+
+            PNS::NODE* node = dragger.CurrentNode();
+
+            for( PNS::VIA* via : vias )
+            {
+                BOOST_CHECK( !node->FindViaByHandle( via->MakeHandle() ) );
+                BOOST_CHECK( node->FindViaByHandle( PNS::VIA_HANDLE( via->Pos() + delta, viaLayers, via->Net() ) ) );
+            }
+
+            // The track starting at aFrom, which is expected to end at aTo
+            auto trackFrom = [&]( const VECTOR2I& aFrom, const VECTOR2I& aTo, PNS::NET_HANDLE aNet )
+                    -> std::optional<PNS::LINE>
+            {
+                const PNS::JOINT* joint = node->FindJoint( aFrom, F_Cu, aNet );
+
+                if( !joint )
+                    return std::nullopt;
+
+                for( PNS::ITEM* item : joint->LinkList() )
+                {
+                    if( !item->OfKind( PNS::ITEM::SEGMENT_T ) )
+                        continue;
+
+                    PNS::LINE line = node->AssembleLine( static_cast<PNS::SEGMENT*>( item ) );
+
+                    if( line.CPoint( 0 ) == aTo || line.CLastPoint() == aTo )
+                        return line;
+                }
+
+                return std::nullopt;
+            };
+
+            // The tracks leading away still reach their vias
+            BOOST_CHECK( trackFrom( stubA, viaA + delta, net ).has_value() );
+            BOOST_CHECK( trackFrom( stubC, viaC + delta, otherNet ).has_value() );
+
+            // The track between the two dragged vias moved along unchanged
+            std::optional<PNS::LINE> joining = trackFrom( viaA + delta, viaB + delta, net );
+
+            BOOST_REQUIRE( joining.has_value() );
+            BOOST_CHECK_EQUAL( joining->SegmentCount(), 1 );
+
+            PNS::NODE::ITEM_VECTOR removed, added;
+            node->GetUpdatedItems( removed, added );
+
+            for( PNS::ITEM* item : added )
+                BOOST_CHECK( !node->CheckColliding( item ) );
+
+            world->KillChildren();
+        }
+
+        // A row of unrelated vias dragged along itself by its own pitch: each via lands where
+        // its neighbour was, which must not be mistaken for a collision.
+        BOOST_TEST_CONTEXT( "row of vias, router mode " << mode )
+        {
+            std::unique_ptr<PNS::NODE> world = makeTestWorld( &m_ruleResolver );
+            const VECTOR2I             pitch( 1500000, 0 );
+            PNS::ITEM_SET              items;
+
+            for( int i = 0; i < 3; i++ )
+            {
+                PNS::VIA* via = new PNS::VIA( pitch * i, viaLayers, 600000, 300000,
+                                              (PNS::NET_HANDLE) (intptr_t) ( i + 1 ) );
+
+                world->AddRaw( via );
+                world->AddRaw( makeTestTrack( via->Pos(), via->Pos() + VECTOR2I( 0, 5000000 ), via->Net() ) );
+                items.Add( via );
+            }
+
+            PNS::DRAGGER dragger( m_router );
+            dragger.SetWorld( world.get() );
+            dragger.SetMode( PNS::DM_ANY );
+
+            BOOST_REQUIRE( dragger.Start( VECTOR2I( 0, 0 ), items ) );
+
+            for( const VECTOR2I& step : { VECTOR2I( 750000, 0 ), pitch, VECTOR2I( -1500000, 0 ) } )
+            {
+                BOOST_CHECK( dragger.Drag( step ) );
+
+                bool dragStatus = false;
+
+                BOOST_CHECK( !dragger.GetForceMarkObstaclesMode( &dragStatus ) );
+                BOOST_CHECK( dragStatus );
+
+                PNS::NODE* node = dragger.CurrentNode();
+
+                for( int i = 0; i < 3; i++ )
+                {
+                    PNS::VIA* via = node->FindViaByHandle(
+                            PNS::VIA_HANDLE( pitch * i + step, viaLayers, (PNS::NET_HANDLE) (intptr_t) ( i + 1 ) ) );
+
+                    BOOST_REQUIRE( via );
+                    BOOST_CHECK( !node->CheckColliding( via ) );
+                }
+            }
+
+            world->KillChildren();
+        }
+    }
+}
+
+
 // Base mock's NetCode() returns -1 for everything, which reads as unnetted; use a real net here
 namespace
 {
@@ -2303,4 +2573,87 @@ BOOST_AUTO_TEST_CASE( PNSNodeFreesHolesOfItsViasAndSolids )
     }
 
     BOOST_CHECK_EQUAL( holesAlive, 0 );
+}
+
+
+namespace
+{
+// A track of another net that comes in diagonally and carries on horizontally along y = 0
+class PARALLEL_TRACK_IFACE : public MOCK_PNS_KICAD_IFACE
+{
+public:
+    PARALLEL_TRACK_IFACE( PNS_TEST_FIXTURE* aFixture ) :
+            MOCK_PNS_KICAD_IFACE( aFixture )
+    {
+    }
+
+    void SyncWorld( PNS::NODE* aWorld ) override
+    {
+        aWorld->SetMaxClearance( 10000000 );
+        aWorld->SetRuleResolver( GetRuleResolver() );
+
+        for( const SEG& seg : { SEG( VECTOR2I( -40000000, 50000000 ), VECTOR2I( 10000000, 0 ) ),
+                                SEG( VECTOR2I( 10000000, 0 ), VECTOR2I( 60000000, 0 ) ) } )
+        {
+            auto track = std::make_unique<PNS::SEGMENT>( seg, (PNS::NET_HANDLE) 2 );
+            track->SetWidth( 127000 );
+            track->SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+            aWorld->Add( std::move( track ) );
+        }
+    }
+};
+} // namespace
+
+
+// A track routed in walkaround mode along another one has to stay with the cursor while the
+// cursor is over that other track, instead of now and then being cut back to where it started
+// to follow it.
+BOOST_FIXTURE_TEST_CASE( PNSWalkaroundHeadFollowsCursorOverObstacle, PNS_TEST_FIXTURE )
+{
+    PARALLEL_TRACK_IFACE  iface( this );
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    PNS::SIZES_SETTINGS   sizes;
+
+    settings.SetMode( PNS::RM_Walkaround );
+    m_router->SetInterface( &iface );
+    m_router->LoadSettings( &settings );
+    m_router->SetMode( PNS::PNS_MODE_ROUTE_SINGLE );
+
+    sizes.SetTrackWidth( 127000 );
+    sizes.SetBoardMinTrackWidth( 100000 );
+    m_router->UpdateSizes( sizes );
+
+    m_ruleResolver.m_defaultClearance = 90000;
+    m_router->SyncWorld();
+
+    // As close as the centre of the new track gets to that of the other one
+    const int reach = 127000 + m_ruleResolver.m_defaultClearance;
+    const int cursorX = 30000000;
+
+    BOOST_REQUIRE( m_router->StartRouting( VECTOR2I( -1000000, 10000000 ), nullptr, F_Cu ) );
+
+    auto routedEnd = [&]( const VECTOR2I& aCursor )
+    {
+        m_router->Move( aCursor, nullptr );
+        return m_router->Placer()->CurrentEnd();
+    };
+
+    // Come alongside the other track, above it
+    BOOST_CHECK( routedEnd( VECTOR2I( 12000000, -500000 ) ) == VECTOR2I( 12000000, -500000 ) );
+    BOOST_CHECK( routedEnd( VECTOR2I( cursorX, -400000 ) ) == VECTOR2I( cursorX, -400000 ) );
+
+    // Then move the cursor down onto it and across
+    for( int y = -reach + 5000; y < reach - 5000; y += 5000 )
+    {
+        BOOST_TEST_CONTEXT( "cursor at y = " << y )
+        {
+            VECTOR2I end = routedEnd( VECTOR2I( cursorX, y ) );
+
+            BOOST_CHECK_EQUAL( end.x, cursorX );
+            BOOST_CHECK_LE( end.y, -reach );
+            BOOST_CHECK_GE( end.y, -reach - 10000 );
+        }
+    }
+
+    m_router->StopRouting();
 }

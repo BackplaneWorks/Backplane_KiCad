@@ -1086,6 +1086,17 @@ public:
     double m_DiffSkewTargetDiffSegmentSize;
 
     /**
+     * Prune the minimum-width violations of large zone fills tile by tile, on all threads,
+     * instead of on each fill as a whole.  The fills are the same to within the arc
+     * approximation, but not vertex for vertex.
+     *
+     * Setting name: "ZoneFillTiled"
+     * Valid values: true or false
+     * Default value: true
+     */
+    bool m_ZoneFillTiled;
+
+    /**
      * Default CanAutoplace value for fields imported from EAGLE files.
      *
      * Before this became configurable, all fields imported from EAGLE files had CanAutoplace

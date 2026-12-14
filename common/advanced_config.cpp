@@ -144,6 +144,7 @@ static const wxChar ScreenDPI[] = wxT( "ScreenDPI" );
 static const wxChar EnableUseAuiPerspective[] = wxT( "EnableUseAuiPerspective" );
 static const wxChar HistoryLockStaleTimeout[] = wxT( "HistoryLockStaleTimeout" );
 static const wxChar ZoneFillIterativeRefill[] = wxT( "ZoneFillIterativeRefill" );
+static const wxChar ZoneFillTiled[] = wxT( "ZoneFillTiled" );
 static const wxChar PadsPcbTextHeightScale[] = wxT( "PadsPcbTextHeightScale" );
 static const wxChar PadsPcbTextWidthScale[] = wxT( "PadsPcbTextWidthScale" );
 static const wxChar PadsSchTextHeightScale[] = wxT( "PadsSchTextHeightScale" );
@@ -357,6 +358,7 @@ ADVANCED_CFG::ADVANCED_CFG()
     m_EnableUseAuiPerspective = true;
     m_HistoryLockStaleTimeout = 300; // 5 minutes default
     m_ZoneFillIterativeRefill = true;
+    m_ZoneFillTiled = true;
 
     m_PadsPcbTextHeightScale = 0.69;
     m_PadsPcbTextWidthScale  = 0.64;
@@ -687,6 +689,9 @@ void ADVANCED_CFG::loadSettings( wxConfigBase& aCfg )
 
     m_entries.push_back( std::make_unique<PARAM_CFG_BOOL>( true, AC_KEYS::ZoneFillIterativeRefill,
                 &m_ZoneFillIterativeRefill, m_ZoneFillIterativeRefill ) );
+
+    m_entries.push_back( std::make_unique<PARAM_CFG_BOOL>( true, AC_KEYS::ZoneFillTiled,
+                                                           &m_ZoneFillTiled, m_ZoneFillTiled ) );
 
     m_entries.push_back( std::make_unique<PARAM_CFG_DOUBLE>( true, AC_KEYS::PadsPcbTextHeightScale,
                 &m_PadsPcbTextHeightScale, m_PadsPcbTextHeightScale, 0.1, 1.0 ) );
