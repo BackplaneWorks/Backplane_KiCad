@@ -35,3 +35,11 @@ endif()
 if( KICAD_BUILD_PNS_DEBUG_TOOL )
     add_subdirectory( pns )
 endif()
+
+# Headless sparse VIEW updates. See gal_view_bench.cpp for board input.
+add_executable( gal_view_bench EXCLUDE_FROM_ALL gal_view_bench.cpp )
+target_include_directories( gal_view_bench PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${INC_AFTER}
+)
+target_link_libraries( gal_view_bench PRIVATE gal ${wxWidgets_LIBRARIES} )
