@@ -2259,11 +2259,18 @@ void VIEW::UpdateItems()
     unsigned int cntGeomUpdate = 0;
     bool         anyUpdated = false;
 
-    // Other backends scan every item, since the shape of their R-trees depends on that order
+    // Non-retained backends need registration order for deterministic R-tree edits.
+    // Sort sparse updates by slot, but keep the linear scan for dense changes.
     const bool retained = m_gal->HasRetainedScene();
-    const bool listed = retained && !m_pendingListIncomplete;
+    const bool listed = !m_pendingListIncomplete
+                        && ( retained || m_pendingItems.size() <= m_allItems->size() / 16 );
 
     const std::vector<VIEW_ITEM*>& flagged = listed ? m_pendingItems : *m_allItems;
+
+    std::vector<size_t> slots;
+
+    if( listed && !retained )
+        slots.reserve( flagged.size() );
 
     for( VIEW_ITEM* item : flagged )
     {
@@ -2277,6 +2284,17 @@ void VIEW::UpdateItems()
 
         if( vpd->m_requiredUpdate != NONE )
         {
+            if( listed && !retained )
+            {
+                // Add() may have skipped registration for an item without valid layers.
+                size_t slot = vpd->m_cachedIndex;
+
+                if( slot >= m_allItems->size() || ( *m_allItems )[slot] != item )
+                    continue;
+
+                slots.push_back( slot );
+            }
+
             anyUpdated = true;
 
             if( vpd->m_requiredUpdate & ( GEOMETRY | LAYERS ) )
@@ -2428,9 +2446,37 @@ void VIEW::UpdateItems()
             }
             else
             {
-                // Invalidating an item can flag another, which grows the list being walked.
-                for( size_t ii = 0; ii < flagged.size(); ++ii )
-                    invalidate( flagged[ii] );
+                size_t next = 0;
+                bool   scan = !listed;
+
+                if( listed )
+                {
+                    std::sort( slots.begin(), slots.end() );
+
+                    const size_t pending = m_pendingItems.size();
+                    const size_t total = m_allItems->size();
+
+                    for( size_t slot : slots )
+                    {
+                        invalidate( ( *m_allItems )[slot] );
+                        next = slot + 1;
+
+                        // A callback can flag another item or compact the view. Resume
+                        // the original linear walk at exactly the same position.
+                        if( m_pendingItems.size() != pending || m_allItems->size() != total
+                            || m_pendingListIncomplete )
+                        {
+                            scan = true;
+                            break;
+                        }
+                    }
+                }
+
+                if( scan )
+                {
+                    for( ; next < m_allItems->size(); ++next )
+                        invalidate( ( *m_allItems )[next] );
+                }
             }
         }
         else
