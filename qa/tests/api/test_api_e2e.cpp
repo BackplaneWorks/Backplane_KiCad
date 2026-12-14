@@ -359,7 +359,8 @@ BOOST_FIXTURE_TEST_CASE( SetBoardDesignRules, API_SERVER_E2E_FIXTURE )
 
     BOOST_REQUIRE_MESSAGE( Client().SendCommand( setRequest, &setApiResponse ),
                            "SetBoardDesignRules failed to send: " + Client().LastError() );
-    BOOST_REQUIRE( setApiResponse.status().status() == kiapi::common::AS_OK );
+    BOOST_REQUIRE_MESSAGE( setApiResponse.status().status() == kiapi::common::AS_OK,
+                           setApiResponse.status().error_message() );
 
     kiapi::board::commands::BoardDesignRulesResponse setResponse;
     BOOST_REQUIRE( setApiResponse.message().UnpackTo( &setResponse ) );
@@ -407,7 +408,8 @@ BOOST_FIXTURE_TEST_CASE( CloseAllDocumentsKeepsUnsavedWorkUnlessForced, API_SERV
 
     BOOST_REQUIRE_MESSAGE( Client().SendCommand( setRequest, &setApiResponse ),
                            "SetBoardDesignRules failed to send: " + Client().LastError() );
-    BOOST_REQUIRE( setApiResponse.status().status() == kiapi::common::AS_OK );
+    BOOST_REQUIRE_MESSAGE( setApiResponse.status().status() == kiapi::common::AS_OK,
+                           setApiResponse.status().error_message() );
 
     kiapi::common::ApiStatusCode status = kiapi::common::AS_UNKNOWN;
 
@@ -485,7 +487,8 @@ BOOST_FIXTURE_TEST_CASE( SetBoardDesignRules_SeverityOverrides, API_SERVER_E2E_F
         kiapi::common::ApiResponse setApiResponse;
         BOOST_REQUIRE_MESSAGE( Client().SendCommand( setRequest, &setApiResponse ),
                                "SetBoardDesignRules failed to send: " + Client().LastError() );
-        BOOST_REQUIRE( setApiResponse.status().status() == kiapi::common::AS_OK );
+        BOOST_REQUIRE_MESSAGE( setApiResponse.status().status() == kiapi::common::AS_OK,
+                           setApiResponse.status().error_message() );
 
         kiapi::board::commands::BoardDesignRulesResponse verifyResponse;
         BOOST_REQUIRE_MESSAGE( SendGetBoardDesignRules( Client(), document, &verifyResponse, &copyError ),
@@ -596,7 +599,8 @@ BOOST_FIXTURE_TEST_CASE( SetCustomDesignRules_RoundTripSingleRule, API_SERVER_E2
 
     BOOST_REQUIRE_MESSAGE( Client().SendCommand( setRequest, &setApiResponse ),
                            "SetCustomDesignRules failed to send: " + Client().LastError() );
-    BOOST_REQUIRE( setApiResponse.status().status() == kiapi::common::AS_OK );
+    BOOST_REQUIRE_MESSAGE( setApiResponse.status().status() == kiapi::common::AS_OK,
+                           setApiResponse.status().error_message() );
 
     kiapi::board::commands::CustomRulesResponse setResponse;
     BOOST_REQUIRE( setApiResponse.message().UnpackTo( &setResponse ) );

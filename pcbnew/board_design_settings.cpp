@@ -1734,12 +1734,16 @@ BOARD_DESIGN_SETTINGS::ValidateDesignRules( std::optional<EDA_UNITS> aUnits ) co
         const TEARDROP_PARAMETERS* params = teardropParamsList.GetParameters( static_cast<TARGET_TD>( ii ) );
         std::string                target = GetTeardropTargetCanonicalName( static_cast<TARGET_TD>( ii ) );
 
+        // A T-junction's ratios are not fractions of a pad: its length is in stem widths, its
+        // width the span along the crossing track (300% by default).  Same limits as Board Setup.
+        const bool tJunction = ii == TARGET_TJUNCTION;
+
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].best_length_ratio" ), target ),
-                            params->m_BestLengthRatio, 0.0, 1.0 );
+                            params->m_BestLengthRatio, tJunction ? 0.1 : 0.0, tJunction ? 5.0 : 1.0 );
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].best_width_ratio" ), target ),
-                            params->m_BestWidthRatio, 0.0, 1.0 );
+                            params->m_BestWidthRatio, tJunction ? 1.0 : 0.0, tJunction ? 10.0 : 1.0 );
         addRatioRangeError( wxString::Format( wxS( "teardrop_parameters[%s].width_to_size_filter_ratio" ), target ),
-                            params->m_WidthtoSizeFilterRatio, 0.0, 1.0 );
+                            params->m_WidthtoSizeFilterRatio, tJunction ? 0.1 : 0.0, tJunction ? 2.0 : 1.0 );
     }
 
     for( size_t ii = 1; ii < m_DiffPairDimensionsList.size(); ++ii )

@@ -790,4 +790,38 @@ BOOST_AUTO_TEST_CASE( SettingsRoundTrip )
 }
 
 
+// The T-junction ratios run past 1 (a 300% span); validation must not refuse the defaults, or every
+// SetBoardDesignRules over the API fails.
+BOOST_AUTO_TEST_CASE( DefaultSettingsValidate )
+{
+    BOARD_DESIGN_SETTINGS bds( nullptr, "" );
+
+    auto teardropErrors =
+            [&]()
+            {
+                int count = 0;
+
+                for( const BOARD_DESIGN_SETTINGS::VALIDATION_ERROR& error : bds.ValidateDesignRules() )
+                {
+                    if( error.setting_name.Contains( wxS( "teardrop" ) ) )
+                        count++;
+                }
+
+                return count;
+            };
+
+    BOOST_CHECK_EQUAL( teardropErrors(), 0 );
+
+    TEARDROP_PARAMETERS* tj = bds.m_TeardropParamsList.GetParameters( TARGET_TJUNCTION );
+    BOOST_CHECK_CLOSE( tj->m_BestWidthRatio, 3.0, 1e-9 );
+
+    tj->m_BestWidthRatio = 10.5;
+    BOOST_CHECK_EQUAL( teardropErrors(), 1 );
+
+    tj->m_BestWidthRatio = 3.0;
+    bds.m_TeardropParamsList.GetParameters( TARGET_TRACK )->m_BestWidthRatio = 3.0;
+    BOOST_CHECK_EQUAL( teardropErrors(), 1 );   // still a fraction for neckdowns
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
