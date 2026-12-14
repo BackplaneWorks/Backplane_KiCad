@@ -34,18 +34,6 @@ std::unique_ptr<BOARD> loadStructureExemplar()
     PCB_IO_KICAD_SEXPR         io;
     return std::unique_ptr<BOARD>( io.LoadBoard( wxString::FromUTF8( boardPath.string() ), nullptr ) );
 }
-
-
-size_t querySegment( PNS::NODE& aWorld, NETINFO_ITEM* aNet, PCB_LAYER_ID aLayer, const VECTOR2I& aStart,
-                     const VECTOR2I& aEnd )
-{
-    PNS::SEGMENT segment( SEG( aStart, aEnd ), aNet );
-    segment.SetLayer( aLayer );
-    segment.SetWidth( 100000 );
-    PNS::NODE::OBSTACLES obstacles;
-    aWorld.QueryColliding( &segment, obstacles );
-    return obstacles.size();
-}
 } // namespace
 
 
@@ -65,15 +53,27 @@ BOOST_AUTO_TEST_CASE( PNSStructureRegionalKeepouts )
     router.SyncWorld();
     BOOST_REQUIRE( router.GetWorld() );
 
+    // PNS uses contiguous stack positions.  In particular B_Cu is board ID 2,
+    // which would query In2.Cu on this four-layer board if passed directly.
+    auto querySegment = [&]( PCB_LAYER_ID aLayer, const VECTOR2I& aStart, const VECTOR2I& aEnd )
+    {
+        PNS::SEGMENT segment( SEG( aStart, aEnd ), net );
+        segment.SetLayer( iface.GetPNSLayerFromBoardLayer( aLayer ) );
+        segment.SetWidth( 100000 );
+        PNS::NODE::OBSTACLES obstacles;
+        router.GetWorld()->QueryColliding( &segment, obstacles );
+        return obstacles.size();
+    };
+
     // F.Cu is absent from the flex stack (x=45..75 mm), so a route wholly in
     // that bridge must collide with the structure keepout.
-    BOOST_CHECK_GT( querySegment( *router.GetWorld(), net, F_Cu,
+    BOOST_CHECK_GT( querySegment( F_Cu,
                                   VECTOR2I( 50000000, 30000000 ),
                                   VECTOR2I( 53000000, 30000000 ) ), 0u );
 
     // In1.Cu is present in the flex stack.  This short route does not cross
     // the bend axis, so it must remain routable.
-    BOOST_CHECK_EQUAL( querySegment( *router.GetWorld(), net, In1_Cu,
+    BOOST_CHECK_EQUAL( querySegment( In1_Cu,
                                      VECTOR2I( 50000000, 30000000 ),
                                      VECTOR2I( 53000000, 30000000 ) ), 0u );
 
@@ -82,12 +82,14 @@ BOOST_AUTO_TEST_CASE( PNSStructureRegionalKeepouts )
     const VECTOR2I start( 38000000, 30000000 );
     const VECTOR2I island( 42000000, 30000000 );
     const VECTOR2I bridge( 50000000, 30000000 );
-    BOOST_CHECK_EQUAL( querySegment( *router.GetWorld(), net, B_Cu, start, island ), 0u );
-    BOOST_CHECK_GT( querySegment( *router.GetWorld(), net, B_Cu, start, bridge ), 0u );
-    BOOST_CHECK_EQUAL( querySegment( *router.GetWorld(), net, In2_Cu, start, bridge ), 0u );
+    BOOST_CHECK_EQUAL( querySegment( B_Cu, start, island ), 0u );
+    BOOST_CHECK_GT( querySegment( B_Cu, start, bridge ), 0u );
+    BOOST_CHECK_EQUAL( querySegment( In2_Cu, start, bridge ), 0u );
 
     // Bend strips are keepouts on every copper layer and prohibit vias.
-    PNS::VIA via( VECTOR2I( 55000000, 30000000 ), PNS_LAYER_RANGE( F_Cu, B_Cu ),
+    const PNS_LAYER_RANGE through( iface.GetPNSLayerFromBoardLayer( F_Cu ),
+                                   iface.GetPNSLayerFromBoardLayer( B_Cu ) );
+    PNS::VIA via( VECTOR2I( 55000000, 30000000 ), through,
                   1000000, 500000, net, VIATYPE::THROUGH );
     PNS::NODE::OBSTACLES obstacles;
     router.GetWorld()->QueryColliding( &via, obstacles );
