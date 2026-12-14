@@ -1190,8 +1190,32 @@ bool PROPERTIES_PANEL::MatchesFilter( const wxString& aLabel, const wxString& aC
     {
         const wxString tok = tokens.GetNextToken();
 
-        if( !tok.IsEmpty() && haystack.Find( tok ) == wxNOT_FOUND )
+        if( tok.IsEmpty() )
+            continue;
+
+        if( tok.Length() == 1 )
+        {
+            // Single-character tokens (e.g. "x", "y" in "pos y") must match at a word start
+            // so "y" does not falsely match "Geometr[y]" or "x" match "Te[x]t".
+            const wxUniChar ch = tok[0];
+            bool            found = false;
+
+            for( size_t i = 0; i < haystack.Length(); ++i )
+            {
+                if( haystack[i] == ch && ( i == 0 || !wxIsalnum( haystack[i - 1] ) ) )
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if( !found )
+                return false;
+        }
+        else if( haystack.Find( tok ) == wxNOT_FOUND )
+        {
             return false;
+        }
     }
 
     return true;
