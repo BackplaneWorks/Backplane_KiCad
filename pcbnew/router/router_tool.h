@@ -90,6 +90,10 @@ public:
 
     PNS::PNS_MODE GetRouterMode();
 
+    /// Toggle "Orthogonal pad entry/exit" (also while routing: the track is redrawn at once)
+    int ToggleOrthogonalPadEntry( const TOOL_EVENT& aEvent );
+    bool GetOrthogonalPadEntry() const;
+
     /**
      * Layer the next route must start on, used by the microvia stack handoff. One shot, so
      * only the primed resume is affected and a normal route start still follows the snap.

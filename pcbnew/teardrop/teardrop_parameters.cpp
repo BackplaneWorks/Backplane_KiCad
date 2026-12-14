@@ -23,6 +23,7 @@
 #define TARGET_NAME_ROUND "td_round_shape"
 #define TARGET_NAME_RECT "td_rect_shape"
 #define TARGET_NAME_TRACK "td_track_end"
+#define TARGET_NAME_TJUNCTION "td_t_junction"
 
 std::string GetTeardropTargetCanonicalName( TARGET_TD aTdType )
 {
@@ -34,6 +35,7 @@ std::string GetTeardropTargetCanonicalName( TARGET_TD aTdType )
     case  TARGET_ROUND: name = TARGET_NAME_ROUND; break;
     case  TARGET_RECT:  name = TARGET_NAME_RECT;  break;
     case  TARGET_TRACK: name = TARGET_NAME_TRACK; break;
+    case  TARGET_TJUNCTION: name = TARGET_NAME_TJUNCTION; break;
     default: break;
     }
 
@@ -53,6 +55,11 @@ TARGET_TD GetTeardropTargetTypeFromCanonicalName( const std::string& aTargetName
 
     if( aTargetName == TARGET_NAME_TRACK )
         return TARGET_TRACK;
+
+    // Older versions skip a target name they do not know, so a project saved with T-junction
+    // teardrops still opens there.
+    if( aTargetName == TARGET_NAME_TJUNCTION )
+        return TARGET_TJUNCTION;
 
     return TARGET_UNKNOWN;
 }

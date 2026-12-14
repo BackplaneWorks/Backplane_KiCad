@@ -32,7 +32,8 @@ enum TARGET_TD
     TARGET_ROUND = 0,
     TARGET_RECT =  1,
     TARGET_TRACK = 2,
-    TARGET_COUNT = 3
+    TARGET_TJUNCTION = 3,   ///< a track ending on another track of the same net (T-junction)
+    TARGET_COUNT = 4
 };
 
 /**
@@ -140,6 +141,10 @@ public:
     bool     m_TargetTrack2Track;
     /// True to create teardrops for round shapes only
     bool     m_UseRoundShapesOnly;
+    /// True to create teardrops (fillets) in the inside corners of a T-junction: a track whose
+    /// end meets another track of the same net away from that track's ends, or where three or
+    /// more tracks meet and two of them run on in line
+    bool     m_TargetTJunction;
 
 public:
     TEARDROP_PARAMETERS_LIST() :
@@ -147,11 +152,32 @@ public:
             m_TargetPTHPads( true ),
             m_TargetSMDPads( true ),
             m_TargetTrack2Track( false ),
-            m_UseRoundShapesOnly( false )
+            m_UseRoundShapesOnly( false ),
+            m_TargetTJunction( false )
     {
         m_params_list.emplace_back();     // parameters for TARGET_ROUND
         m_params_list.emplace_back();     // parameters for TARGET_RECT
         m_params_list.emplace_back();     // parameters for TARGET_TRACK
+        m_params_list.emplace_back( DefaultTJunctionParameters() );   // TARGET_TJUNCTION
+    }
+
+    /**
+     * T-junction fillets: L runs up the stem from the edge of the crossing track, W is the whole
+     * span along the crossing track, centred on the stem, both as a ratio of the crossing track
+     * width (w).  The defaults are the classic 100% (L) and 300% (W), with curved edges; the
+     * width limit is the widest stem, as a ratio of the crossing track width, that gets fillets.
+     */
+    static TEARDROP_PARAMETERS DefaultTJunctionParameters()
+    {
+        TEARDROP_PARAMETERS prms;
+
+        prms.m_BestLengthRatio = 1.0;
+        prms.m_BestWidthRatio = 3.0;
+        prms.m_TdMaxLen = pcbIUScale.mmToIU( 2.0 );
+        prms.m_TdMaxWidth = pcbIUScale.mmToIU( 6.0 );
+        prms.m_WidthtoSizeFilterRatio = 1.0;
+        prms.m_CurvedEdges = true;
+        return prms;
     }
 
     /**

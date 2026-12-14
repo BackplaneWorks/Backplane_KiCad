@@ -1475,7 +1475,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
                 return canvas && canvas->GetPlanView() && canvas->GetPlanView()->IsPlanView();
             };
 
+    auto planShownCond =
+            [this]( const SELECTION& )
+            {
+                PCB_DRAW_PANEL_GAL* canvas = GetCanvas();
+                return canvas && canvas->GetPlanView() && canvas->GetPlanView()->IsShown();
+            };
+
     mgr->SetConditions( PCB_ACTIONS::planToggleView,       CHECK( planViewCond ) );
+    mgr->SetConditions( PCB_ACTIONS::planToggleShow,       CHECK( planShownCond ) );
     mgr->SetConditions( PCB_ACTIONS::ratsnestLineMode,     CHECK( curvedRatsnestCond ) );
     mgr->SetConditions( PCB_ACTIONS::toggleNetHighlight,   CHECK( netHighlightCond )
                                                            .Enable( enableNetHighlightCond ) );
@@ -1538,6 +1546,15 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::routerHighlightMode,  CHECK( isHighlightMode ) );
     mgr->SetConditions( PCB_ACTIONS::routerShoveMode,      CHECK( isShoveMode ) );
     mgr->SetConditions( PCB_ACTIONS::routerWalkaroundMode, CHECK( isWalkaroundMode ) );
+
+    auto isOrthogonalPadEntry =
+            [this]( const SELECTION& )
+            {
+                ROUTER_TOOL* tool = m_toolManager->GetTool<ROUTER_TOOL>();
+                return tool && tool->GetOrthogonalPadEntry();
+            };
+
+    mgr->SetConditions( PCB_ACTIONS::routerOrthogonalPadEntry, CHECK( isOrthogonalPadEntry ) );
 
     auto isAutoTrackWidth =
             [this]( const SELECTION& )

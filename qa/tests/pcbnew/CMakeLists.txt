@@ -42,6 +42,8 @@ set( QA_PCBNEW_SRCS
     test_board_item_index.cpp
     test_board_loader.cpp
     test_backplane_document_metadata.cpp
+    test_backplane_plan_view_item.cpp
+    test_teardrop_tjunction.cpp
     test_board_structure.cpp
     test_backplane_flex_fab.cpp
     test_board_structure_review.cpp
@@ -126,6 +128,7 @@ set( QA_PCBNEW_SRCS
     test_pcb_control_rehatch.cpp
     test_pcb_handle_key.cpp
     test_pns_basics.cpp
+    test_pns_orthogonal_pad_entry.cpp
     test_pns_sketch_router.cpp
     test_assembly_model.cpp
     test_assembly_board_ops.cpp

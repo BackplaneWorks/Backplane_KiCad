@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="275" height="130" viewBox="0 0 275 130" version="1.1" id="teardrop_tjunction_sizes">
+  <title id="title1">teardrop_tjunction_sizes</title>
+  <defs id="defs1">
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0,0 L 10,5 L 0,10 z" style="fill:#1a81c4" id="arrowhead"/>
+    </marker>
+  </defs>
+  <!-- fillets -->
+  <path d="M 125,70 L 125,46 Q 125,70 99,70 Z" style="fill:#79ab79;stroke:#79ab79;stroke-width:0.6" id="filletL"/>
+  <path d="M 145,70 L 145,46 Q 145,70 171,70 Z" style="fill:#79ab79;stroke:#79ab79;stroke-width:0.6" id="filletR"/>
+  <!-- copper: crossing track and stem -->
+  <rect x="30" y="70" width="200" height="24" rx="2" style="fill:#006400" id="cross"/>
+  <rect x="125" y="8" width="20" height="64" style="fill:#006400" id="stem"/>
+  <!-- w: crossing track width -->
+  <path d="M 232,70 H 262 M 232,94 H 262" style="fill:none;stroke:#1a81c4;stroke-width:1;stroke-dasharray:4,3" id="wExt"/>
+  <path d="M 255,71 V 93" style="fill:none;stroke:#1a81c4;stroke-width:1.2;marker-start:url(#arrow);marker-end:url(#arrow)" id="wDim"/>
+  <text x="238" y="88" style="font-family:serif;font-style:italic;font-size:18px;fill:#1a81c4" id="wText">w</text>
+  <!-- L: up the stem from the crossing track edge -->
+  <path d="M 147,46 H 200" style="fill:none;stroke:#1a81c4;stroke-width:1;stroke-dasharray:4,3" id="lExt"/>
+  <path d="M 192,47 V 69" style="fill:none;stroke:#1a81c4;stroke-width:1.2;marker-start:url(#arrow);marker-end:url(#arrow)" id="lDim"/>
+  <text x="200" y="64" style="font-family:sans-serif;font-weight:bold;font-size:17px;fill:#1a81c4" id="lText">L</text>
+  <!-- W: the span along the crossing track -->
+  <path d="M 99,72 V 124 M 171,72 V 124" style="fill:none;stroke:#1a81c4;stroke-width:1;stroke-dasharray:4,3" id="WExt"/>
+  <path d="M 100,112 H 170" style="fill:none;stroke:#1a81c4;stroke-width:1.2;marker-start:url(#arrow);marker-end:url(#arrow)" id="WDim"/>
+  <text x="77" y="118" style="font-family:sans-serif;font-weight:bold;font-size:17px;fill:#1a81c4" id="WText">W</text>
+</svg>

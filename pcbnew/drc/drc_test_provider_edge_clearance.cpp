@@ -556,8 +556,12 @@ bool DRC_TEST_PROVIDER_EDGE_CLEARANCE::Run()
                             { item, layer, item->GetEffectiveShape( layer ) } );
                 }
 
-                // Zone fills are already clipped to the board outline
-                if( item->Type() != PCB_ZONE_T && item->IsOnCopperLayer() )
+                // Zone fills are already clipped to the board outline.  A teardrop's fill is its
+                // outline until the next refill, so it is tested as a track would be.
+                bool clippedFill = item->Type() == PCB_ZONE_T
+                                   && !static_cast<ZONE*>( item )->IsTeardropArea();
+
+                if( !clippedFill && item->IsOnCopperLayer() )
                     copperItems.push_back( { item, firstUnit, workUnits.size() } );
 
                 return true;

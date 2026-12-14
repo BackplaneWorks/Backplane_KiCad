@@ -526,7 +526,10 @@ TOOL_ACTION PCB_ACTIONS::planToggleShow( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Plan.toggleShowPlan" )
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Show Routing Plan" ) )
-        .Tooltip( _( "Show or hide the routing plan overlay" ) ) );
+        .Tooltip( _( "Show or hide the routing plan over the board (corridors, planes, labels and "
+                     "the view-only tag); Routing Plan View still shows it" ) )
+        .Icon( BITMAPS::show_routing_plan )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
 
 TOOL_ACTION PCB_ACTIONS::planEdit( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Plan.edit" )
@@ -3375,6 +3378,14 @@ TOOL_ACTION PCB_ACTIONS::cycleRouterMode( TOOL_ACTION_ARGS()
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Cycle Router Mode" ) )
         .Tooltip( _( "Cycle router to the next mode" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::routerOrthogonalPadEntry( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.OrthogonalPadEntry" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Orthogonal Pad Entry/Exit" ) )
+        .Tooltip( _( "Make tracks leave and enter pads straight along the pad's own axes, "
+                     "bending only once clear of the pad" ) )
+        .Flags( AF_NONE ) );
 
 TOOL_ACTION PCB_ACTIONS::selectLayerPair( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SelectLayerPair" )

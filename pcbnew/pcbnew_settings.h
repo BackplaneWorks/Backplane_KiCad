@@ -207,6 +207,10 @@ public:
         bool                 m_Live3DRefresh;
 
         bool m_ShowConstraints; ///< Keep the geometric-constraint overlay shown.
+
+        /// Draw the routing plan over the board view (corridors, planes, labels and the "view
+        /// only" tag). Plan view always draws the plan.
+        bool m_ShowRoutingPlan;
     };
 
     struct DIFF_PHASE_SKEW_SETTINGS

@@ -173,6 +173,102 @@ void TEARDROP_MANAGER::ensureCopperIndex() const
         footprint->RunOnChildren( indexCopper, RECURSE_MODE::RECURSE );
 
     m_copperRTree.Build();
+
+    // A keepout that bars tracks bars teardrops: DRC takes a teardrop for a track.
+    auto gatherKeepout =
+            [&]( ZONE* aZone )
+            {
+                if( aZone->GetIsRuleArea() && aZone->GetDoNotAllowTracks() )
+                    m_trackKeepouts.push_back( aZone );
+            };
+
+    auto gatherEdge =
+            [&]( BOARD_ITEM* aItem )
+            {
+                if( aItem->Type() == PCB_SHAPE_T && aItem->IsOnLayer( Edge_Cuts ) )
+                    m_edges.emplace_back( aItem, aItem->GetEffectiveShape( Edge_Cuts ) );
+            };
+
+    for( ZONE* zone : m_board->Zones() )
+        gatherKeepout( zone );
+
+    for( BOARD_ITEM* drawing : m_board->Drawings() )
+        gatherEdge( drawing );
+
+    for( FOOTPRINT* footprint : m_board->Footprints() )
+    {
+        for( ZONE* zone : footprint->Zones() )
+            gatherKeepout( zone );
+
+        for( BOARD_ITEM* item : footprint->GraphicalItems() )
+            gatherEdge( item );
+    }
+}
+
+
+int TEARDROP_MANAGER::edgeClearance( PCB_TRACK* aSourceTrack, BOARD_ITEM* aEdge,
+                                     PCB_LAYER_ID aLayer ) const
+{
+    PTR_PTR_LAYER_CACHE_KEY key = { aSourceTrack, aEdge, aLayer };
+
+    if( auto it = m_edgeClearanceCache.find( key ); it != m_edgeClearanceCache.end() )
+        return it->second;
+
+    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+    int                    clearance = bds.m_CopperEdgeClearance;
+
+    if( std::shared_ptr<DRC_ENGINE> drcEngine = bds.m_DRCEngine )
+    {
+        DRC_CONSTRAINT constraint = drcEngine->EvalRules( EDGE_CLEARANCE_CONSTRAINT, aSourceTrack,
+                                                          aEdge, aLayer );
+
+        if( constraint.Value().HasMin() )
+            clearance = constraint.Value().Min();
+    }
+
+    // As for copper: geometry exactly at the limit passes DRC, so it is kept here.
+    clearance = std::max( 0, clearance - bds.GetDRCEpsilon() );
+    m_edgeClearanceCache.emplace( key, clearance );
+
+    return clearance;
+}
+
+
+bool TEARDROP_MANAGER::violatesKeepoutOrEdge( const SHAPE_POLY_SET& aTeardrop,
+                                              PCB_TRACK* aSourceTrack, PCB_LAYER_ID aLayer ) const
+{
+    BOX2I box = aTeardrop.BBox();
+
+    for( ZONE* keepout : m_trackKeepouts )
+    {
+        if( !keepout->IsOnLayer( aLayer ) || !keepout->GetBoundingBox().Intersects( box ) )
+            continue;
+
+        SHAPE_POLY_SET overlap = aTeardrop;
+        overlap.BooleanIntersection( *keepout->Outline() );
+
+        if( overlap.OutlineCount() > 0 && overlap.Area() > 0.0 )
+            return true;
+    }
+
+    for( const auto& [edge, shape] : m_edges )
+    {
+        if( !shape )
+            continue;
+
+        int   clearance = edgeClearance( aSourceTrack, edge, aLayer );
+        BOX2I reach = box;
+
+        reach.Inflate( clearance + 1 );
+
+        if( !reach.Intersects( shape->BBox() ) )
+            continue;
+
+        if( aTeardrop.Collide( shape.get(), clearance ) )
+            return true;
+    }
+
+    return false;
 }
 
 
@@ -362,6 +458,9 @@ bool TEARDROP_MANAGER::collidesWithOtherNets( const std::vector<VECTOR2I>& aPoin
 
     // The radius has to cover the widest clearance anything can demand, or an obstacle with a
     // generous one of its own is never tested.
+    if( violatesKeepoutOrEdge( teardrop, aSourceTrack, layer ) )
+        return true;
+
     BOX2I box = teardrop.BBox();
     box.Inflate( m_board->GetMaxClearanceValue() );
 

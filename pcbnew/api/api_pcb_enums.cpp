@@ -826,6 +826,7 @@ kiapi::board::TeardropTarget ToProtoEnum( TARGET_TD aValue )
     case TARGET_ROUND: return kiapi::board::TeardropTarget::TDT_ROUND;
     case TARGET_RECT:  return kiapi::board::TeardropTarget::TDT_RECT;
     case TARGET_TRACK: return kiapi::board::TeardropTarget::TDT_TRACK;
+    case TARGET_TJUNCTION: return kiapi::board::TeardropTarget::TDT_T_JUNCTION;
 
     default:
         wxCHECK_MSG( false, kiapi::board::TeardropTarget::TDT_UNKNOWN,
@@ -842,6 +843,7 @@ TARGET_TD FromProtoEnum( kiapi::board::TeardropTarget aValue )
     case kiapi::board::TeardropTarget::TDT_ROUND: return TARGET_ROUND;
     case kiapi::board::TeardropTarget::TDT_RECT:  return TARGET_RECT;
     case kiapi::board::TeardropTarget::TDT_TRACK: return TARGET_TRACK;
+    case kiapi::board::TeardropTarget::TDT_T_JUNCTION: return TARGET_TJUNCTION;
 
     case kiapi::board::TeardropTarget::TDT_UNKNOWN:
     default:

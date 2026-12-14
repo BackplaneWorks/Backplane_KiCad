@@ -494,6 +494,7 @@ set( BMAPS_MID
     ps_diff_pair_tune_length
     ps_diff_pair_tune_phase
     ps_tune_length
+    ps_router
     push_pad_settings
     puzzle_piece
     py_script
@@ -545,6 +546,7 @@ set( BMAPS_MID
     show_footprint
     show_mod_edge
     show_ratsnest
+    show_routing_plan
     showtrack
     show_not_in_posfile
     show_other
@@ -718,6 +720,7 @@ set( BMAPS_256
     teardrop_sizes
     teardrop_rect_sizes
     teardrop_track_sizes
+    teardrop_tjunction_sizes
     )
 
 # Tuning images (250x156 native size )

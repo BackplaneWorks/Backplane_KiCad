@@ -21,6 +21,8 @@
 #ifndef INCLUDE_THREAD_POOL_H_
 #define INCLUDE_THREAD_POOL_H_
 
+#include <functional>
+
 #include <bs_thread_pool.hpp>
 #include <import_export.h>
 
@@ -43,6 +45,16 @@ APIEXPORT thread_pool& GetKiCadThreadPool();
  * Any subsequent calls to GetKiCadThreadPool() will re-initialize the cache.
  */
 APIEXPORT void InvalidateKiCadThreadPool();
+
+/**
+ * Call a function for each index below \a aCount, on the calling thread and on whichever
+ * threads of the pool are free.
+ *
+ * Unlike waiting on tasks submitted to the pool this is safe to use from within a task of the
+ * pool: the caller takes its share of the work, and does all of it if no other thread turns
+ * up.  The calls are made in no particular order.
+ */
+APIEXPORT void ParallelForIdle( int aCount, const std::function<void( int )>& aBody );
 
 
 #endif /* INCLUDE_THREAD_POOL_H_ */
