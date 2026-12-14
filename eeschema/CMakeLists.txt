@@ -597,6 +597,7 @@ set( EESCHEMA_SRCS
     tools/ee_grid_helper.cpp
     tools/rule_area_create_helper.cpp
     tools/sch_actions.cpp
+    tools/sch_command_palette.cpp
     tools/sch_drawing_tools.cpp
     tools/sch_design_block_control.cpp
     tools/sch_edit_table_tool.cpp
