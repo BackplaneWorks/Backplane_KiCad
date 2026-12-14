@@ -807,6 +807,9 @@ SHOVE::SHOVE_STATUS SHOVE::onCollidingSolid( LINE& aCurrent, ITEM* aObstacle, OB
             return onCollidingVia( aObstacle, via, aObstacleInfo, aObstacle->Rank() - 1 );
     }
 
+    if( m_activeTimeLimit && m_activeTimeLimit->Expired() )
+        return SH_INCOMPLETE;
+
     TOPOLOGY topo( m_currentNode );
     TOPOLOGY::CLUSTER cluster = topo.AssembleCluster( aObstacle, aCurrent.Layers().Start(), 10.0 );
 
@@ -823,52 +826,29 @@ SHOVE::SHOVE_STATUS SHOVE::onCollidingSolid( LINE& aCurrent, ITEM* aObstacle, OB
     walkaround.RestrictToCluster( true, cluster );
     walkaround.SetAllowedPolicies( { WALKAROUND::WP_SHORTEST } );
     walkaround.SetIterationLimit( Settings().WalkaroundIterationLimit() ); // fixme: make configurable
+    walkaround.SetTimeLimit( m_activeTimeLimit );
 
     int currentRank = aCurrent.Rank();
-    int nextRank;
+    int nextRank = Settings().JumpOverObstacles() ? currentRank - 1 : currentRank + 10000;
 
     bool success = false;
 
     PNS_DBG( Dbg(), AddItem, &aCurrent, RED, 10000, wxT( "current-line" ) );
 
-    for( int attempt = 0; attempt < 2; attempt++ )
+    WALKAROUND::RESULT status = walkaround.Route( aCurrent );
+
+    if( status.status[ WALKAROUND::WP_SHORTEST ] == WALKAROUND::ST_DONE )
     {
-        if( attempt == 1 || Settings().JumpOverObstacles() )
-            nextRank = currentRank - 1;
-        else
-            nextRank = currentRank + 10000;
-
-    	WALKAROUND::RESULT status = walkaround.Route( aCurrent );
-
-        if( status.status[ WALKAROUND::WP_SHORTEST ] != WALKAROUND::ST_DONE )//fixme policies!
-            continue;
-
         walkaroundLine = status.lines[ WALKAROUND::WP_SHORTEST ];
 
         walkaroundLine.ClearLinks();
         walkaroundLine.Unmark();
-    	walkaroundLine.Line().Simplify2();
+        walkaroundLine.Line().Simplify2();
 
-    	if( walkaroundLine.HasLoops() )
-            continue;
-
-        PNS_DBG( Dbg(), AddItem, &walkaroundLine, BLUE, 10000, wxT( "walk-line" ) );
-
-#if 0
-    	if( aCurrent.Marker() & MK_HEAD )
-    	{
-            walkaroundLine.Mark( MK_HEAD );
-
-            if( m_multiLineMode )
-                continue;
-
-            m_newHead = walkaroundLine;
-        }
-#endif
-
-
-        if( !m_lineStack.empty() )
+        if( !walkaroundLine.HasLoops() && !m_lineStack.empty() )
         {
+            PNS_DBG( Dbg(), AddItem, &walkaroundLine, BLUE, 10000, wxT( "walk-line" ) );
+
             LINE lastLine = m_lineStack.front();
 
             if( lastLine.Collide( &walkaroundLine, m_currentNode, lastLine.Layer() ) )
@@ -876,15 +856,11 @@ SHOVE::SHOVE_STATUS SHOVE::onCollidingSolid( LINE& aCurrent, ITEM* aObstacle, OB
                 LINE dummy( lastLine );
 
                 if( ShoveObstacleLine( walkaroundLine, lastLine, dummy ) )
-                {
                     success = true;
-                    break;
-                }
             }
             else
             {
                 success = true;
-                break;
             }
         }
     }
@@ -1905,6 +1881,7 @@ SHOVE::SHOVE_STATUS SHOVE::shoveMainLoop()
     m_iter = 0;
 
     timeLimit.Restart();
+    m_activeTimeLimit = &timeLimit;
 
     if( m_lineStack.empty() && m_draggedVia )
     {
@@ -1931,6 +1908,7 @@ SHOVE::SHOVE_STATUS SHOVE::shoveMainLoop()
         }
     }
 
+    m_activeTimeLimit = nullptr;
     return st;
 }
 

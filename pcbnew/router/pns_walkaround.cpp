@@ -32,6 +32,7 @@
 #include "pns_router.h"
 #include "pns_debug_decorator.h"
 #include "pns_solid.h"
+#include "time_limit.h"
 
 
 namespace PNS {
@@ -253,7 +254,7 @@ bool WALKAROUND::singleStep()
             auto now = steady_clock::now();
             auto elapsed = duration_cast<milliseconds>( now - start_time ).count();
 
-            if( elapsed > timeout_ms )
+            if( ( m_timeLimit && m_timeLimit->Expired() ) || elapsed > timeout_ms )
             {
                 PNS_DBG( Dbg(), Message, wxString::Format( "processCluster timeout after %d ms", timeout_ms ) );
                 PNS_DBGN( Dbg(), EndGroup );
@@ -439,6 +440,17 @@ const WALKAROUND::RESULT WALKAROUND::Route( const LINE& aInitialPath )
 
     while( m_iteration < m_iterationLimit )
     {
+        if( m_timeLimit && m_timeLimit->Expired() )
+        {
+            for( int pol = 0; pol < MaxWalkPolicies; pol++ )
+            {
+                if( m_enabledPolicies[pol] && m_currentResult.status[pol] == ST_IN_PROGRESS )
+                    m_currentResult.status[pol] = ST_STUCK;
+            }
+
+            break;
+        }
+
         bool finished = false;
         singleStep();
 
