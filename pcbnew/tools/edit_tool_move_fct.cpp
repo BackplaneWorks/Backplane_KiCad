@@ -1306,8 +1306,7 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
         if( !smartGuideHintShown && !grid.SmartGuides().References().empty() )
         {
             smartGuideHintShown = true;
-            editFrame->SetStatusText( _( "Smart guides: hold Shift to move freely, Alt for diagonal and "
-                                         "two-point guides first" ) );
+            editFrame->SetStatusText( _( "Shift: move freely  |  Alt: diagonal guides" ) );
         }
 
         bool isSkip = evt->IsAction( &PCB_ACTIONS::skip ) && moveIndividually;
