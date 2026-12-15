@@ -51,7 +51,8 @@ struct ZONE_LAYER_PROPERTIES;
 class PCB_WRITER_V10
 {
 public:
-    static constexpr int FORMAT_VERSION = 20260206;
+    static constexpr int         FORMAT_VERSION = 20260206;
+    static constexpr const char* GENERATOR_VERSION = "10.0";
 
     PCB_WRITER_V10() :
             m_board( nullptr ),

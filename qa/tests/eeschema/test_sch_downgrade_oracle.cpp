@@ -1432,4 +1432,44 @@ BOOST_AUTO_TEST_CASE( EmbeddedAttachmentsUseLegacyChecksumsInSchematicCacheAndLi
 }
 
 
+BOOST_AUTO_TEST_CASE( DowngradeWritesTargetGeneratorVersion )
+{
+    KI_TEST::SCOPED_TEMP_DIR tmp( "kicad_qa_sch_genver", "" );
+
+    for( const auto& [target, expectedGenVer] :
+         std::vector<std::pair<const DOWNGRADE_TARGET*, std::string>>{ { &kicad10, "10.0" }, { &kicad9, "9.0" } } )
+    {
+        SETTINGS_MANAGER           settings;
+        std::unique_ptr<SCHEMATIC> schematic;
+        KI_TEST::LoadSchematic( settings, wxT( "../downgrade/golden/current/body_styles" ), schematic );
+        BOOST_REQUIRE( schematic );
+
+        SCH_SCREENS allScreens( schematic->Root() );
+
+        for( SCH_SCREEN* screen = allScreens.GetFirst(); screen; screen = allScreens.GetNext() )
+            DowngradeScreenInPlace( screen, *target );
+
+        const std::string schDest = ( tmp.Path() / ( "out_" + expectedGenVer + ".kicad_sch" ) ).string();
+        SaveSchematicForTarget( schematic->GetTopLevelSheet(), schematic.get(), schDest, *target );
+
+        const std::string schContent = KI_TEST::ReadGoldenText( schDest );
+        BOOST_CHECK( schContent.find( "(generator_version \"" + expectedGenVer + "\")" ) != std::string::npos );
+        BOOST_CHECK( schContent.find( "(generator_version \"10.99\")" ) == std::string::npos );
+
+        std::vector<LIB_SYMBOL*> symbols;
+
+        for( auto& [name, sym] : schematic->RootScreen()->GetLibSymbols() )
+            symbols.push_back( sym );
+
+        BOOST_REQUIRE( !symbols.empty() );
+        const std::string symDest = ( tmp.Path() / ( "out_" + expectedGenVer + ".kicad_sym" ) ).string();
+        SaveSymbolLibraryForTarget( symbols, symDest, *target );
+
+        const std::string symContent = KI_TEST::ReadGoldenText( symDest );
+        BOOST_CHECK( symContent.find( "(generator_version \"" + expectedGenVer + "\")" ) != std::string::npos );
+        BOOST_CHECK( symContent.find( "(generator_version \"10.99\")" ) == std::string::npos );
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -26,7 +26,6 @@
 #include <wx/mstream.h>
 #include <base_units.h>
 #include <bitmap_base.h>
-#include <build_version.h>
 #include <schematic_lexer.h>
 
 using namespace TSCHEMATIC_T;
@@ -730,7 +729,7 @@ void SCH_WRITER_V9::SaveSymbolLibrary( const wxString& aFileName, const std::vec
 
     formatter.Print( "(kicad_symbol_lib (version %d) (generator \"kicad_symbol_editor\") "
                      "(generator_version \"%s\")",
-                     SCH_WRITER_V9::SYMBOL_LIB_VERSION, GetMajorMinorVersion().c_str().AsChar() );
+                     SCH_WRITER_V9::SYMBOL_LIB_VERSION, SCH_WRITER_V9::GENERATOR_VERSION );
 
     for( LIB_SYMBOL* symbol : aSymbols )
         libSaveSymbol( symbol, formatter, wxEmptyString );
@@ -758,8 +757,8 @@ void SCH_WRITER_V9::Format( SCH_SHEET* aSheet )
     else
         m_schematic->GetEmbeddedFiles()->ClearEmbeddedFonts();
 
-    m_out->Print( "(kicad_sch (version %d) (generator \"eeschema\") (generator_version %s)",
-                  SCH_WRITER_V9::FORMAT_VERSION, m_out->Quotew( GetMajorMinorVersion() ).c_str() );
+    m_out->Print( "(kicad_sch (version %d) (generator \"eeschema\") (generator_version \"%s\")",
+                  SCH_WRITER_V9::FORMAT_VERSION, SCH_WRITER_V9::GENERATOR_VERSION );
 
     KICAD_FORMAT::LEGACY::FormatUuid( m_out, screen->GetUuid() );
 
