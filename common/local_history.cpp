@@ -1579,6 +1579,97 @@ bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
     return head_time > save_time;
 }
 
+bool LOCAL_HISTORY::HeadNewerThanProjectFiles( const wxString& aProjectPath )
+{
+    wxString        hist = historyPath( aProjectPath );
+    git_repository* repo = nullptr;
+
+    if( git_repository_open( &repo, hist.mb_str().data() ) != 0 )
+        return false;
+
+    git_oid     headOid;
+    git_commit* head = nullptr;
+    git_tree*   tree = nullptr;
+
+    if( git_reference_name_to_id( &headOid, repo, "HEAD" ) != 0 || git_commit_lookup( &head, repo, &headOid ) != 0 )
+    {
+        git_repository_free( repo );
+        return false;
+    }
+
+    if( git_commit_tree( &tree, head ) != 0 )
+    {
+        git_commit_free( head );
+        git_repository_free( repo );
+        return false;
+    }
+
+    wxFileName root;
+    root.AssignDir( aProjectPath );
+
+    struct WALK_CTX
+    {
+        wxString   root;
+        git_time_t headTime;
+        bool       differs;
+        bool       diskNewer;
+    } ctx{ root.GetPath(), git_commit_time( head ), false, false };
+
+    // Only a file whose content differs from HEAD's matters: a restore would overwrite it.  If
+    // any such file was written at or after the HEAD commit (headless and IPC saves never reach
+    // the history), HEAD is not the newer state and restoring it would lose work.
+    auto check = []( const char* aRoot, const git_tree_entry* aEntry, void* aPayload ) -> int
+    {
+        WALK_CTX* c = static_cast<WALK_CTX*>( aPayload );
+
+        if( git_tree_entry_type( aEntry ) != GIT_OBJECT_BLOB )
+            return 0;
+
+        wxFileName fn( c->root + wxFILE_SEP_PATH + wxString::FromUTF8( aRoot )
+                       + wxString::FromUTF8( git_tree_entry_name( aEntry ) ) );
+
+        // Per-user view state, rewritten whenever a project closes: not part of the design
+        if( fn.GetExt() == FILEEXT::ProjectLocalSettingsFileExtension )
+            return 0;
+
+        wxString full = fn.GetFullPath();
+
+        if( !wxFileExists( full ) )
+        {
+            c->differs = true;
+            return 0;
+        }
+
+        git_oid diskOid;
+
+        if( git_odb_hashfile( &diskOid, full.utf8_str().data(), GIT_OBJECT_BLOB ) == 0
+                && git_oid_equal( &diskOid, git_tree_entry_id( aEntry ) ) )
+        {
+            return 0;
+        }
+
+        c->differs = true;
+
+        time_t mtime = wxFileModificationTime( full );
+
+        if( mtime != (time_t) -1 && (git_time_t) mtime >= c->headTime )
+        {
+            c->diskNewer = true;
+            return -1;
+        }
+
+        return 0;
+    };
+
+    git_tree_walk( tree, GIT_TREEWALK_PRE, check, &ctx );
+
+    git_tree_free( tree );
+    git_commit_free( head );
+    git_repository_free( repo );
+
+    return ctx.differs && !ctx.diskNewer;
+}
+
 bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, const wxString& aFileType,
                                                const wxString& aMessage )
 {

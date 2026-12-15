@@ -1191,8 +1191,21 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
     if( aProjectFileName.IsDirWritable() )
         SetMruPath( Prj().GetProjectPath() );
 
-    if( Pgm().GetCommonSettings()->AutosaveUsesLocalHistory()
-            && Kiway().LocalHistory().HeadNewerThanLastSave( Prj().GetProjectPath() ) )
+    bool offerRestore = Pgm().GetCommonSettings()->AutosaveUsesLocalHistory()
+                        && Kiway().LocalHistory().HeadNewerThanLastSave( Prj().GetProjectPath() );
+
+    // Saves that never reach the history (headless and IPC ones) can leave an autosave HEAD that
+    // is newer than the last tagged save but older than the files on disk: nothing to recover
+    // there, and restoring it would overwrite newer work.  Record the files instead so the
+    // history catches up.
+    if( offerRestore && !Kiway().LocalHistory().HeadNewerThanProjectFiles( Prj().GetProjectPath() ) )
+    {
+        offerRestore = false;
+        Kiway().LocalHistory().CommitFullProjectSnapshot( Prj().GetProjectPath(), wxS( "Project files newer than history" ) );
+        Kiway().LocalHistory().TagSave( Prj().GetProjectPath(), wxS( "project" ) );
+    }
+
+    if( offerRestore )
     {
         wxString head = Kiway().LocalHistory().GetHeadHash( Prj().GetProjectPath() );
         wxString caption = _( "Recover Unsaved Changes" );
