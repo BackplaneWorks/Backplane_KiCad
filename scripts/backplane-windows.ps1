@@ -53,6 +53,7 @@ cmake -S . -B $build -G Ninja @cacheArgs `
     -DKICAD_SCRIPTING_WXPYTHON=OFF -DKICAD_USE_OCC=ON -DKICAD_USE_API=ON `
     -DKICAD_USE_SENTRY=OFF -DKICAD_USE_PCH=OFF -DKICAD_WIN32_INSTALL_PDBS=ON `
     "-DKICAD_VERSION_EXTRA=$versionExtra" "-DBACKPLANE_FORK_VERSION=$version" `
+    "-DBACKPLANE_SOURCE_COMMIT=$(git rev-parse HEAD)" `
     "-DBACKPLANE_UPSTREAM_COMMIT=$upstream"
 $extra = Select-String -LiteralPath (Join-Path $build 'CMakeCache.txt') -Pattern '^KICAD_VERSION_EXTRA:STRING=(.*)$'
 if (!$extra -or $extra.Matches[0].Groups[1].Value -ne $versionExtra) {

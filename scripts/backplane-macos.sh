@@ -35,6 +35,7 @@ cmake -S . -B "$build" -G Ninja \
   -DKICAD_USE_SENTRY=OFF -DKICAD_USE_PCH=OFF \
   -DKICAD_RUNTIME_PYTHON_EXECUTABLE= \
   -DKICAD_VERSION_EXTRA="$version_extra" -DBACKPLANE_FORK_VERSION="$version" \
+  -DBACKPLANE_SOURCE_COMMIT="$(git rev-parse HEAD)" \
   -DBACKPLANE_UPSTREAM_COMMIT="$(cat BACKPLANE_UPSTREAM)"
 grep -Fqx "KICAD_VERSION_EXTRA:STRING=$version_extra" "$build/CMakeCache.txt" || {
   echo 'CMake lost the exact Backplane version suffix; refusing to build' >&2
