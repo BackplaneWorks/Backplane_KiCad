@@ -26,19 +26,23 @@
 #include <preview_items/preview_utils.h>
 #include <view/view.h>
 
+#include <wx/arrstr.h>
+
 using KIGFX::COLOR4D;
 
 
 SKETCH_ROUTE_OVERLAY::SKETCH_ROUTE_OVERLAY() :
         EDA_ITEM( NOT_USED ),
-        m_ribbonColor( 0.25, 0.75, 1.0, 1.0 )
+        m_ribbonColor( 0.25, 0.75, 1.0, 1.0 ),
+        m_guideMuted( false )
 {
 }
 
 
-void SKETCH_ROUTE_OVERLAY::SetGuide( const SHAPE_LINE_CHAIN& aGuide, int aHalfWidth )
+void SKETCH_ROUTE_OVERLAY::SetGuide( const SHAPE_LINE_CHAIN& aGuide, int aHalfWidth, bool aMuted )
 {
     m_guide = aGuide;
+    m_guideMuted = aMuted;
     m_ribbon.RemoveAllContours();
 
     if( m_guide.PointCount() < 2 || aHalfWidth <= 0 )
@@ -73,87 +77,149 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
     // The text goes on both layers (its shadow under it); the shapes on one
     if( aLayer == LAYER_GP_OVERLAY )
     {
-        const double px = 1.0 / gal.GetWorldScale();
+        const double  px = 1.0 / gal.GetWorldScale();
+        const COLOR4D edge( 0.0, 0.0, 0.0, 0.6 );
+        const COLOR4D white( 1.0, 1.0, 1.0, 1.0 );
+        const COLOR4D pickColor( 1.0, 0.84, 0.2, 1.0 );
+        const COLOR4D failColor( 1.0, 0.3, 0.25, 1.0 );
+        const COLOR4D offerColor( 0.35, 1.0, 0.95, 1.0 );
 
         gal.SetLayerDepth( gal.GetMinDepth() );
 
-        if( m_ribbon.OutlineCount() > 0 )
+        // A line of a width in pixels with a dark edge, which reads on copper of any colour
+        auto line =
+                [&]( const VECTOR2D& aA, const VECTOR2D& aB, double aWidthPx, const COLOR4D& aColor )
+                {
+                    gal.SetIsFill( false );
+                    gal.SetIsStroke( true );
+                    gal.SetLineWidth( ( aWidthPx + 3.0 ) * px );
+                    gal.SetStrokeColor( edge );
+                    gal.DrawLine( aA, aB );
+                    gal.SetLineWidth( aWidthPx * px );
+                    gal.SetStrokeColor( aColor );
+                    gal.DrawLine( aA, aB );
+                };
+
+        auto dot =
+                [&]( const VECTOR2D& aAt, double aRadiusPx, const COLOR4D& aColor )
+                {
+                    gal.SetIsFill( true );
+                    gal.SetIsStroke( true );
+                    gal.SetLineWidth( 1.5 * px );
+                    gal.SetStrokeColor( edge );
+                    gal.SetFillColor( aColor );
+                    gal.DrawCircle( aAt, aRadiusPx * px );
+                };
+
+        // The routes on offer: a glow around each, and a bright core, so that what Enter would
+        // add stands apart from the tracks the board has
+        if( !m_previewTracks.empty() || !m_previewVias.empty() )
+        {
+            gal.SetIsFill( false );
+            gal.SetIsStroke( true );
+            gal.SetStrokeColor( offerColor.WithAlpha( 0.4 ) );
+
+            for( const TRACK& track : m_previewTracks )
+            {
+                gal.SetLineWidth( track.m_width + 6.0 * px );
+                gal.DrawLine( track.m_seg.A, track.m_seg.B );
+            }
+
+            gal.SetLineWidth( 1.5 * px );
+            gal.SetStrokeColor( white.WithAlpha( 0.95 ) );
+
+            for( const TRACK& track : m_previewTracks )
+                gal.DrawLine( track.m_seg.A, track.m_seg.B );
+
+            gal.SetLineWidth( 2.0 * px );
+            gal.SetStrokeColor( offerColor.WithAlpha( 0.9 ) );
+
+            for( const VIA& via : m_previewVias )
+                gal.DrawCircle( via.m_pos, via.m_diameter / 2.0 + 3.0 * px );
+        }
+
+        if( m_ribbon.OutlineCount() > 0 && !m_guideMuted )
         {
             gal.SetIsFill( true );
             gal.SetIsStroke( false );
-            gal.SetFillColor( m_ribbonColor.WithAlpha( 0.16 ) );
+            gal.SetFillColor( m_ribbonColor.WithAlpha( 0.28 ) );
             gal.DrawPolygon( m_ribbon );
 
             gal.SetIsFill( false );
             gal.SetIsStroke( true );
-            gal.SetLineWidth( 1.5 * px );
-            gal.SetStrokeColor( m_ribbonColor.WithAlpha( 0.55 ) );
+            gal.SetLineWidth( 1.0 * px );
+            gal.SetStrokeColor( white.WithAlpha( 0.6 ) );
 
             for( int i = 0; i < m_ribbon.OutlineCount(); i++ )
                 gal.DrawPolyline( m_ribbon.COutline( i ) );
         }
 
-        gal.SetIsFill( false );
-        gal.SetIsStroke( true );
-
         if( m_guide.PointCount() >= 2 )
         {
-            gal.SetLineWidth( 2.5 * px );
-            gal.SetStrokeColor( m_ribbonColor.WithAlpha( 0.95 ) );
-            gal.DrawPolyline( m_guide );
-
-            // An arrow head: the bundle runs the way the guide was drawn
-            const VECTOR2D tip = m_guide.CLastPoint();
-            VECTOR2D       dir = tip - VECTOR2D( m_guide.CPoint( -2 ) );
-
-            if( dir.EuclideanNorm() > 0 )
+            if( m_guideMuted )
             {
-                dir = dir.Resize( 12.0 * px );
+                gal.SetIsFill( false );
+                gal.SetIsStroke( true );
+                gal.SetLineWidth( 1.0 * px );
+                gal.SetStrokeColor( white.WithAlpha( 0.35 ) );
+                gal.DrawPolyline( m_guide );
+            }
+            else
+            {
+                for( int i = 0; i + 1 < m_guide.PointCount(); i++ )
+                    line( m_guide.CPoint( i ), m_guide.CPoint( i + 1 ), 2.5, white );
 
-                const VECTOR2D side( -dir.y * 0.5, dir.x * 0.5 );
+                // Where it starts, and an arrow head: the bundle runs the way the guide was drawn
+                dot( m_guide.CPoint( 0 ), 4.0, white );
 
-                gal.DrawLine( tip, tip - dir + side );
-                gal.DrawLine( tip, tip - dir - side );
+                const VECTOR2D tip = m_guide.CLastPoint();
+                VECTOR2D       dir = tip - VECTOR2D( m_guide.CPoint( -2 ) );
+
+                if( dir.EuclideanNorm() > 0 )
+                {
+                    dir = dir.Resize( 14.0 * px );
+
+                    const VECTOR2D side( -dir.y * 0.45, dir.x * 0.45 );
+                    const VECTOR2D head[3] = { tip + dir * 0.4, tip - dir + side, tip - dir - side };
+
+                    gal.SetIsFill( true );
+                    gal.SetIsStroke( true );
+                    gal.SetLineWidth( 1.5 * px );
+                    gal.SetStrokeColor( edge );
+                    gal.SetFillColor( white );
+                    gal.DrawPolygon( head, 3 );
+                }
             }
         }
 
-        // Picked connections: the ratsnest line made plain, with a ring on each end
-        gal.SetLineWidth( 2.0 * px );
-        gal.SetStrokeColor( COLOR4D( 1.0, 0.92, 0.35, 0.9 ) );
+        // Picked connections: the ratsnest line made plain, with a dot on each pad it joins
+        for( const LINK& link : m_picked )
+            line( link.m_a, link.m_b, 2.0, pickColor );
 
         for( const LINK& link : m_picked )
         {
-            gal.DrawLine( link.m_a, link.m_b );
-            gal.DrawCircle( link.m_a, 5.0 * px );
-            gal.DrawCircle( link.m_b, 5.0 * px );
+            dot( link.m_a, 4.5, pickColor );
+            dot( link.m_b, 4.5, pickColor );
         }
 
         // Unrouted after an attempt: red, with a cross at each end
-        gal.SetLineWidth( 2.5 * px );
-        gal.SetStrokeColor( COLOR4D( 1.0, 0.25, 0.2, 0.95 ) );
-
         for( const LINK& link : m_failed )
         {
-            gal.DrawLine( link.m_a, link.m_b );
+            line( link.m_a, link.m_b, 2.5, failColor );
 
             for( const VECTOR2I& end : { link.m_a, link.m_b } )
             {
                 const VECTOR2D c( end );
                 const double   r = 6.0 * px;
 
-                gal.DrawLine( c + VECTOR2D( -r, -r ), c + VECTOR2D( r, r ) );
-                gal.DrawLine( c + VECTOR2D( -r, r ), c + VECTOR2D( r, -r ) );
+                line( c + VECTOR2D( -r, -r ), c + VECTOR2D( r, r ), 2.5, failColor );
+                line( c + VECTOR2D( -r, r ), c + VECTOR2D( r, -r ), 2.5, failColor );
             }
         }
 
-        if( m_pickStroke.size() >= 2 )
-        {
-            gal.SetLineWidth( 6.0 * px );
-            gal.SetStrokeColor( COLOR4D( 1.0, 0.92, 0.35, 0.45 ) );
-
-            for( size_t i = 0; i + 1 < m_pickStroke.size(); i++ )
-                gal.DrawLine( m_pickStroke[i], m_pickStroke[i + 1] );
-        }
+        // The sweep that is picking
+        for( size_t i = 0; i + 1 < m_pickStroke.size(); i++ )
+            line( m_pickStroke[i], m_pickStroke[i + 1], 3.5, pickColor.WithAlpha( 0.9 ) );
     }
 
     if( !m_hud.IsEmpty() )
@@ -171,7 +237,10 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         if( m_cursor.y < viewport.GetY() + viewport.GetHeight() * 0.2 )
             quadrant.y = -1;
 
-        KIGFX::PREVIEW::DrawTextNextToCursor( aView, m_cursor, quadrant, m_hud,
+        wxArrayString lines;
+        lines.Add( m_hud );
+
+        KIGFX::PREVIEW::DrawTextNextToCursor( aView, m_cursor, quadrant, lines,
                                               aLayer == LAYER_SELECT_OVERLAY );
     }
 }

@@ -182,9 +182,28 @@ SHAPE_LINE_CHAIN Simplify( const std::vector<VECTOR2I>& aPoints, int aTolerance 
 }
 
 
-int RibbonHalfWidth( int aCount, int aPitch, int aViaDiameter, int aClearance )
+int RibbonHalfWidth( const std::vector<int>& aWidths, const std::vector<int>& aClearances )
 {
-    return std::max( 4 * aPitch, aCount * aPitch / 2 + 2 * aPitch ) + aViaDiameter + aClearance;
+    if( aWidths.empty() || aWidths.size() != aClearances.size() )
+        return 0;
+
+    int64_t total = 0;
+    int     margin = 0;
+
+    for( size_t i = 0; i < aWidths.size(); i++ )
+    {
+        total += std::max( 0, aWidths[i] );
+        margin = std::max( margin, aClearances[i] );
+
+        // Neighbours keep the larger of their two clearances apart
+        if( i + 1 < aWidths.size() )
+            total += std::max( 0, std::max( aClearances[i], aClearances[i + 1] ) );
+    }
+
+    // Half a clearance each side, which is what the bundle keeps free of other copper's share
+    total += std::max( 0, margin );
+
+    return (int) std::min<int64_t>( ( total + 1 ) / 2, std::numeric_limits<int>::max() );
 }
 
 } // namespace SKETCH_GESTURE

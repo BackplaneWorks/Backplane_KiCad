@@ -63,12 +63,14 @@ std::vector<int> Sweep( const std::vector<VECTOR2I>& aStroke, const std::vector<
 SHAPE_LINE_CHAIN Simplify( const std::vector<VECTOR2I>& aPoints, int aTolerance );
 
 /**
- * Half the width of the ribbon a bundle of \a aCount tracks takes along its guide, the same
- * room the router gives it (SKETCH_ROUTER's corridor when m_guideHalfWidth is 0).
+ * Half the width of the band the tracks of a bundle take side by side: their widths, the
+ * clearance between each two neighbours, and half a clearance outside the first and the last.
+ * It shows the copper to come, not the room the router searches for a way in, which is wider.
  *
- * @param aPitch track width plus clearance of the widest member
+ * @param aWidths track width of each connection, in the order they are picked
+ * @param aClearances clearance of each, as many as there are widths
  */
-int RibbonHalfWidth( int aCount, int aPitch, int aViaDiameter, int aClearance );
+int RibbonHalfWidth( const std::vector<int>& aWidths, const std::vector<int>& aClearances );
 
 } // namespace SKETCH_GESTURE
 

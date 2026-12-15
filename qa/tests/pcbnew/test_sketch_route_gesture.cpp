@@ -163,21 +163,29 @@ BOOST_AUTO_TEST_CASE( SimplifyDegenerateStrokes )
 }
 
 
-BOOST_AUTO_TEST_CASE( RibbonGrowsWithBundle )
+BOOST_AUTO_TEST_CASE( RibbonIsAsWideAsTheBundle )
 {
-    const int pitch = 400000;       // 0.2 mm track, 0.2 mm clearance
-    const int via = 600000;
-    const int clearance = 200000;
+    const int width = 200000;       // 0.2 mm track
+    const int clearance = 200000;   // 0.2 mm clearance
 
-    const int one = SKETCH_GESTURE::RibbonHalfWidth( 1, pitch, via, clearance );
-    const int eight = SKETCH_GESTURE::RibbonHalfWidth( 8, pitch, via, clearance );
-    const int thirtyTwo = SKETCH_GESTURE::RibbonHalfWidth( 32, pitch, via, clearance );
+    auto full =
+            [&]( int aCount )
+            {
+                return 2 * SKETCH_GESTURE::RibbonHalfWidth( std::vector<int>( aCount, width ),
+                                                            std::vector<int>( aCount, clearance ) );
+            };
 
-    // Never narrower than a few tracks and a via; wide enough for the whole bundle
-    BOOST_CHECK_GE( one, 4 * pitch + via );
-    BOOST_CHECK_GE( thirtyTwo, 32 * pitch / 2 );
-    BOOST_CHECK_LE( one, eight );
-    BOOST_CHECK_LT( eight, thirtyTwo );
+    // The tracks, the gaps between them and half a clearance outside: no wider than that
+    BOOST_CHECK_EQUAL( full( 1 ), 400000 );
+    BOOST_CHECK_EQUAL( full( 4 ), 4 * width + 3 * clearance + clearance );
+    BOOST_CHECK_EQUAL( full( 8 ), 8 * width + 7 * clearance + clearance );
+
+    // Classes of different sizes add up as they are, the larger clearance between neighbours
+    BOOST_CHECK_EQUAL( 2 * SKETCH_GESTURE::RibbonHalfWidth( { 200000, 1000000 }, { 200000, 300000 } ),
+                       200000 + 300000 + 1000000 + 300000 );
+
+    BOOST_CHECK_EQUAL( SKETCH_GESTURE::RibbonHalfWidth( {}, {} ), 0 );
+    BOOST_CHECK_EQUAL( SKETCH_GESTURE::RibbonHalfWidth( { 200000 }, {} ), 0 );
 }
 
 

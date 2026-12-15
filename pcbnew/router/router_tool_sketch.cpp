@@ -61,9 +61,14 @@
 #include "pns_kicad_iface.h"
 #include "pns_node.h"
 #include "pns_router.h"
+#include "pns_segment.h"
 #include "pns_sketch_router.h"
+#include "pns_via.h"
 #include "sketch_route_gesture.h"
 #include "sketch_route_overlay.h"
+
+#include <backplane/plan_view_item.h>
+#include <pcb_draw_panel_gal.h>
 
 using namespace KIGFX;
 
@@ -345,6 +350,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
         SKETCH_ROUTE_OVERLAY* m_overlay;
         PNS_KICAD_IFACE*      m_iface;
         ATTEMPT*              m_preview;
+        bool                  m_planWasShown;
 
         ~SESSION_GUARD()
         {
@@ -352,19 +358,40 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
             m_preview->Discard();
             m_view->Remove( m_overlay );
             m_frame->GetInfoBar()->Dismiss();
+            m_frame->SetStatusText( wxEmptyString );
+
+            if( m_planWasShown )
+            {
+                if( PLAN_VIEW_ITEM* plan = m_frame->GetCanvas()->GetPlanView() )
+                {
+                    plan->SetShown( true );
+                    m_frame->GetCanvas()->RefreshPlan();
+                }
+            }
         }
     };
 
-    SESSION_GUARD guard{ frame, view, &overlay, m_iface, &preview };
+    // The routing plan's lanes and labels lie over the very copper being routed here, and are
+    // not what this tool goes by; they come back when it ends
+    bool planWasShown = false;
+
+    if( PLAN_VIEW_ITEM* plan = frame->GetCanvas()->GetPlanView() )
+    {
+        if( plan->IsShown() && !plan->IsPlanView() )
+        {
+            planWasShown = true;
+            plan->SetShown( false );
+            frame->GetCanvas()->RefreshPlan();
+        }
+    }
+
+    SESSION_GUARD guard{ frame, view, &overlay, m_iface, &preview, planWasShown };
 
     view->Add( &overlay );
 
     controls->ShowCursor( true );
     controls->ForceCursorPosition( false );
     frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
-
-    frame->ShowInfoBarMsg( _( "Sweep pads or ratsnest lines. Shift adds. Draw a guide. "
-                              "Enter routes, Backspace steps back, Esc exits." ) );
 
     // Every unrouted connection of the board, for the pointer to pick from
     std::vector<SKETCH_GESTURE::RATLINE> ratlines;
@@ -437,13 +464,12 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                 quietUntil = CLOCK::now() + std::chrono::milliseconds( 350 );
             };
 
-    // Half the ribbon's width for the connections picked now
+    // Half the width of the band the picked connections' tracks take side by side
     auto ribbonHalfWidth =
             [&]()
             {
-                int pitch = 0;
-                int clearance = 0;
-                int viaDiameter = 0;
+                std::vector<int> widths;
+                std::vector<int> clearances;
 
                 for( const PNS::SKETCH_CONNECTION& conn : connections )
                 {
@@ -454,19 +480,11 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                     if( !netClass )
                         continue;
 
-                    const int width = std::max( 0, netClass->GetTrackWidth() );
-                    const int clear = std::max( 0, netClass->GetClearance() );
-
-                    pitch = std::max( pitch, width + clear );
-                    clearance = std::max( clearance, clear );
-                    viaDiameter = std::max( viaDiameter, netClass->GetViaDiameter() );
+                    widths.push_back( std::max( 0, netClass->GetTrackWidth() ) );
+                    clearances.push_back( std::max( 0, netClass->GetClearance() ) );
                 }
 
-                if( pitch <= 0 )
-                    return 0;
-
-                return SKETCH_GESTURE::RibbonHalfWidth( (int) connections.size(), pitch, viaDiameter,
-                                                        clearance );
+                return SKETCH_GESTURE::RibbonHalfWidth( widths, clearances );
             };
 
     auto links =
@@ -491,11 +509,54 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                 return result;
             };
 
+    // What the user is at: said once in the bar above the board, the keys that are not the
+    // main one in the status bar, and a few words beside the pointer
+    enum class STEP { NONE, PICK, GUIDE, REVIEW };
+
+    STEP     shownStep = STEP::NONE;
+    wxString shownKeys;
+
+    auto announce =
+            [&]( STEP aStep, const wxString& aKeys )
+            {
+                if( aStep != shownStep )
+                {
+                    shownStep = aStep;
+
+                    switch( aStep )
+                    {
+                    case STEP::PICK:
+                        frame->ShowInfoBarMsg( _( "Step 1 of 3 · Pick: sweep across the pads or "
+                                                  "ratsnest lines to route" ) );
+                        break;
+
+                    case STEP::GUIDE:
+                        frame->ShowInfoBarMsg( _( "Step 2 of 3 · Guide: drag or click the path "
+                                                  "the tracks should take, then Enter" ) );
+                        break;
+
+                    case STEP::REVIEW:
+                        frame->ShowInfoBarMsg( _( "Step 3 of 3 · Review: Enter keeps the routes, "
+                                                  "Esc discards them" ) );
+                        break;
+
+                    case STEP::NONE:
+                        break;
+                    }
+                }
+
+                if( aKeys != shownKeys )
+                {
+                    shownKeys = aKeys;
+                    frame->SetStatusText( aKeys );
+                }
+            };
+
     auto refresh =
             [&]( const VECTOR2I& aCursor )
             {
-                wxArrayString hud;
-                const int     count = (int) connections.size();
+                wxString  hud;
+                const int count = (int) connections.size();
 
                 if( IsCopperLayer( frame->GetActiveLayer() ) )
                     overlay.SetRibbonColor( frame->GetColorSettings()->GetColor( frame->GetActiveLayer() ) );
@@ -507,19 +568,31 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                     overlay.SetPicked( {} );
                     overlay.SetFailed( links( &stats.m_failed ) );
                     overlay.SetPickStroke( {} );
-                    overlay.SetGuide( routedGuide, 0 );
+                    overlay.SetGuide( routedGuide, 0, true );
 
-                    hud.Add( wxString::Format( _( "Routed %d of %d  ·  %d vias  ·  %s  ·  %.1f s" ),
-                                               stats.m_routed, stats.m_connections, stats.m_vias,
-                                               frame->MessageTextFromValue( (double) stats.m_length ),
-                                               stats.m_elapsedMs / 1000.0 ) );
+                    if( stats.m_routed > 0 )
+                    {
+                        hud = wxString::Format( _( "%d of %d routed" ), stats.m_routed,
+                                                stats.m_connections );
+
+                        if( stats.m_vias > 0 )
+                            hud += wxString::Format( _( "  ·  %d vias" ), stats.m_vias );
+                    }
+                    else
+                    {
+                        hud = _( "No way found" );
+                    }
+
+                    wxString keys = wxString::Format( _( "%s in %.1f s  ·  Drag: new guide  ·  "
+                                                         "Layer keys: reroute there  ·  "
+                                                         "Backspace: redraw the guide" ),
+                                                      frame->MessageTextFromValue( (double) stats.m_length ),
+                                                      stats.m_elapsedMs / 1000.0 );
 
                     if( stats.m_timedOut )
-                        hud.Add( _( "Out of time: the rest is left unrouted" ) );
+                        keys = _( "Out of time, the rest is left unrouted  ·  " ) + keys;
 
-                    hud.Add( stats.m_routed > 0 ? _( "Enter or click: accept  ·  drag: new guide" )
-                                                : _( "No way found  ·  drag: new guide" ) );
-                    hud.Add( _( "Backspace: redraw  ·  layer keys: reroute  ·  Esc: discard" ) );
+                    announce( STEP::REVIEW, keys );
                 }
                 else
                 {
@@ -552,31 +625,29 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
 
                     if( stroke == STROKE::PICK )
                     {
-                        hud.Add( wxString::Format( _( "Picking: %d connections" ),
-                                                   count + (int) strokeHits.size() ) );
+                        hud = wxString::Format( _( "%d picked" ), count + (int) strokeHits.size() );
+                        announce( STEP::PICK, _( "Release to pick  ·  Shift+sweep adds to the pick" ) );
                     }
                     else if( count == 0 )
                     {
-                        if( !lastResult.IsEmpty() )
-                            hud.Add( lastResult );
+                        if( ratlines.empty() )
+                            hud = _( "Nothing left to route" );
+                        else if( !lastResult.IsEmpty() )
+                            hud = lastResult;
 
-                        hud.Add( ratlines.empty() ? _( "Nothing left to route" )
-                                                  : _( "Sweep across pads or ratsnest lines to pick" ) );
+                        announce( STEP::PICK, _( "Sweep: pick  ·  Esc: leave Sketch Route" ) );
                     }
                     else
                     {
-                        hud.Add( wxString::Format( _( "%d connections  ·  %s" ), count,
-                                                   board()->GetLayerName( frame->GetActiveLayer() ) ) );
+                        hud = wxString::Format( _( "%d picked  ·  %s" ), count,
+                                                board()->GetLayerName( frame->GetActiveLayer() ) );
 
-                        if( guidePoints.empty() )
-                        {
-                            hud.Add( _( "Drag or click a guide  ·  Enter: route without one" ) );
-                            hud.Add( _( "Shift+sweep: pick more  ·  Backspace: unpick" ) );
-                        }
-                        else if( stroke != STROKE::GUIDE )
-                        {
-                            hud.Add( _( "Enter or double-click: route  ·  Backspace: remove point" ) );
-                        }
+                        announce( STEP::GUIDE,
+                                  guidePoints.empty()
+                                          ? _( "Enter: route without a guide  ·  Shift+sweep: pick "
+                                               "more  ·  Backspace: unpick" )
+                                          : _( "Enter or double-click: route  ·  Backspace: remove "
+                                               "the last point" ) );
                     }
                 }
 
@@ -589,6 +660,7 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
             {
                 m_iface->EraseView();
                 preview.Discard();
+                overlay.SetPreview( {}, {} );
                 routedGuide.Clear();
                 phase = PHASE::SKETCH;
             };
@@ -621,8 +693,29 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
 
                     preview.m_branch->GetUpdatedItems( removed, added );
 
+                    std::vector<SKETCH_ROUTE_OVERLAY::TRACK> tracks;
+                    std::vector<SKETCH_ROUTE_OVERLAY::VIA>   vias;
+
                     for( PNS::ITEM* item : added )
+                    {
                         m_iface->DisplayItem( item, -1 );
+
+                        if( item->OfKind( PNS::ITEM::SEGMENT_T ) )
+                        {
+                            const PNS::SEGMENT* seg = static_cast<const PNS::SEGMENT*>( item );
+
+                            tracks.push_back( { seg->Seg(), seg->Width() } );
+                        }
+                        else if( item->OfKind( PNS::ITEM::VIA_T ) )
+                        {
+                            const PNS::VIA* via = static_cast<const PNS::VIA*>( item );
+
+                            vias.push_back( { via->Pos(), via->Diameter( via->Layers().Start() ) } );
+                        }
+                    }
+
+                    // Lit up, so that what Enter would add stands apart from the board's tracks
+                    overlay.SetPreview( std::move( tracks ), std::move( vias ) );
                 }
             };
 
@@ -662,10 +755,12 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
 
                 m_iface->EraseView();
                 commit( preview );
+                overlay.SetPreview( {}, {} );
                 routedGuide.Clear();
                 guidePoints.clear();
                 phase = PHASE::SKETCH;
-                lastResult = summary( stats );
+                lastResult = wxString::Format( _( "%d of %d routed" ), stats.m_routed,
+                                               stats.m_connections );
 
                 syncWorld();
                 collect();

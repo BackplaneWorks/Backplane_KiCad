@@ -23,17 +23,20 @@
 
 #include <vector>
 
-#include <wx/arrstr.h>
+#include <wx/string.h>
 
 #include <eda_item.h>
 #include <gal/color4d.h>
+#include <geometry/seg.h>
 #include <geometry/shape_line_chain.h>
 #include <geometry/shape_poly_set.h>
 
 /**
- * What the Sketch Route tool draws over the board while the user works: the connections picked
- * so far, the stroke that is picking more, the guide as a ribbon as wide as the bundle will be,
- * the connections the last attempt left unrouted, and a few lines of text beside the pointer.
+ * What the Sketch Route tool draws over the board while the user works, one look for each step:
+ * the connections picked (yellow, a dot on each pad), the guide (a white line with an arrow, in
+ * a band as wide as the bundle of tracks), and the routes on offer (lit up, so they stand apart
+ * from the copper that is there already).  Lines have a dark edge, to read on any board.  One
+ * short line of text goes beside the pointer.
  *
  * The tool owns one, sets what changed and asks the view to update it.
  */
@@ -46,20 +49,46 @@ public:
         VECTOR2I m_b;
     };
 
+    /// A track of the routes on offer
+    struct TRACK
+    {
+        SEG m_seg;
+        int m_width;
+    };
+
+    /// A via of the routes on offer
+    struct VIA
+    {
+        VECTOR2I m_pos;
+        int      m_diameter;
+    };
+
     SKETCH_ROUTE_OVERLAY();
 
     void SetPicked( std::vector<LINK> aLinks ) { m_picked = std::move( aLinks ); }
     void SetFailed( std::vector<LINK> aLinks ) { m_failed = std::move( aLinks ); }
     void SetPickStroke( std::vector<VECTOR2I> aStroke ) { m_pickStroke = std::move( aStroke ); }
 
-    /// The guide and half the ribbon's width; an empty guide shows none
-    void SetGuide( const SHAPE_LINE_CHAIN& aGuide, int aHalfWidth );
+    /**
+     * The guide and half the width of the band around it; an empty guide shows none.
+     *
+     * @param aMuted draws the guide as a faint line only, as when the routes along it are on show
+     */
+    void SetGuide( const SHAPE_LINE_CHAIN& aGuide, int aHalfWidth, bool aMuted = false );
+
+    /// The routes on offer, to light up; empty when there are none
+    void SetPreview( std::vector<TRACK> aTracks, std::vector<VIA> aVias )
+    {
+        m_previewTracks = std::move( aTracks );
+        m_previewVias = std::move( aVias );
+    }
 
     void SetRibbonColor( const KIGFX::COLOR4D& aColor ) { m_ribbonColor = aColor; }
 
-    void SetHud( const wxArrayString& aLines, const VECTOR2I& aCursor )
+    /// The one line beside the pointer; keep it to a few words
+    void SetHud( const wxString& aLine, const VECTOR2I& aCursor )
     {
-        m_hud = aLines;
+        m_hud = aLine;
         m_cursor = aCursor;
     }
 
@@ -80,7 +109,10 @@ private:
     SHAPE_LINE_CHAIN      m_guide;
     SHAPE_POLY_SET        m_ribbon;
     KIGFX::COLOR4D        m_ribbonColor;
-    wxArrayString         m_hud;
+    bool                  m_guideMuted;
+    std::vector<TRACK>    m_previewTracks;
+    std::vector<VIA>      m_previewVias;
+    wxString              m_hud;
     VECTOR2I              m_cursor;
 };
 
