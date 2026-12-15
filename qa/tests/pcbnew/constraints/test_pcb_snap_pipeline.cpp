@@ -952,7 +952,7 @@ BOOST_FIXTURE_TEST_CASE( SmartGuideOverlayShowsReferencesAndTheActiveGuide, SMAR
     const KIGFX::CONSTRUCTION_GEOM& overlay = helper->SnapManager().GetViewItem();
 
     // Away from every guide: the references are marked, nothing else is drawn
-    DragTo( { 20 * MM + nudge * 20, 23 * MM } );
+    DragTo( { 20 * MM + nudge * 20, 33 * MM } );
     BOOST_CHECK_EQUAL( overlay.InferenceReferences().size(), 2u );
     BOOST_CHECK( overlay.InferenceGuides().empty() );
 
