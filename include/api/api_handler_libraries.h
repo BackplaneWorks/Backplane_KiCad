@@ -62,6 +62,12 @@ public:
 
 
 protected:
+    HANDLER_RESULT<kiapi::common::commands::LibraryTableResponse>
+    handleGetLibraryTable( const HANDLER_CONTEXT<kiapi::common::commands::GetLibraryTable>& aCtx );
+
+    HANDLER_RESULT<kiapi::common::types::LibraryCommandStatus>
+    handleAddLibraryTableEntry( const HANDLER_CONTEXT<kiapi::common::commands::AddLibraryTableEntry>& aCtx );
+
     HANDLER_RESULT<kiapi::common::commands::LibraryItemsResponse>
     handleGetLibraryItems( const HANDLER_CONTEXT<kiapi::common::commands::GetLibraryItems>& aCtx );
 
