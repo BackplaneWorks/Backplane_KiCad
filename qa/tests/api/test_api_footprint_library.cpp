@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -80,26 +81,28 @@ std::string readFileText( const std::filesystem::path& aPath )
 
 struct API_FOOTPRINT_LIBRARY_FIXTURE
 {
-    KI_TEST::SCOPED_TEMP_PROJECT          m_tempProject;
+    std::optional<KI_TEST::SCOPED_TEMP_PROJECT> m_tempProject;
     std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
     BOARD*                                m_board = nullptr;
 
     API_FOOTPRINT_LIBRARY_FIXTURE() :
-            m_tempProject( Pgm().GetSettingsManager(), wxS( "api_fplib_" ), wxS( "test" ) )
+            m_tempProject( std::in_place, Pgm().GetSettingsManager(), wxS( "api_fplib_" ), wxS( "test" ) )
     {
         Pgm().GetLibraryManager().ProjectChanged();
 
         std::unique_ptr<BOARD> board = std::make_unique<BOARD>();
-        wxFileName             boardFn( m_tempProject.DirStr(), wxS( "test.kicad_pcb" ) );
+        wxFileName             boardFn( m_tempProject->DirStr(), wxS( "test.kicad_pcb" ) );
         board->SetFileName( boardFn.GetFullPath() );
 
         m_board = board.get();
-        m_context = std::make_shared<HEADLESS_PCB_CONTEXT>( std::move( board ), &m_tempProject.Project(), nullptr );
+        m_context = std::make_shared<HEADLESS_PCB_CONTEXT>( std::move( board ), &m_tempProject->Project(), nullptr );
     }
 
     ~API_FOOTPRINT_LIBRARY_FIXTURE()
     {
         m_context.reset();
+        // Switching active projects unloads the old project. Release its owner first.
+        m_tempProject.reset();
         Pgm().GetSettingsManager().LoadProject( wxEmptyString );
         Pgm().GetLibraryManager().ProjectChanged();
     }
@@ -226,7 +229,7 @@ BOOST_AUTO_TEST_CASE( AddLibraryTableEntryCreatesPrettyAndPersists )
         BOOST_CHECK_EQUAL( status.code(), kiapi::common::types::LibraryCommandStatus::LCS_OK );
     }
 
-    const std::filesystem::path projDir( m_tempProject.DirStr().ToStdString() );
+    const std::filesystem::path projDir( m_tempProject->DirStr().ToStdString() );
     BOOST_CHECK( std::filesystem::is_directory( projDir / "TwistLock.pretty" ) );
     BOOST_CHECK( std::filesystem::is_regular_file( projDir / "fp-lib-table" ) );
 
@@ -336,7 +339,7 @@ BOOST_AUTO_TEST_CASE( SaveFootprintToLibraryRoundTripAndStripping )
     BOOST_CHECK( rawMod.find( "TL6_Target.step" ) != std::string::npos );
 
     // 5. Reload via FOOTPRINT_LIBRARY_ADAPTER and verify geometry, pads, graphics, 3D model, and clean state.
-    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &m_tempProject.Project() );
+    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &m_tempProject->Project() );
     BOOST_REQUIRE( adapter );
 
     std::unique_ptr<FOOTPRINT> loaded( adapter->LoadFootprint( wxS( "TwistLock" ), wxS( "TL6_Target" ), true ) );
@@ -370,7 +373,10 @@ BOOST_AUTO_TEST_CASE( SaveFootprintToLibraryRoundTripAndStripping )
     BOOST_CHECK_EQUAL( boardFp->GetReference(), wxS( "J1" ) );
     BOOST_CHECK_EQUAL( boardFp->GetLayer(), B_Cu );
     BOOST_CHECK_EQUAL( boardFp->GetFPID().GetUniStringLibNickname(), wxS( "OldLib" ) );
-    BOOST_CHECK_EQUAL( boardFp->Pads().front()->GetNetname(), wxS( "VDD_3V3" ) );
+    BOOST_REQUIRE( boardFp->FindPadByNumber( wxS( "1" ) ) );
+    BOOST_REQUIRE( boardFp->FindPadByNumber( wxS( "2" ) ) );
+    BOOST_CHECK_EQUAL( boardFp->FindPadByNumber( wxS( "1" ) )->GetNetname(), wxS( "VDD_3V3" ) );
+    BOOST_CHECK_EQUAL( boardFp->FindPadByNumber( wxS( "2" ) )->GetNetname(), wxS( "GND" ) );
 
     // 7. Re-saving with overwrite = false must report already_exists = true and saved = false.
     API_RESULT noOverwriteRes = sendRequest( pcbHandler, saveCmd );

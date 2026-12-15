@@ -71,6 +71,8 @@ struct REPLICATE_FIXTURE
     SETTINGS_MANAGER                      m_settingsManager;
     std::shared_ptr<HEADLESS_PCB_CONTEXT> m_context;
 
+    REPLICATE_FIXTURE() { m_settingsManager.LoadProject( wxEmptyString ); }
+
     BOARD* makeSyntheticBoard()
     {
         auto board = std::make_unique<BOARD>();
