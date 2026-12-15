@@ -1095,4 +1095,44 @@ BOOST_AUTO_TEST_CASE( ProjectSnapshotTracksRulesAndLibTables )
 }
 
 
+/**
+ * Only an autosave newer than the files on disk may be offered for recovery.  Headless saves
+ * never reach the history, so after them HEAD is newer than the last tagged save but older
+ * than the board, and restoring it replaced a routed board with a stale one.
+ */
+BOOST_AUTO_TEST_CASE( HeadNewerThanProjectFilesComparesWithDisk )
+{
+    LIBGIT2_SCOPE libgit;
+
+    SCOPED_PGM_BACKUP_SETTINGS restorePgmBackup;
+
+    KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_head_vs_disk" ) );
+    const wxString& path = project.PathStr();
+    const wxString  board = path + wxFileName::GetPathSeparator() + wxS( "p.kicad_pcb" );
+
+    writeTextFile( path + wxFileName::GetPathSeparator() + wxS( "p.kicad_pro" ), wxS( "{}\n" ) );
+    writeTextFile( board, wxS( "(kicad_pcb (saved))\n" ) );
+
+    LOCAL_HISTORY history;
+    BOOST_REQUIRE( history.CommitFullProjectSnapshot( path, wxS( "Initial" ) ) );
+    BOOST_REQUIRE( history.TagSave( path, wxS( "pcb" ) ) );
+
+    writeTextFile( board, wxS( "(kicad_pcb (autosaved))\n" ) );
+    BOOST_REQUIRE( history.CommitFullProjectSnapshot( path, wxS( "Autosave" ) ) );
+
+    // The files match HEAD: nothing to recover
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+
+    // A save outside the history after the autosave: the disk is newer
+    writeTextFile( board, wxS( "(kicad_pcb (saved headless))\n" ) );
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+
+    // A crash after the autosave: the board on disk is the older, saved one
+    writeTextFile( board, wxS( "(kicad_pcb (saved))\n" ) );
+    wxDateTime past = wxDateTime::Now() - wxTimeSpan::Hours( 1 );
+    BOOST_REQUIRE( wxFileName( board ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_CHECK( history.HeadNewerThanProjectFiles( path ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()
