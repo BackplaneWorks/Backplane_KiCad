@@ -1006,6 +1006,60 @@ BOOST_FIXTURE_TEST_CASE( SuspendingSnapHidesGuidesButKeepsReferences, SMART_GUID
 }
 
 
+BOOST_FIXTURE_TEST_CASE( DiagonalSmartGuidesFollowThePreferenceAndAlt, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    BOOST_REQUIRE( settings.m_SnapInference.smartGuideDiagonals );
+    BrushBothPads();
+
+    // On the rising diagonal through the first pad, far from every other guide
+    const VECTOR2I cursor( 20 * MM + nudge, 20 * MM );
+
+    SNAP_RESULT on = DragTo( cursor );
+
+    BOOST_CHECK( Accepted( on, SNAP_ID_KIND::SMART_GUIDE_DIAGONAL ) );
+    BOOST_CHECK_LE( std::abs( ( on.position.x - first.x ) - ( on.position.y - first.y ) ), 2 );
+    BOOST_CHECK( helper->SnapManager().GetViewItem().HasInference() );
+
+    settings.m_SnapInference.smartGuideDiagonals = false;
+
+    BOOST_CHECK( !Accepted( DragTo( cursor ), SNAP_ID_KIND::SMART_GUIDE_DIAGONAL ) );
+
+    // What holding Alt does during a move
+    helper->SetSmartGuideDiagonalsForced( true );
+
+    SNAP_RESULT forced = DragTo( cursor );
+
+    BOOST_CHECK( Accepted( forced, SNAP_ID_KIND::SMART_GUIDE_DIAGONAL ) );
+    BOOST_CHECK_LE( std::abs( ( forced.position.x - first.x ) - ( forced.position.y - first.y ) ), 2 );
+
+    // Shift still suspends everything
+    helper->SetSnap( false );
+
+    BOOST_CHECK( !AnySmartGuide( DragTo( cursor ) ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( TwoPointSmartGuideAlignsWithTheLineThroughTwoPads, SMART_GUIDE_FIXTURE )
+{
+    helper->SetSmartGuidesAllowed( true );
+    helper->SetUseGrid( false );
+    BrushBothPads();
+
+    // Twice as far from the first pad as the second is, on the line through both
+    const VECTOR2I onLine = first + ( second - first ) * 2;
+    SNAP_RESULT    result = DragTo( onLine + VECTOR2I( 0, nudge ) );
+
+    BOOST_CHECK( Accepted( result, SNAP_ID_KIND::SMART_GUIDE_COLLINEAR ) );
+
+    const VECTOR2I joining = second - first;
+    const double   off = std::abs( static_cast<double>( joining.Cross( result.position - first ) ) )
+                         / joining.EuclideanNorm();
+
+    BOOST_CHECK_LE( off, 3.0 );
+}
+
+
 BOOST_FIXTURE_TEST_CASE( SmartGuideToleranceFollowsThePreference, SMART_GUIDE_FIXTURE )
 {
     helper->SetSmartGuidesAllowed( true );

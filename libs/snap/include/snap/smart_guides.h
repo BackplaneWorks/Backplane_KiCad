@@ -36,13 +36,30 @@ struct SNAP_SMART_GUIDE_REFERENCE
 };
 
 
+/// Whether the acquired references also offer guides that are neither horizontal nor vertical.
+enum class SNAP_SMART_GUIDE_DIAGONALS
+{
+    /// Horizontal and vertical guides only.
+    OFF,
+
+    /// Also 45 degree guides through each reference, and guides along and across the line
+    /// joining each pair.  A horizontal or vertical guide in reach is always taken first.
+    ON,
+
+    /// The same guides, taken ahead of the horizontal and vertical ones: the user asked for them.
+    PREFERRED
+};
+
+
 /**
  * Alignment references acquired by brushing the cursor over them during a drag.
  *
  * Bounding-box alignment offers every nearby object at once, which on a dense board is mostly
  * noise.  Here the user names the objects that matter by passing the cursor over them; only
  * those few then offer guides: a horizontal and a vertical line through each, and through the
- * midpoint of each pair.
+ * midpoint of each pair.  On request they also offer the two 45 degree lines through each, and
+ * for each pair the line joining the two and the lines across it at either end, so an object
+ * can be lined up with a row that runs at any angle.
  *
  * The class holds positions and identities only, never item pointers, so a reference whose item
  * is deleted mid-drag is merely stale rather than dangling.
@@ -116,10 +133,15 @@ public:
      * @param aRadius how far a moving point may be from a guide and still snap to it.
      * @param aOvershoot how far the drawn guide runs past the reference and the moving point.
      * @param aMidpoints whether pairs of references also offer their midpoint.
+     * @param aDiagonals whether the references also offer 45 degree and two-point guides.  Such
+     *                   a guide is a line the source point is put on; with one on either axis,
+     *                   or a second oblique one, it pins the point where the two cross, as long
+     *                   as that is still near the cursor.
      */
     std::vector<SNAP_CANDIDATE> Collect( const SNAP_SOURCE_CONTEXT& aContext,
                                          const std::vector<VECTOR2I>& aMovingPoints, int aRadius,
-                                         int aOvershoot = 0, bool aMidpoints = true ) const;
+                                         int aOvershoot = 0, bool aMidpoints = true,
+                                         SNAP_SMART_GUIDE_DIAGONALS aDiagonals = SNAP_SMART_GUIDE_DIAGONALS::OFF ) const;
 
     /// True for the snap ids Collect() hands out.
     static bool IsSmartGuide( const SNAP_STABLE_ID& aId );

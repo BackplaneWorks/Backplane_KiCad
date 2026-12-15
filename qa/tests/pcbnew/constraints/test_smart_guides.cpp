@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -590,6 +591,251 @@ BOOST_AUTO_TEST_CASE( BoardItemsPublishTheirAcquirablePoints )
 
     std::sort( ids.begin(), ids.end() );
     BOOST_CHECK( std::adjacent_find( ids.begin(), ids.end() ) == ids.end() );
+}
+
+
+namespace
+{
+const SNAP_SMART_GUIDE_DIAGONALS DIAGONALS_ON = SNAP_SMART_GUIDE_DIAGONALS::ON;
+const SNAP_SMART_GUIDE_DIAGONALS DIAGONALS_PREFERRED = SNAP_SMART_GUIDE_DIAGONALS::PREFERRED;
+
+
+bool accepted( const SNAP_RESULT& aResult, SNAP_ID_KIND aKind )
+{
+    return std::any_of( aResult.accepted.begin(), aResult.accepted.end(),
+                        [&]( const SNAP_STABLE_ID& aId )
+                        {
+                            return aId.kind == aKind;
+                        } );
+}
+} // namespace
+
+
+BOOST_AUTO_TEST_CASE( DiagonalGuidesAreOnlyOfferedOnRequest )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "a", { 0, 0 } ) );
+    guides.Acquire( reference( "b", { 4000, 2000 } ) );
+
+    const SNAP_SOURCE_CONTEXT context = dragAt( { 5030, 5000 } );
+
+    for( const SNAP_CANDIDATE& candidate : guides.Collect( context, {}, 100 ) )
+    {
+        BOOST_CHECK( candidate.id.kind != SNAP_ID_KIND::SMART_GUIDE_DIAGONAL );
+        BOOST_CHECK( candidate.id.kind != SNAP_ID_KIND::SMART_GUIDE_COLLINEAR );
+        BOOST_CHECK( candidate.id.kind != SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR );
+    }
+
+    BOOST_CHECK( SNAP_SMART_GUIDES::IsSmartGuide( { SNAP_ID_KIND::SMART_GUIDE_DIAGONAL } ) );
+    BOOST_CHECK( SNAP_SMART_GUIDES::IsSmartGuide( { SNAP_ID_KIND::SMART_GUIDE_COLLINEAR } ) );
+    BOOST_CHECK( SNAP_SMART_GUIDES::IsSmartGuide( { SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR } ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ReferenceOffersBothFortyFiveDegreeGuides )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "pad", { 1000, 1000 } ) );
+
+    // Far down the rising diagonal, where neither the horizontal nor the vertical reaches
+    SNAP_SOURCE_CONTEXT context = dragAt( { 5030, 5000 } );
+    SNAP_RESULT         result = resolve( context, guides.Collect( context, {}, 100, 0, true, DIAGONALS_ON ) );
+
+    BOOST_CHECK_EQUAL( result.status, SNAP_RESULT_STATUS::SUCCESS );
+    BOOST_REQUIRE_EQUAL( result.accepted.size(), 1u );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_DIAGONAL );
+    BOOST_CHECK_EQUAL( result.accepted.front().solutionBranch, 0 );
+    BOOST_CHECK( result.position == VECTOR2I( 5015, 5015 ) );
+    BOOST_CHECK_EQUAL( result.remainingDof, 1 );
+
+    // And the falling one
+    context = dragAt( { 5000, -2960 } );
+    result = resolve( context, guides.Collect( context, {}, 100, 0, true, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE_EQUAL( result.accepted.size(), 1u );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_DIAGONAL );
+    BOOST_CHECK_EQUAL( result.accepted.front().solutionBranch, 1 );
+    BOOST_CHECK( result.position == VECTOR2I( 4980, -2980 ) );
+
+    // Out of reach of both, nothing holds
+    context = dragAt( { 5200, 5000 } );
+    result = resolve( context, guides.Collect( context, {}, 100, 0, true, DIAGONALS_ON ) );
+
+    BOOST_CHECK( result.accepted.empty() );
+    BOOST_CHECK( result.position == VECTOR2I( 5200, 5000 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( DiagonalGuideLeavesTheGridItsShare )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "pad", { 1000, 1000 } ) );
+
+    const SNAP_SOURCE_CONTEXT   context = dragAt( { 5030, 5000 } );
+    std::vector<SNAP_CANDIDATE> candidates = guides.Collect( context, {}, 100, 0, true, DIAGONALS_ON );
+
+    candidates.push_back( SNAP_CANDIDATE::AxisX( { SNAP_ID_KIND::GRID_X }, SNAP_PRIORITY_TIER::GRID,
+                                                 SNAP_CANDIDATE_SUBTYPE::GRID_AXIS, 5000, 0.1 ) );
+    candidates.push_back( SNAP_CANDIDATE::AxisY( { SNAP_ID_KIND::GRID_Y }, SNAP_PRIORITY_TIER::GRID,
+                                                 SNAP_CANDIDATE_SUBTYPE::GRID_AXIS, 5250, 0.1 ) );
+
+    const SNAP_RESULT result = resolve( context, candidates );
+
+    // On the diagonal, at the grid line it crosses
+    BOOST_CHECK( accepted( result, SNAP_ID_KIND::SMART_GUIDE_DIAGONAL ) );
+    BOOST_CHECK( result.position == VECTOR2I( 5000, 5000 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( HorizontalAndVerticalComeBeforeDiagonal )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "row", { 0, 0 } ) );
+    guides.Acquire( reference( "corner", { 1000, -1000 } ) );
+
+    // 40 from the horizontal through "row", only 28 from the rising diagonal through "corner"
+    const SNAP_SOURCE_CONTEXT context = dragAt( { 2000, 40 } );
+    SNAP_RESULT result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE( !result.accepted.empty() );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_Y );
+    BOOST_CHECK_EQUAL( result.position.y, 0 );
+
+    // The diagonal still holds alongside, where it crosses the horizontal
+    BOOST_CHECK( accepted( result, SNAP_ID_KIND::SMART_GUIDE_DIAGONAL ) );
+    BOOST_CHECK( result.position == VECTOR2I( 2000, 0 ) );
+
+    // Asking for the diagonals puts them first
+    result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_PREFERRED ) );
+
+    BOOST_REQUIRE( !result.accepted.empty() );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_DIAGONAL );
+}
+
+
+BOOST_AUTO_TEST_CASE( HorizontalWinsWhereADiagonalWouldPullAway )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "a", { 0, 0 } ) );
+    guides.Acquire( reference( "b", { 10000, 1000 } ) );
+
+    // 60 from the horizontal through "a" and 10 from the line a-b, which crosses that horizontal
+    // 500 away at "a" itself
+    const SNAP_SOURCE_CONTEXT context = dragAt( { 500, 60 } );
+    const SNAP_RESULT result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_CHECK( accepted( result, SNAP_ID_KIND::SMART_GUIDE_Y ) );
+    BOOST_CHECK( !accepted( result, SNAP_ID_KIND::SMART_GUIDE_COLLINEAR ) );
+    BOOST_CHECK( result.position == VECTOR2I( 500, 0 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( TwoReferencesOfferTheLineThroughThem )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "a", { 0, 0 } ) );
+    guides.Acquire( reference( "b", { 4000, 2000 } ) );
+
+    // Beyond "b" on the line through both, 45 off it
+    const SNAP_SOURCE_CONTEXT context = dragAt( { 8000, 4050 } );
+    const SNAP_RESULT result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE_EQUAL( result.accepted.size(), 1u );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_COLLINEAR );
+    BOOST_CHECK_LE( std::abs( result.position.x - 2 * result.position.y ), 4 );
+    BOOST_CHECK_LE( ( result.position - VECTOR2I( 8020, 4010 ) ).EuclideanNorm(), 2 );
+    BOOST_CHECK_EQUAL( result.remainingDof, 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( TwoReferencesOfferThePerpendicularAtEachEnd )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "a", { 0, 0 } ) );
+    guides.Acquire( reference( "b", { 4000, 2000 } ) );
+
+    // The line across a-b at "a" runs through (-2000, 4000)
+    SNAP_SOURCE_CONTEXT context = dragAt( { -1960, 4000 } );
+    SNAP_RESULT result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE_EQUAL( result.accepted.size(), 1u );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR );
+    BOOST_CHECK_LE( std::abs( 2 * result.position.x + result.position.y ), 4 );
+
+    const SNAP_STABLE_ID atA = result.accepted.front();
+
+    // The one at "b" runs through (2000, 6000)
+    context = dragAt( { 2040, 6000 } );
+    result = resolve( context, guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE_EQUAL( result.accepted.size(), 1u );
+    BOOST_CHECK( result.accepted.front().kind == SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR );
+    BOOST_CHECK_LE( std::abs( 2 * ( result.position.x - 4000 ) + ( result.position.y - 2000 ) ), 4 );
+    BOOST_CHECK( result.accepted.front().solutionBranch != atA.solutionBranch );
+
+    // The span between the two references is drawn with it
+    BOOST_CHECK( std::any_of( result.guides.begin(), result.guides.end(),
+                              []( const SNAP_GUIDE& aGuide )
+                              {
+                                  return aGuide.style == SNAP_GUIDE_STYLE::INFERENCE_SPAN;
+                              } ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( TwoPointGuideIdsDoNotDependOnAcquisitionOrder )
+{
+    const SNAP_SOURCE_CONTEXT context = dragAt( { 8000, 4050 } );
+
+    SNAP_SMART_GUIDES forward;
+    forward.Acquire( reference( "a", { 0, 0 } ) );
+    forward.Acquire( reference( "b", { 4000, 2000 } ) );
+
+    SNAP_SMART_GUIDES backward;
+    backward.Acquire( reference( "b", { 4000, 2000 } ) );
+    backward.Acquire( reference( "a", { 0, 0 } ) );
+
+    const SNAP_RESULT first = resolve( context, forward.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+    const SNAP_RESULT second = resolve( context, backward.Collect( context, {}, 100, 0, false, DIAGONALS_ON ) );
+
+    BOOST_REQUIRE_EQUAL( first.accepted.size(), 1u );
+    BOOST_REQUIRE_EQUAL( second.accepted.size(), 1u );
+    BOOST_CHECK( first.accepted.front() == second.accepted.front() );
+    BOOST_CHECK( first.position == second.position );
+}
+
+
+BOOST_AUTO_TEST_CASE( PairAlongAnAxisOffersNoTwoPointGuides )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "a", { 0, 0 } ) );
+    guides.Acquire( reference( "b", { 10000, 100 } ) );
+
+    // On the line through both, which is all but horizontal
+    const SNAP_SOURCE_CONTEXT         context = dragAt( { 20000, 200 } );
+    const std::vector<SNAP_CANDIDATE> candidates = guides.Collect( context, {}, 300, 0, false, DIAGONALS_ON );
+
+    BOOST_CHECK_EQUAL( countKind( candidates, SNAP_ID_KIND::SMART_GUIDE_COLLINEAR ), 0u );
+    BOOST_CHECK_EQUAL( countKind( candidates, SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR ), 0u );
+    BOOST_CHECK_EQUAL( countKind( candidates, SNAP_ID_KIND::SMART_GUIDE_Y ), 2u );
+}
+
+
+BOOST_AUTO_TEST_CASE( DiagonalGuideIsDrawnFromTheReferenceThroughTheMovingPoint )
+{
+    SNAP_SMART_GUIDES guides;
+    guides.Acquire( reference( "pad", { 1000, 1000 } ) );
+
+    const SNAP_SOURCE_CONTEXT         context = dragAt( { 5030, 5000 } );
+    const std::vector<SNAP_CANDIDATE> candidates = guides.Collect( context, {}, 100, 0, false, DIAGONALS_ON );
+
+    BOOST_REQUIRE_EQUAL( candidates.size(), 1u );
+    BOOST_REQUIRE_EQUAL( candidates.front().guides.size(), 1u );
+
+    const SNAP_GUIDE& guide = candidates.front().guides.front();
+
+    BOOST_CHECK( guide.style == SNAP_GUIDE_STYLE::INFERENCE_LINE );
+    BOOST_CHECK( guide.start == VECTOR2I( 1000, 1000 ) );
+    BOOST_CHECK( guide.end == VECTOR2I( 5015, 5015 ) );
 }
 
 

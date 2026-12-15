@@ -140,6 +140,10 @@ std::optional<bool> layoutAxis( const SNAP_CANDIDATE& aCandidate )
     if( aCandidate.subtype != SNAP_CANDIDATE_SUBTYPE::BBOX_LAYOUT )
         return std::nullopt;
 
+    // An oblique guide fixes neither coordinate, so it may hold together with one on either axis
+    if( aCandidate.direction.x != 0.0 && aCandidate.direction.y != 0.0 )
+        return std::nullopt;
+
     return std::abs( aCandidate.direction.x ) >= std::abs( aCandidate.direction.y );
 }
 

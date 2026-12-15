@@ -1286,6 +1286,8 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
     configureAngleSnap( angleSnapMode );
     displayConstraintsMessage( angleSnapMode );
 
+    bool smartGuideHintShown = false;
+
     // Prime the pump
     m_toolMgr->PostAction( ACTIONS::refreshPreview );
 
@@ -1296,6 +1298,17 @@ bool EDIT_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, BOARD_COMMIT* aCommit
         editFrame->GetCanvas()->SetCurrentCursor( KICURSOR::MOVING );
         grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
         grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+
+        // Shift and Ctrl are taken (no object snap, no grid snap); Alt is free during a move
+        grid.SetSmartGuideDiagonalsForced( evt->Modifier( MD_ALT ) );
+
+        // Say what the modifiers do once, when the first reference is picked up
+        if( !smartGuideHintShown && !grid.SmartGuides().References().empty() )
+        {
+            smartGuideHintShown = true;
+            editFrame->SetStatusText( _( "Smart guides: hold Shift to move freely, Alt for diagonal and "
+                                         "two-point guides first" ) );
+        }
 
         bool isSkip = evt->IsAction( &PCB_ACTIONS::skip ) && moveIndividually;
 

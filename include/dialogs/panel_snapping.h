@@ -79,6 +79,7 @@ private:
     // Board editors only.  Built by hand rather than in the form: the page is shared with the
     // schematic editors, whose settings carry the same struct but which have no smart guides.
     wxCheckBox* m_snapSmartGuides = nullptr;
+    wxCheckBox* m_snapSmartGuideDiagonals = nullptr;
     wxSpinCtrl* m_smartGuideTolerance = nullptr;
 
     std::vector<MAGNETIC_OPTIONS> m_padOptions;

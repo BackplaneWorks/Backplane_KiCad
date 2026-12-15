@@ -50,6 +50,9 @@ inline void AddSnapInferenceParams( std::vector<PARAM_BASE*>& aParams, SNAP_INFE
     aParams.emplace_back( new PARAM<bool>( "editing.snap_smart_guides", &aSettings.smartGuides,
                                            defaults.smartGuides ) );
 
+    aParams.emplace_back( new PARAM<bool>( "editing.snap_smart_guide_diagonals", &aSettings.smartGuideDiagonals,
+                                           defaults.smartGuideDiagonals ) );
+
     aParams.emplace_back( new PARAM<int>( "editing.snap_smart_guide_tolerance", &aSettings.smartGuideTolerance,
                                           defaults.smartGuideTolerance, SNAP_SMART_GUIDE_TOLERANCE_MIN,
                                           SNAP_SMART_GUIDE_TOLERANCE_MAX ) );

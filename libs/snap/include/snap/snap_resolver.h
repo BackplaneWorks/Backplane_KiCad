@@ -139,7 +139,16 @@ enum class SNAP_ID_KIND
     SMART_GUIDE_X,
     SMART_GUIDE_Y,
     SMART_MIDPOINT_X,
-    SMART_MIDPOINT_Y
+    SMART_MIDPOINT_Y,
+
+    /// A 45 degree guide through an acquired reference; the solution branch tells the two apart.
+    SMART_GUIDE_DIAGONAL,
+
+    /// The line through two acquired references.
+    SMART_GUIDE_COLLINEAR,
+
+    /// A line through one of two acquired references, at right angles to the line joining them.
+    SMART_GUIDE_PERPENDICULAR
 };
 
 

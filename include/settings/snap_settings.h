@@ -31,6 +31,11 @@ struct SNAP_INFERENCE_SETTINGS
     /// midpoint of each pair of them.  Board and footprint editors only.
     bool smartGuides = true;
 
+    /// Whether the smart guides include 45 degree guides through each reference and guides along
+    /// and across the line joining two references.  Holding Alt during a move offers them
+    /// regardless, ahead of the horizontal and vertical ones.
+    bool smartGuideDiagonals = true;
+
     /// How close, in screen pixels, the moving object has to come to a smart guide to snap to it.
     int smartGuideTolerance = 10;
 };

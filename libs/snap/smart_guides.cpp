@@ -31,7 +31,24 @@ namespace
 {
 // Guides must outrank ordinary bounding-box alignment, which shares their tier and subtype: the
 // user picked these references on purpose.
-constexpr int SMART_GUIDE_AFFINITY = -1;
+//
+// Among the guides themselves the horizontal and vertical ones come first, then the 45 degree
+// ones, then those set by two references, so that the plain alignment is what the user gets
+// whenever it is in reach.  Asking for the oblique guides outright moves them to the front.
+constexpr int SMART_GUIDE_AFFINITY = -3;
+constexpr int SMART_DIAGONAL_AFFINITY = -2;
+constexpr int SMART_TWO_POINT_AFFINITY = -1;
+constexpr int SMART_PREFERRED_DIAGONAL_AFFINITY = -5;
+constexpr int SMART_PREFERRED_TWO_POINT_AFFINITY = -4;
+
+// A pair of references this close to horizontal, vertical or 45 degrees adds nothing to the
+// guides each of the two already offers.
+constexpr double TWO_POINT_MIN_ANGLE_DEGREES = 2.0;
+
+// An oblique guide may pin the point where it crosses another guide only this many snap
+// distances along itself from the cursor.  Two guides that are nearly parallel cross far away,
+// and the object must not jump there.  Guides 45 degrees apart cross within 2.42.
+constexpr double OBLIQUE_REACH = 3.0;
 
 int clampCoordinate( int64_t aValue )
 {
@@ -160,7 +177,10 @@ bool SNAP_SMART_GUIDES::IsSmartGuide( const SNAP_STABLE_ID& aId )
     case SNAP_ID_KIND::SMART_GUIDE_X:
     case SNAP_ID_KIND::SMART_GUIDE_Y:
     case SNAP_ID_KIND::SMART_MIDPOINT_X:
-    case SNAP_ID_KIND::SMART_MIDPOINT_Y: return true;
+    case SNAP_ID_KIND::SMART_MIDPOINT_Y:
+    case SNAP_ID_KIND::SMART_GUIDE_DIAGONAL:
+    case SNAP_ID_KIND::SMART_GUIDE_COLLINEAR:
+    case SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR: return true;
     default:                             return false;
     }
 }
@@ -168,7 +188,8 @@ bool SNAP_SMART_GUIDES::IsSmartGuide( const SNAP_STABLE_ID& aId )
 
 std::vector<SNAP_CANDIDATE> SNAP_SMART_GUIDES::Collect( const SNAP_SOURCE_CONTEXT& aContext,
                                                         const std::vector<VECTOR2I>& aMovingPoints, int aRadius,
-                                                        int aOvershoot, bool aMidpoints ) const
+                                                        int aOvershoot, bool aMidpoints,
+                                                        SNAP_SMART_GUIDE_DIAGONALS aDiagonals ) const
 {
     std::vector<SNAP_CANDIDATE> result;
 
@@ -198,6 +219,8 @@ std::vector<SNAP_CANDIDATE> SNAP_SMART_GUIDES::Collect( const SNAP_SOURCE_CONTEX
 
         targets.push_back( { reference.id, reference.position, false, std::nullopt } );
     }
+
+    const size_t references = targets.size();
 
     if( aMidpoints )
     {
@@ -290,6 +313,120 @@ std::vector<SNAP_CANDIDATE> SNAP_SMART_GUIDES::Collect( const SNAP_SOURCE_CONTEX
 
                 result.push_back( std::move( candidate ) );
             }
+        }
+    }
+
+    if( aDiagonals == SNAP_SMART_GUIDE_DIAGONALS::OFF )
+        return result;
+
+    const bool preferred = aDiagonals == SNAP_SMART_GUIDE_DIAGONALS::PREFERRED;
+
+    // A line through aThrough along aDirection, offered to every moving point within reach of it
+    const auto offerLine = [&]( SNAP_ID_KIND aKind, const SNAP_STABLE_ID& aSource, int aBranch,
+                                const VECTOR2I& aThrough, const VECTOR2D& aDirection, int aAffinity,
+                                const std::optional<SNAP_GUIDE>& aSpan )
+    {
+        const double length = aDirection.EuclideanNorm();
+
+        if( length <= 0.0 )
+            return;
+
+        const VECTOR2D unit = aDirection / length;
+
+        for( size_t feature = 0; feature < uniquePoints.size(); ++feature )
+        {
+            const VECTOR2I& moving = uniquePoints[feature];
+            const VECTOR2D  offset( static_cast<double>( moving.x ) - aThrough.x,
+                                    static_cast<double>( moving.y ) - aThrough.y );
+            const double    distance = std::abs( offset.Cross( unit ) );
+
+            if( distance > aRadius )
+                continue;
+
+            // The source point trails the moving point by a fixed offset, and so does its line
+            const int64_t originX = static_cast<int64_t>( aThrough.x ) + aContext.sourcePoint.x - moving.x;
+            const int64_t originY = static_cast<int64_t>( aThrough.y ) + aContext.sourcePoint.y - moving.y;
+
+            if( originX < std::numeric_limits<int>::min() || originX > std::numeric_limits<int>::max()
+                || originY < std::numeric_limits<int>::min() || originY > std::numeric_limits<int>::max() )
+            {
+                continue;
+            }
+
+            SNAP_CANDIDATE candidate = SNAP_CANDIDATE::Line(
+                    MakeDerivedSnapId( aKind, aSource, static_cast<int>( feature ), aBranch ),
+                    SNAP_PRIORITY_TIER::OBJECT, SNAP_CANDIDATE_SUBTYPE::BBOX_LAYOUT,
+                    VECTOR2I( static_cast<int>( originX ), static_cast<int>( originY ) ), unit, distance / divisor );
+            candidate.referenceAffinity = aAffinity;
+
+            // With a unit direction the line's parameter is a distance from its origin
+            const double along = offset.Dot( unit );
+            const double reach = OBLIQUE_REACH * divisor;
+
+            candidate.finite = true;
+            candidate.domainStart = along - reach;
+            candidate.domainEnd = along + reach;
+
+            // Drawn like the others: from the reference to where the moving point meets the line
+            const double low = std::min( 0.0, along ) - aOvershoot;
+            const double high = std::max( 0.0, along ) + aOvershoot;
+            const auto   pointAt = [&]( double aParameter )
+            {
+                return VECTOR2I( clampCoordinate( std::llround( aThrough.x + unit.x * aParameter ) ),
+                                 clampCoordinate( std::llround( aThrough.y + unit.y * aParameter ) ) );
+            };
+
+            candidate.guides.push_back( { pointAt( low ), pointAt( high ), SNAP_GUIDE_STYLE::INFERENCE_LINE } );
+
+            if( aSpan )
+                candidate.guides.push_back( *aSpan );
+
+            result.push_back( std::move( candidate ) );
+        }
+    };
+
+    const int diagonalAffinity = preferred ? SMART_PREFERRED_DIAGONAL_AFFINITY : SMART_DIAGONAL_AFFINITY;
+    const int twoPointAffinity = preferred ? SMART_PREFERRED_TWO_POINT_AFFINITY : SMART_TWO_POINT_AFFINITY;
+
+    for( size_t index = 0; index < references; ++index )
+    {
+        const TARGET& target = targets[index];
+
+        offerLine( SNAP_ID_KIND::SMART_GUIDE_DIAGONAL, target.id, 0, target.position, VECTOR2D( 1.0, 1.0 ),
+                   diagonalAffinity, std::nullopt );
+        offerLine( SNAP_ID_KIND::SMART_GUIDE_DIAGONAL, target.id, 1, target.position, VECTOR2D( 1.0, -1.0 ),
+                   diagonalAffinity, std::nullopt );
+    }
+
+    for( size_t first = 0; first < references; ++first )
+    {
+        for( size_t second = first + 1; second < references; ++second )
+        {
+            // Ordered by identity, so the guides keep their ids when the two swap recency
+            const bool    swap = targets[second].id < targets[first].id;
+            const TARGET& a = swap ? targets[second] : targets[first];
+            const TARGET& b = swap ? targets[first] : targets[second];
+
+            const VECTOR2D joining( static_cast<double>( b.position.x ) - a.position.x,
+                                    static_cast<double>( b.position.y ) - a.position.y );
+
+            if( joining.x == 0.0 && joining.y == 0.0 )
+                continue;
+
+            const double degrees = std::atan2( joining.y, joining.x ) * 180.0 / M_PI;
+            const double fromStandard = std::abs( std::remainder( degrees, 45.0 ) );
+
+            if( fromStandard < TWO_POINT_MIN_ANGLE_DEGREES )
+                continue;
+
+            const SNAP_STABLE_ID   pair = MakeIntersectionSnapId( a.id, b.id, 0 );
+            const VECTOR2D         across( -joining.y, joining.x );
+            const SNAP_GUIDE       span{ a.position, b.position, SNAP_GUIDE_STYLE::INFERENCE_SPAN };
+
+            offerLine( SNAP_ID_KIND::SMART_GUIDE_COLLINEAR, pair, 0, a.position, joining, twoPointAffinity,
+                       std::nullopt );
+            offerLine( SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR, pair, 0, a.position, across, twoPointAffinity, span );
+            offerLine( SNAP_ID_KIND::SMART_GUIDE_PERPENDICULAR, pair, 1, b.position, across, twoPointAffinity, span );
         }
     }
 

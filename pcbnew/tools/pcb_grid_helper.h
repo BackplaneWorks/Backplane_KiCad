@@ -139,6 +139,12 @@ public:
      */
     void SetSmartGuideAnchorOffset( const VECTOR2I& aOffset ) { m_smartGuideAnchorOffset = aOffset; }
 
+    /**
+     * Offer the 45 degree and two-point smart guides whatever the preference says, and ahead of
+     * the horizontal and vertical ones.  The move tool sets this while Alt is held.
+     */
+    void SetSmartGuideDiagonalsForced( bool aForce ) { m_smartGuideDiagonalsForced = aForce; }
+
     /// The references acquired so far, for tools that act on them and for tests.
     SNAP_SMART_GUIDES&       SmartGuides() { return m_smartGuides; }
     const SNAP_SMART_GUIDES& SmartGuides() const { return m_smartGuides; }
@@ -258,6 +264,7 @@ private:
     std::set<SNAP_CANDIDATE_SUBTYPE> m_suppressedSnapSubtypes;
 
     bool                             m_smartGuidesAllowed = false;
+    bool                             m_smartGuideDiagonalsForced = false;
     VECTOR2I                         m_smartGuideAnchorOffset;
     SNAP_SMART_GUIDES                m_smartGuides;
 };

@@ -125,6 +125,14 @@ PANEL_SNAPPING::PANEL_SNAPPING( wxWindow* aParent, FRAME_T aFrameType, KIGFX::GR
                                           "Shift to move freely." ) );
         m_sizerSnapInference->Add( m_snapSmartGuides, 0, wxTOP | wxRIGHT | wxLEFT, 5 );
 
+        m_snapSmartGuideDiagonals = new wxCheckBox( this, wxID_ANY, _( "Diagonal and two-point smart guides" ) );
+        m_snapSmartGuideDiagonals->SetToolTip( _( "Also offer 45 degree guides through each reference, and guides "
+                                                  "along and at right angles to the line joining two references. "
+                                                  "A horizontal or vertical guide in reach is always taken first. "
+                                                  "Holding Alt while moving offers these guides whether or not "
+                                                  "this is checked, and takes them first." ) );
+        m_sizerSnapInference->Add( m_snapSmartGuideDiagonals, 0, wxTOP | wxRIGHT | wxLEFT, 5 );
+
         wxBoxSizer*   toleranceSizer = new wxBoxSizer( wxHORIZONTAL );
         wxStaticText* toleranceLabel = new wxStaticText( this, wxID_ANY, _( "Smart guide snap distance:" ) );
         wxStaticText* toleranceUnits = new wxStaticText( this, wxID_ANY, _( "pixels" ) );
@@ -145,6 +153,7 @@ PANEL_SNAPPING::PANEL_SNAPPING( wxWindow* aParent, FRAME_T aFrameType, KIGFX::GR
                                  [this]( wxCommandEvent& aEvent )
                                  {
                                      m_smartGuideTolerance->Enable( m_snapSmartGuides->GetValue() );
+                                     m_snapSmartGuideDiagonals->Enable( m_snapSmartGuides->GetValue() );
                                      aEvent.Skip();
                                  } );
     }
@@ -187,6 +196,8 @@ void PANEL_SNAPPING::load( const VALUES& aValues )
             m_snapSmartGuides->SetValue( aValues.inference.smartGuides );
             m_smartGuideTolerance->SetValue( aValues.inference.smartGuideTolerance );
             m_smartGuideTolerance->Enable( aValues.inference.smartGuides );
+            m_snapSmartGuideDiagonals->SetValue( aValues.inference.smartGuideDiagonals );
+            m_snapSmartGuideDiagonals->Enable( aValues.inference.smartGuides );
         }
     }
 }
@@ -236,6 +247,7 @@ bool PANEL_SNAPPING::TransferDataFromWindow()
         {
             m_inference->smartGuides = m_snapSmartGuides->GetValue();
             m_inference->smartGuideTolerance = m_smartGuideTolerance->GetValue();
+            m_inference->smartGuideDiagonals = m_snapSmartGuideDiagonals->GetValue();
         }
     }
 

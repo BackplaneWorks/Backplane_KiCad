@@ -1274,7 +1274,15 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
         const std::vector<VECTOR2I> movingPoints = { aOrigin + m_smartGuideAnchorOffset, movingBounds.Centre() };
         const int                   overshoot = KiROUND( view->ToWorld( 24 ) );
 
-        for( SNAP_CANDIDATE& candidate : m_smartGuides.Collect( context, movingPoints, tolerance, overshoot ) )
+        SNAP_SMART_GUIDE_DIAGONALS diagonals = SNAP_SMART_GUIDE_DIAGONALS::OFF;
+
+        if( m_smartGuideDiagonalsForced )
+            diagonals = SNAP_SMART_GUIDE_DIAGONALS::PREFERRED;
+        else if( inferenceSettings.smartGuideDiagonals )
+            diagonals = SNAP_SMART_GUIDE_DIAGONALS::ON;
+
+        for( SNAP_CANDIDATE& candidate :
+             m_smartGuides.Collect( context, movingPoints, tolerance, overshoot, true, diagonals ) )
             frame.candidates.push_back( std::move( candidate ) );
     }
 
