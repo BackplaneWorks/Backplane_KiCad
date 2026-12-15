@@ -22,6 +22,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <set>
 #include <unordered_map>
@@ -43,6 +44,16 @@ class PCB_GROUP;
 class NETINFO_ITEM;
 
 struct RULE_AREA;
+
+struct REPLICATE_EXTRA_OPTIONS
+{
+    bool                     m_copyZones = true;
+    bool                     m_copyDrawings = true;
+    std::optional<VECTOR2I>  m_explicitOffset;
+    std::optional<EDA_ANGLE> m_explicitRotation;
+    VECTOR2I*                m_outDisplacement = nullptr;
+    EDA_ANGLE*               m_outRotation = nullptr;
+};
 
 struct RULE_AREA_COMPAT_DATA
 {
@@ -177,6 +188,33 @@ public:
                                                                   const std::set<FOOTPRINT*>&          aFootprints,
                                                                   const std::unordered_set<EDA_ITEM*>& aItems );
 
+    // Headless-safe helpers used by the IPC ReplicateLayout handler (no GUI frame/dialog/view required).
+    void AttachToolManager( TOOL_MANAGER* aManager ) { attachManager( aManager ); }
+
+    bool ResolveConnectionTopology( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+                                    RULE_AREA_COMPAT_DATA& aMatches );
+
+    void CopyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+                               BOARD_COMMIT* aCommit, const REPEAT_LAYOUT_OPTIONS& aOpts,
+                               RULE_AREA_COMPAT_DATA& aCompatData,
+                               const REPLICATE_EXTRA_OPTIONS* aExtra = nullptr );
+
+    void GroupReplicatedItems( BOARD_COMMIT& aCommit, RULE_AREA* aTargetArea,
+                               RULE_AREA_COMPAT_DATA& aCompatData );
+
+    void LinkAreas( BOARD_COMMIT& aCommit, ZONE* aRefZone, const std::vector<RULE_AREA*>& aTargets );
+
+    SHAPE_LINE_CHAIN BuildChannelOutline( const RULE_AREA& aArea, int aMargin = 100000 );
+
+    static void ConfigurePlacementAreaZone( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline,
+                                            bool aAllLayers = false );
+
+    static void ComputeRepeatTransform( const RULE_AREA* aRef, const RULE_AREA* aTarget,
+                                        const KIID& aAnchor,
+                                        const TMATCH::COMPONENT_MATCHES& aMatches,
+                                        const REPLICATE_EXTRA_OPTIONS* aExtra,
+                                        VECTOR2I& aDisp, EDA_ANGLE& aRot );
+
 private:
     bool Init() override;
     void Reset( RESET_REASON aReason ) override;
@@ -221,7 +259,8 @@ private:
     int  findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOARD_CONNECTED_ITEM*>& aOutput ) const;
     void copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
                                BOARD_COMMIT* aCommit, REPEAT_LAYOUT_OPTIONS aOpts,
-                               RULE_AREA_COMPAT_DATA& aCompatData );
+                               RULE_AREA_COMPAT_DATA& aCompatData,
+                               const REPLICATE_EXTRA_OPTIONS* aExtra = nullptr );
 
     const SHAPE_LINE_CHAIN buildRAOutline( std::set<FOOTPRINT*>& aFootprints, int aMargin );
     const SHAPE_LINE_CHAIN buildRAOutline( const std::set<BOARD_ITEM*>& aItems, int aMargin );

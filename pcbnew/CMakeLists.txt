@@ -527,6 +527,7 @@ set( PCBNEW_CLASS_SRCS
     api/api_pcb_assembly.cpp
     api/api_pcb_sketch_route.cpp
     api/api_pcb_optimize_tracks.cpp
+    api/api_pcb_replicate.cpp
     api/api_pcb_plan.cpp
     api/api_handler_pcb_tasks.cpp
     api/footprint_context.cpp

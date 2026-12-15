@@ -236,6 +236,21 @@ static void makePlacementArea( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline )
 }
 
 
+static bool isZoneOnBoard( const BOARD* aBoard, const ZONE* aZone )
+{
+    if( !aBoard || !aZone )
+        return false;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( zone == aZone )
+            return true;
+    }
+
+    return false;
+}
+
+
 // Touching edges do not count, so channels may share a border
 static bool outlinesOverlap( const SHAPE_POLY_SET& aA, const SHAPE_POLY_SET& aB )
 {
@@ -276,10 +291,36 @@ static const std::pair<FOOTPRINT* const, FOOTPRINT*>& anchorPair( const TMATCH::
 }
 
 
-// The outline aTarget takes on when aRef is repeated onto it, and the transform that produces it
-static SHAPE_LINE_CHAIN repeatedOutline( const RULE_AREA* aRef, const RULE_AREA* aTarget, const KIID& aAnchor,
-                                         const TMATCH::COMPONENT_MATCHES& aMatches, VECTOR2I& aDisp, EDA_ANGLE& aRot )
+void MULTICHANNEL_TOOL::ConfigurePlacementAreaZone( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline,
+                                                    bool aAllLayers )
 {
+    makePlacementArea( aZone, aOutline );
+
+    if( aAllLayers )
+        aZone->SetLayerSet( LSET::AllLayersMask() );
+}
+
+
+void MULTICHANNEL_TOOL::ComputeRepeatTransform( const RULE_AREA* aRef, const RULE_AREA* aTarget,
+                                                const KIID& aAnchor,
+                                                const TMATCH::COMPONENT_MATCHES& aMatches,
+                                                const REPLICATE_EXTRA_OPTIONS* aExtra,
+                                                VECTOR2I& aDisp, EDA_ANGLE& aRot )
+{
+    if( aExtra && ( aExtra->m_explicitOffset.has_value() || aExtra->m_explicitRotation.has_value() ) )
+    {
+        VECTOR2I pivot = aRef->m_center;
+
+        if( aAnchor != niluuid && !aMatches.empty() )
+            pivot = anchorPair( aMatches, aAnchor ).first->GetPosition();
+
+        aRot = aExtra->m_explicitRotation.value_or( ANGLE_0 );
+        VECTOR2I rotatedPivot = pivot;
+        RotatePoint( rotatedPivot, aRot );
+        aDisp = ( pivot - rotatedPivot ) + aExtra->m_explicitOffset.value_or( VECTOR2I( 0, 0 ) );
+        return;
+    }
+
     aDisp = aTarget->m_center - aRef->m_center;
     aRot = ANGLE_0;
 
@@ -292,6 +333,15 @@ static SHAPE_LINE_CHAIN repeatedOutline( const RULE_AREA* aRef, const RULE_AREA*
         RotatePoint( oldpos, aRot );
         aDisp = targetAnchorFp->GetPosition() - oldpos;
     }
+}
+
+
+// The outline aTarget takes on when aRef is repeated onto it, and the transform that produces it
+static SHAPE_LINE_CHAIN repeatedOutline( const RULE_AREA* aRef, const RULE_AREA* aTarget, const KIID& aAnchor,
+                                         const TMATCH::COMPONENT_MATCHES& aMatches, VECTOR2I& aDisp, EDA_ANGLE& aRot,
+                                         const REPLICATE_EXTRA_OPTIONS* aExtra = nullptr )
+{
+    MULTICHANNEL_TOOL::ComputeRepeatTransform( aRef, aTarget, aAnchor, aMatches, aExtra, aDisp, aRot );
 
     SHAPE_LINE_CHAIN outline( aRef->m_zone->Outline()->COutline( 0 ) );
     outline.Rotate( aRot, VECTOR2I( 0, 0 ) );
@@ -645,6 +695,81 @@ bool MULTICHANNEL_TOOL::findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set
 
             return aItems.size() > 0;
         }
+    }
+
+    // Scratch zones (not yet added to the board, e.g. from IPC sheet/component-class replication)
+    // cannot be queried via A.enclosedByArea('<uuid>'). Test geometric enclosure directly.
+    if( !isZoneOnBoard( board(), aRuleArea->m_zone ) )
+    {
+        const SHAPE_POLY_SET& areaOutline = *aRuleArea->m_zone->Outline();
+        const BOX2I           areaBox = areaOutline.BBox();
+        int                   maxError = board()->GetDesignSettings().m_MaxError;
+
+        auto polyEnclosed =
+                [&]( const SHAPE_POLY_SET& aPoly ) -> bool
+                {
+                    if( aPoly.IsEmpty() )
+                        return false;
+
+                    SHAPE_POLY_SET diff = aPoly;
+                    diff.BooleanSubtract( areaOutline );
+                    return diff.IsEmpty();
+                };
+
+        for( ZONE* zone : board()->Zones() )
+        {
+            if( zone == aRuleArea->m_zone )
+                continue;
+
+            if( zone->GetIsRuleArea() && zone->GetPlacementAreaEnabled() )
+                continue;
+
+            if( !( aRuleArea->m_zone->GetLayerSet() & zone->GetLayerSet() ).any() )
+                continue;
+
+            if( !areaBox.Contains( zone->Outline()->BBox() ) )
+                continue;
+
+            if( polyEnclosed( *zone->Outline() ) )
+                aItems.insert( zone );
+        }
+
+        for( BOARD_ITEM* drawing : board()->Drawings() )
+        {
+            if( drawing->IsConnected() )
+                continue;
+
+            if( !( aRuleArea->m_zone->GetLayerSet() & drawing->GetLayerSet() ).any() )
+                continue;
+
+            const BOX2I itemBox = drawing->GetBoundingBox();
+
+            if( !areaBox.Contains( itemBox ) )
+                continue;
+
+            SHAPE_POLY_SET itemShape;
+            drawing->TransformShapeToPolygon( itemShape, drawing->GetLayer(), 0, maxError, ERROR_OUTSIDE );
+
+            if( !itemShape.IsEmpty() )
+            {
+                if( polyEnclosed( itemShape ) )
+                    aItems.insert( drawing );
+            }
+            else
+            {
+                VECTOR2I p0 = itemBox.GetOrigin();
+                VECTOR2I p1 = itemBox.GetEnd();
+
+                if( areaOutline.Contains( p0 ) && areaOutline.Contains( p1 )
+                    && areaOutline.Contains( VECTOR2I( p0.x, p1.y ) )
+                    && areaOutline.Contains( VECTOR2I( p1.x, p0.y ) ) )
+                {
+                    aItems.insert( drawing );
+                }
+            }
+        }
+
+        return !aItems.empty();
     }
 
     PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
@@ -3002,71 +3127,57 @@ int MULTICHANNEL_TOOL::findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOA
         return count;
     }
 
-    // The design-block apply target uses a scratch zone not on the board, so enclosedByArea()
-    // below finds nothing. Match routing against the zone outline directly.
-    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT || aRuleArea->m_fromSelection )
+    // Scratch zones not on the board (design-block apply, selection repeat, or IPC
+    // sheet/component-class replication) cannot use enclosedByArea(); match against the outline directly.
+    if( !isZoneOnBoard( board(), aRuleArea->m_zone ) )
     {
-        bool zoneOnBoard = false;
+        const SHAPE_POLY_SET& areaOutline = *aRuleArea->m_zone->Outline();
+        const BOX2I           areaBox = areaOutline.BBox();
+        int                   maxError = board()->GetDesignSettings().m_MaxError;
 
-        for( ZONE* zone : board()->Zones() )
+        auto enclosedByZone = [&]( BOARD_CONNECTED_ITEM* aItem )
         {
-            if( zone == aRuleArea->m_zone )
+            if( aOutput.contains( aItem ) )
+                return;
+
+            // Tracks inside a generator (meander) are removed with the generator.
+            if( EDA_GROUP* parent = aItem->GetParentGroup() )
             {
-                zoneOnBoard = true;
-                break;
-            }
-        }
-
-        if( !zoneOnBoard )
-        {
-            const SHAPE_POLY_SET& areaOutline = *aRuleArea->m_zone->Outline();
-            const BOX2I           areaBox = areaOutline.BBox();
-            int                   maxError = board()->GetDesignSettings().m_MaxError;
-
-            auto enclosedByZone = [&]( BOARD_CONNECTED_ITEM* aItem )
-            {
-                if( aOutput.contains( aItem ) )
+                if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
                     return;
-
-                // Tracks inside a generator (meander) are removed with the generator.
-                if( EDA_GROUP* parent = aItem->GetParentGroup() )
-                {
-                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
-                        return;
-                }
-
-                if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
-                    || !areaBox.Contains( aItem->GetBoundingBox() ) )
-                {
-                    return;
-                }
-
-                SHAPE_POLY_SET itemShape;
-                aItem->TransformShapeToPolygon( itemShape, aItem->GetLayer(), 0, maxError, ERROR_OUTSIDE );
-
-                if( itemShape.IsEmpty() )
-                    return;
-
-                itemShape.BooleanSubtract( areaOutline );
-
-                if( itemShape.IsEmpty() )
-                {
-                    aOutput.insert( aItem );
-                    count++;
-                }
-            };
-
-            for( PCB_TRACK* track : board()->Tracks() )
-                enclosedByZone( track );
-
-            for( BOARD_ITEM* drawing : board()->Drawings() )
-            {
-                if( drawing->IsConnected() )
-                    enclosedByZone( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
             }
 
-            return count;
+            if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
+                || !areaBox.Contains( aItem->GetBoundingBox() ) )
+            {
+                return;
+            }
+
+            SHAPE_POLY_SET itemShape;
+            aItem->TransformShapeToPolygon( itemShape, aItem->GetLayer(), 0, maxError, ERROR_OUTSIDE );
+
+            if( itemShape.IsEmpty() )
+                return;
+
+            itemShape.BooleanSubtract( areaOutline );
+
+            if( itemShape.IsEmpty() )
+            {
+                aOutput.insert( aItem );
+                count++;
+            }
+        };
+
+        for( PCB_TRACK* track : board()->Tracks() )
+            enclosedByZone( track );
+
+        for( BOARD_ITEM* drawing : board()->Drawings() )
+        {
+            if( drawing->IsConnected() )
+                enclosedByZone( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
         }
+
+        return count;
     }
 
     PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
@@ -3137,12 +3248,22 @@ int MULTICHANNEL_TOOL::findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOA
 
 
 void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea, BOARD_COMMIT* aCommit,
-                                              REPEAT_LAYOUT_OPTIONS aOpts, RULE_AREA_COMPAT_DATA& aCompatData )
+                                              REPEAT_LAYOUT_OPTIONS aOpts, RULE_AREA_COMPAT_DATA& aCompatData,
+                                              const REPLICATE_EXTRA_OPTIONS* aExtra )
 {
     VECTOR2I         disp;
     EDA_ANGLE        rot;
-    SHAPE_LINE_CHAIN newTargetOutline =
-            repeatedOutline( aRefArea, aTargetArea, aOpts.m_anchor, aCompatData.m_matchingComponents, disp, rot );
+    SHAPE_LINE_CHAIN newTargetOutline = repeatedOutline( aRefArea, aTargetArea, aOpts.m_anchor,
+                                                         aCompatData.m_matchingComponents, disp, rot, aExtra );
+
+    if( aExtra )
+    {
+        if( aExtra->m_outDisplacement )
+            *aExtra->m_outDisplacement = disp;
+
+        if( aExtra->m_outRotation )
+            *aExtra->m_outRotation = rot;
+    }
 
     // Reference net to the net of the first matching target pad, built once for all copied items
     std::map<int, int> netMap;
@@ -3564,7 +3685,10 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
         }
     }
 
-    if( aOpts.m_copyOtherItems )
+    const bool copyZones = !aExtra || aExtra->m_copyZones;
+    const bool copyDrawings = !aExtra || aExtra->m_copyDrawings;
+
+    if( aOpts.m_copyOtherItems && ( copyZones || copyDrawings ) )
     {
         std::set<BOARD_ITEM*> sourceItems;
         std::set<BOARD_ITEM*> targetItems;
@@ -3602,6 +3726,9 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
 
             if( item->Type() == PCB_ZONE_T )
             {
+                if( !copyZones )
+                    continue;
+
                 ZONE* zone = static_cast<ZONE*>( item );
 
                 // Check all zone layers are included in the target rule area.
@@ -3614,6 +3741,9 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
             }
             else
             {
+                if( !copyDrawings )
+                    continue;
+
                 if( skipLayerFilter
                     || aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
                 {
@@ -3635,6 +3765,9 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
 
             if( item->Type() == PCB_ZONE_T )
             {
+                if( !copyZones )
+                    continue;
+
                 ZONE* zone = static_cast<ZONE*>( item );
 
                 if( !skipLayerFilter )
@@ -3654,6 +3787,9 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
             }
             else
             {
+                if( !copyDrawings )
+                    continue;
+
                 if( !skipLayerFilter )
                 {
                     if( !aRefArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
@@ -4428,4 +4564,115 @@ int MULTICHANNEL_TOOL::AutogenerateRuleAreas( const TOOL_EVENT& aEvent )
     commit.Push( _( "Auto-generate Placement Rule Areas" ) );
 
     return true;
+}
+
+
+bool MULTICHANNEL_TOOL::ResolveConnectionTopology( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+                                                   RULE_AREA_COMPAT_DATA& aMatches )
+{
+    return resolveConnectionTopology( aRefArea, aTargetArea, aMatches );
+}
+
+
+void MULTICHANNEL_TOOL::CopyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+                                              BOARD_COMMIT* aCommit, const REPEAT_LAYOUT_OPTIONS& aOpts,
+                                              RULE_AREA_COMPAT_DATA& aCompatData,
+                                              const REPLICATE_EXTRA_OPTIONS* aExtra )
+{
+    copyRuleAreaContents( aRefArea, aTargetArea, aCommit, aOpts, aCompatData, aExtra );
+}
+
+
+void MULTICHANNEL_TOOL::GroupReplicatedItems( BOARD_COMMIT& aCommit, RULE_AREA* aTargetArea,
+                                              RULE_AREA_COMPAT_DATA& aCompatData )
+{
+    if( aCompatData.m_groupableItems.size() < 2 )
+        return;
+
+    EDA_GROUP* group =
+            aTargetArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT ? aTargetArea->m_group : nullptr;
+
+    if( group )
+    {
+        aCommit.Modify( group->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
+    }
+    else
+    {
+        pruneExistingGroups( aCommit, aCompatData.m_affectedItems );
+
+        group = new PCB_GROUP( board() );
+        aCommit.Add( group->AsEdaItem() );
+    }
+
+    for( BOARD_ITEM* item : aCompatData.m_groupableItems )
+        stageAddToGroup( aCommit, group, item );
+}
+
+
+void MULTICHANNEL_TOOL::LinkAreas( BOARD_COMMIT& aCommit, ZONE* aRefZone,
+                                   const std::vector<RULE_AREA*>& aTargets )
+{
+    linkAreas( aCommit, aRefZone, aTargets );
+}
+
+
+SHAPE_LINE_CHAIN MULTICHANNEL_TOOL::BuildChannelOutline( const RULE_AREA& aArea, int aMargin )
+{
+    if( aArea.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT )
+    {
+        std::set<BOARD_ITEM*> groupItems = queryBoardItemsInGroup( aArea.m_groupName );
+
+        if( !groupItems.empty() )
+            return buildRAOutline( groupItems, aMargin );
+    }
+
+    std::set<BOARD_ITEM*> outlineItems;
+    std::set<EDA_GROUP*>  groups;
+    std::set<int>         channelNets;
+
+    for( FOOTPRINT* fp : aArea.m_components )
+    {
+        outlineItems.insert( fp );
+
+        for( PAD* pad : fp->Pads() )
+            channelNets.insert( pad->GetNetCode() );
+
+        for( EDA_GROUP* g = fp->GetParentGroup(); g; g = g->AsEdaItem()->GetParentGroup() )
+            groups.insert( g );
+    }
+
+    for( EDA_GROUP* g : groups )
+        collectGroupBoardItems( g, outlineItems );
+
+    std::set<int> foreignNets;
+
+    for( FOOTPRINT* fp : board()->Footprints() )
+    {
+        if( aArea.m_components.count( fp ) )
+            continue;
+
+        for( PAD* pad : fp->Pads() )
+            foreignNets.insert( pad->GetNetCode() );
+    }
+
+    for( PCB_TRACK* track : board()->Tracks() )
+    {
+        int net = track->GetNetCode();
+
+        if( net > 0 && channelNets.count( net ) && !foreignNets.count( net ) )
+            outlineItems.insert( track );
+    }
+
+    for( ZONE* zone : board()->Zones() )
+    {
+        if( zone->GetIsRuleArea() )
+            continue;
+
+        int net = zone->GetNetCode();
+
+        if( net > 0 && channelNets.count( net ) && !foreignNets.count( net ) )
+            outlineItems.insert( zone );
+    }
+
+    return buildRAOutline( outlineItems, aMargin );
 }

@@ -237,6 +237,8 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
             &API_HANDLER_PCB::handleSketchRoute );
     registerHandler<kiapi::backplane::OptimizeTracks, kiapi::backplane::OptimizeTracksResponse>(
             &API_HANDLER_PCB::handleOptimizeTracks );
+    registerHandler<kiapi::backplane::ReplicateLayout, kiapi::backplane::ReplicateLayoutResponse>(
+            &API_HANDLER_PCB::handleReplicateLayout );
 
     {
         using namespace kiapi::backplane::plan;

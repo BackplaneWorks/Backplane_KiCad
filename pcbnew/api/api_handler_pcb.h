@@ -28,6 +28,7 @@
 #include <api/backplane/assembly.pb.h>
 #include <api/backplane/sketch_route.pb.h>
 #include <api/backplane/optimize_tracks.pb.h>
+#include <api/backplane/replicate_layout.pb.h>
 #include <api/backplane/plan.pb.h>
 #include <api/board/board_jobs.pb.h>
 #include <api/board/board_tasks.pb.h>
@@ -177,6 +178,10 @@ private:
     // api_pcb_optimize_tracks.cpp
     HANDLER_RESULT<kiapi::backplane::OptimizeTracksResponse> handleOptimizeTracks(
             const HANDLER_CONTEXT<kiapi::backplane::OptimizeTracks>& aCtx );
+
+    // api_pcb_replicate.cpp
+    HANDLER_RESULT<kiapi::backplane::ReplicateLayoutResponse> handleReplicateLayout(
+            const HANDLER_CONTEXT<kiapi::backplane::ReplicateLayout>& aCtx );
 
     // Routing plan (docs/backplane/floorplanner.md), api_pcb_plan.cpp
     HANDLER_RESULT<kiapi::backplane::plan::PlanResponse> handleGetPlan(
