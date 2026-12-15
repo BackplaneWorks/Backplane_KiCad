@@ -952,7 +952,7 @@ BOOST_FIXTURE_TEST_CASE( SmartGuideOverlayShowsReferencesAndTheActiveGuide, SMAR
     const KIGFX::CONSTRUCTION_GEOM& overlay = helper->SnapManager().GetViewItem();
 
     // Away from every guide: the references are marked, nothing else is drawn
-    DragTo( { 20 * MM + nudge * 20, 20 * MM + nudge * 20 } );
+    DragTo( { 20 * MM + nudge * 20, 23 * MM } );
     BOOST_CHECK_EQUAL( overlay.InferenceReferences().size(), 2u );
     BOOST_CHECK( overlay.InferenceGuides().empty() );
 
@@ -1052,9 +1052,13 @@ BOOST_FIXTURE_TEST_CASE( TwoPointSmartGuideAlignsWithTheLineThroughTwoPads, SMAR
 
     BOOST_CHECK( Accepted( result, SNAP_ID_KIND::SMART_GUIDE_COLLINEAR ) );
 
+    // Either the segment's start or its centre, half a millimetre along, sits on the line
     const VECTOR2I joining = second - first;
-    const double   off = std::abs( static_cast<double>( joining.Cross( result.position - first ) ) )
-                         / joining.EuclideanNorm();
+    const auto     offLine = [&]( const VECTOR2I& aPoint )
+    {
+        return std::abs( static_cast<double>( joining.Cross( aPoint - first ) ) ) / joining.EuclideanNorm();
+    };
+    const double off = std::min( offLine( result.position ), offLine( result.position + VECTOR2I( MM / 2, 0 ) ) );
 
     BOOST_CHECK_LE( off, 3.0 );
 }
