@@ -76,6 +76,7 @@ inline constexpr auto CAPABILITIES = std::to_array<const char*>( {
     "optimize-tracks", // kiapi.backplane.OptimizeTracks: the router's Optimize Selected Tracks on given
                        // track ids (or the selection), headless, in one commit; skips differential
                        // pairs, arcs and locked lines; zones are left for RefillZones
+    "footprint-library", // SaveFootprintToLibrary, AddLibraryTableEntry and GetLibraryTable
     "replicate-layout", // kiapi.backplane.ReplicateLayout: multichannel "Repeat layout" via IPC
                         // targeting rule areas, hierarchical sheets, groups or component classes,
                         // headless or GUI, with optional explicit offsets/rotations and dry-run
