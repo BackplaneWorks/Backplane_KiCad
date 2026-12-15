@@ -84,25 +84,36 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         const COLOR4D failColor( 1.0, 0.3, 0.25, 1.0 );
         const COLOR4D offerColor( 0.35, 1.0, 0.95, 1.0 );
 
-        gal.SetLayerDepth( gal.GetMinDepth() );
+        // What is drawn later has to come out on top, with a canvas that goes by depth as well
+        // as with one that goes by order: so each thing gets a depth of its own, nearer the
+        // later it is drawn.  Level 0 is the nearest.
+        auto level =
+                [&]( double aLevel )
+                {
+                    gal.SetLayerDepth( gal.GetMinDepth() + 0.05 * aLevel );
+                };
 
         // A line of a width in pixels with a dark edge, which reads on copper of any colour
         auto line =
-                [&]( const VECTOR2D& aA, const VECTOR2D& aB, double aWidthPx, const COLOR4D& aColor )
+                [&]( const VECTOR2D& aA, const VECTOR2D& aB, double aWidthPx, const COLOR4D& aColor,
+                     double aLevel )
                 {
                     gal.SetIsFill( false );
                     gal.SetIsStroke( true );
+                    level( aLevel + 0.5 );
                     gal.SetLineWidth( ( aWidthPx + 3.0 ) * px );
                     gal.SetStrokeColor( edge );
                     gal.DrawLine( aA, aB );
+                    level( aLevel );
                     gal.SetLineWidth( aWidthPx * px );
                     gal.SetStrokeColor( aColor );
                     gal.DrawLine( aA, aB );
                 };
 
         auto dot =
-                [&]( const VECTOR2D& aAt, double aRadiusPx, const COLOR4D& aColor )
+                [&]( const VECTOR2D& aAt, double aRadiusPx, const COLOR4D& aColor, double aLevel )
                 {
+                    level( aLevel );
                     gal.SetIsFill( true );
                     gal.SetIsStroke( true );
                     gal.SetLineWidth( 1.5 * px );
@@ -118,6 +129,7 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
             gal.SetIsFill( false );
             gal.SetIsStroke( true );
             gal.SetStrokeColor( offerColor.WithAlpha( 0.4 ) );
+            level( 12 );
 
             for( const TRACK& track : m_previewTracks )
             {
@@ -125,6 +137,7 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
                 gal.DrawLine( track.m_seg.A, track.m_seg.B );
             }
 
+            level( 11 );
             gal.SetLineWidth( 1.5 * px );
             gal.SetStrokeColor( white.WithAlpha( 0.95 ) );
 
@@ -132,7 +145,7 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
                 gal.DrawLine( track.m_seg.A, track.m_seg.B );
 
             gal.SetLineWidth( 2.0 * px );
-            gal.SetStrokeColor( offerColor.WithAlpha( 0.9 ) );
+            gal.SetStrokeColor( white.WithAlpha( 0.95 ) );
 
             for( const VIA& via : m_previewVias )
                 gal.DrawCircle( via.m_pos, via.m_diameter / 2.0 + 3.0 * px );
@@ -140,11 +153,13 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 
         if( m_ribbon.OutlineCount() > 0 && !m_guideMuted )
         {
+            level( 10 );
             gal.SetIsFill( true );
             gal.SetIsStroke( false );
             gal.SetFillColor( m_ribbonColor.WithAlpha( 0.28 ) );
             gal.DrawPolygon( m_ribbon );
 
+            level( 9 );
             gal.SetIsFill( false );
             gal.SetIsStroke( true );
             gal.SetLineWidth( 1.0 * px );
@@ -158,6 +173,7 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         {
             if( m_guideMuted )
             {
+                level( 9 );
                 gal.SetIsFill( false );
                 gal.SetIsStroke( true );
                 gal.SetLineWidth( 1.0 * px );
@@ -167,10 +183,10 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
             else
             {
                 for( int i = 0; i + 1 < m_guide.PointCount(); i++ )
-                    line( m_guide.CPoint( i ), m_guide.CPoint( i + 1 ), 2.5, white );
+                    line( m_guide.CPoint( i ), m_guide.CPoint( i + 1 ), 2.5, white, 7 );
 
                 // Where it starts, and an arrow head: the bundle runs the way the guide was drawn
-                dot( m_guide.CPoint( 0 ), 4.0, white );
+                dot( m_guide.CPoint( 0 ), 4.0, white, 6 );
 
                 const VECTOR2D tip = m_guide.CLastPoint();
                 VECTOR2D       dir = tip - VECTOR2D( m_guide.CPoint( -2 ) );
@@ -182,6 +198,7 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
                     const VECTOR2D side( -dir.y * 0.45, dir.x * 0.45 );
                     const VECTOR2D head[3] = { tip + dir * 0.4, tip - dir + side, tip - dir - side };
 
+                    level( 6 );
                     gal.SetIsFill( true );
                     gal.SetIsStroke( true );
                     gal.SetLineWidth( 1.5 * px );
@@ -194,32 +211,32 @@ void SKETCH_ROUTE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 
         // Picked connections: the ratsnest line made plain, with a dot on each pad it joins
         for( const LINK& link : m_picked )
-            line( link.m_a, link.m_b, 2.0, pickColor );
+            line( link.m_a, link.m_b, 2.0, pickColor, 4 );
 
         for( const LINK& link : m_picked )
         {
-            dot( link.m_a, 4.5, pickColor );
-            dot( link.m_b, 4.5, pickColor );
+            dot( link.m_a, 4.5, pickColor, 3 );
+            dot( link.m_b, 4.5, pickColor, 3 );
         }
 
         // Unrouted after an attempt: red, with a cross at each end
         for( const LINK& link : m_failed )
         {
-            line( link.m_a, link.m_b, 2.5, failColor );
+            line( link.m_a, link.m_b, 2.5, failColor, 2 );
 
             for( const VECTOR2I& end : { link.m_a, link.m_b } )
             {
                 const VECTOR2D c( end );
                 const double   r = 6.0 * px;
 
-                line( c + VECTOR2D( -r, -r ), c + VECTOR2D( r, r ), 2.5, failColor );
-                line( c + VECTOR2D( -r, r ), c + VECTOR2D( r, -r ), 2.5, failColor );
+                line( c + VECTOR2D( -r, -r ), c + VECTOR2D( r, r ), 2.5, failColor, 2 );
+                line( c + VECTOR2D( -r, r ), c + VECTOR2D( r, -r ), 2.5, failColor, 2 );
             }
         }
 
         // The sweep that is picking
         for( size_t i = 0; i + 1 < m_pickStroke.size(); i++ )
-            line( m_pickStroke[i], m_pickStroke[i + 1], 3.5, pickColor.WithAlpha( 0.9 ) );
+            line( m_pickStroke[i], m_pickStroke[i + 1], 3.5, pickColor.WithAlpha( 0.9 ), 0 );
     }
 
     if( !m_hud.IsEmpty() )
