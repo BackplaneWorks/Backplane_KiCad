@@ -3879,9 +3879,9 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                 // the tile, or of the tile and what the second step needs around it
                 const bool     final = st.resultValid[aTile] == TILED_FILL::RESULT_FINAL;
                 BOX2I          target = final ? st.Core( aTile ) : st.Core( aTile ).GetInflated( st.reach );
-                BOX2I          far = target.GetInflated( st.reach );
+                BOX2I          clipBounds = target.GetInflated( st.reach );
                 SHAPE_POLY_SET fill = single ? aOutline.CloneDropTriangulation()
-                                             : outlineClipper.Clip( far );
+                                             : outlineClipper.Clip( clipBounds );
 
                 if( fill.OutlineCount() == 0 )
                     return;
@@ -4160,7 +4160,7 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
                     return;
 
                 BOX2I core = st.Core( aTile );
-                BOX2I near = core.GetInflated( st.reach );
+                BOX2I tileBounds = core.GetInflated( st.reach );
 
                 // What has to stay clear in this tile, and a hash to tell when it changes
                 std::vector<SHAPE_POLY_SET> pieces;
@@ -4175,7 +4175,8 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
                     SHAPE_POLY_SET  piece;
 
                     if( clipper != knockout.clippers.end() )
-                        piece = clipper->second->Clip( near.GetInflated( knockout.clearance + m_maxError ) );
+                        piece = clipper->second->Clip(
+                                tileBounds.GetInflated( knockout.clearance + m_maxError ) );
                     else
                         piece.AddPolygon( knockout.fill->CPolygon( ref.outline ) );
 
@@ -4218,7 +4219,7 @@ bool ZONE_FILLER::finishTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, TILED
                     SHAPE_POLY_SET apron;
 
                     if( st.apronClipper )
-                        apron = st.apronClipper->Clip( near );
+                        apron = st.apronClipper->Clip( tileBounds );
                     else if( single )
                         apron = st.apron.CloneDropTriangulation();
 

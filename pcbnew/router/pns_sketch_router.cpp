@@ -5415,23 +5415,23 @@ void SKETCH_ROUTER::BoardConventions( BOARD* aBoard, ROUTER_IFACE* aIface,
 
         // And the smallest the board uses, for where its rules allow no larger (a fanout
         // area): a little dearer, so the usual size is taken wherever it fits
-        const SIZE* small = nullptr;
+        const SIZE* smallest = nullptr;
 
         for( const SIZE& size : sizes )
         {
             if( size.m_count >= 2 && size.m_diameter < pick->m_diameter
-                    && ( !small || size.m_diameter < small->m_diameter ) )
+                    && ( !smallest || size.m_diameter < smallest->m_diameter ) )
             {
-                small = &size;
+                smallest = &size;
             }
         }
 
-        if( small )
+        if( smallest )
         {
-            kind.m_diameter = small->m_diameter;
-            kind.m_drill = small->m_drill;
-            kind.m_like = small->m_first;
-            kind.m_inPad = small->m_inPads > 0;
+            kind.m_diameter = smallest->m_diameter;
+            kind.m_drill = smallest->m_drill;
+            kind.m_like = smallest->m_first;
+            kind.m_inPad = smallest->m_inPads > 0;
             kind.m_cost += 100000.0;
             aOptions.m_viaKinds.push_back( kind );
         }

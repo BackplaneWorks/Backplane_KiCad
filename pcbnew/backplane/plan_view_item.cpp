@@ -1351,20 +1351,20 @@ void PLAN_VIEW_ITEM::drawCorridors( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             if( len > 0 )
                 start += dir / len * std::min( len / 2, aView->ToWorld( 16.0 ) );
 
-            double small = aView->ToWorld( 9.0 );
+            double smallText = aView->ToWorld( 9.0 );
             advanceDepth( aGal );
             aGal->SetIsFill( true );
             aGal->SetIsStroke( true );
             aGal->SetFillColor( color.WithAlpha( 0.95 ) );
             aGal->SetStrokeColor( BACKDROP );
             aGal->SetLineWidth( 1.0 * px );
-            aGal->DrawCircle( start, small * 0.85 );
-            text( aGal, wxString::Format( wxS( "%d" ), c->order ), start, small,
+            aGal->DrawCircle( start, smallText * 0.85 );
+            text( aGal, wxString::Format( wxS( "%d" ), c->order ), start, smallText,
                   BACKDROP.WithAlpha( 1.0 ), true );
 
             // ...and in words: the routing order.
             text( aGal, Ordinal( c->order ) + _( " to route" ),
-                  start + VECTOR2D( small * 1.1, 0 ), small * 0.85, color.Brightened( 0.3 ), false,
+                  start + VECTOR2D( smallText * 1.1, 0 ), smallText * 0.85, color.Brightened( 0.3 ), false,
                   GR_TEXT_H_ALIGN_LEFT );
         }
 
@@ -1451,7 +1451,7 @@ void PLAN_VIEW_ITEM::drawOverlayTag( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) cons
 {
     BOX2D    vp = aView->GetViewport();
     double   px = aView->ToWorld( 1.0 );
-    double   small = 11 * px;
+    double   smallText = 11 * px;
     VECTOR2D at = vp.GetOrigin() + VECTOR2D( 16 * px, 20 * px );
 
     wxString key = KeyNameFromKeyCode( PCB_ACTIONS::planToggleView.GetHotKey() );
@@ -1467,9 +1467,9 @@ void PLAN_VIEW_ITEM::drawOverlayTag( KIGFX::GAL* aGal, KIGFX::VIEW* aView ) cons
     aGal->SetStrokeColor( HEADER_DIM );
     aGal->SetFillColor( COLOR4D( 0.0, 0.0, 0.0, 0.55 ) );
     aGal->DrawRectangle( at - VECTOR2D( 8 * px, 10 * px ),
-                         at + VECTOR2D( small * 0.84 * tag.Length() + 10 * px, 10 * px ) );
+                         at + VECTOR2D( smallText * 0.84 * tag.Length() + 10 * px, 10 * px ) );
     aGal->SetIsStroke( false );
-    text( aGal, tag, at, small, HEADER_DIM, false, GR_TEXT_H_ALIGN_LEFT );
+    text( aGal, tag, at, smallText, HEADER_DIM, false, GR_TEXT_H_ALIGN_LEFT );
 }
 
 
@@ -1493,7 +1493,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
     wxString stack = wxString::FromUTF8( DescribePlanLayer( *m_board, aLayer, &plan ) );
 
     double big = 14 * px;
-    double small = 11 * px;
+    double smallText = 11 * px;
     double chipW = big * 0.78 * chip.Length() + 14 * px;
 
     advanceDepth( aGal );
@@ -1509,14 +1509,14 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
     }
 
     aGal->SetFillColor( COLOR4D( 0.0, 0.0, 0.0, m_planView ? 0.0 : 0.55 ) );
-    double boxW = std::max( chipW, small * 0.62 * stack.Length() + 24 * px );
+    double boxW = std::max( chipW, smallText * 0.62 * stack.Length() + 24 * px );
     aGal->DrawRectangle( at - VECTOR2D( 8 * px, 14 * px ),
                          at + VECTOR2D( boxW + 80 * px, ( stack.IsEmpty() ? 28 : 50 ) * px ) );
 
     text( aGal, chip, at, big, HEADER_TEXT, true, GR_TEXT_H_ALIGN_LEFT );
 
     if( !stack.IsEmpty() )
-        text( aGal, stack, at + VECTOR2D( 0, 22 * px ), small, HEADER_DIM, false,
+        text( aGal, stack, at + VECTOR2D( 0, 22 * px ), smallText, HEADER_DIM, false,
               GR_TEXT_H_ALIGN_LEFT );
 
     // Status at the right of the chip.
@@ -1546,7 +1546,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         aGal->DrawRectangle( bar, bar + VECTOR2D( barW * lp.done / lp.groups, barH ) );
         text( aGal, wxString::Format( lp.groups == 1 ? _( "%d of %d corridor routed" )
                                                      : _( "%d of %d corridors routed" ), lp.done, lp.groups ),
-              bar + VECTOR2D( barW + 8 * px, barH / 2 ), small, HEADER_DIM, false,
+              bar + VECTOR2D( barW + 8 * px, barH / 2 ), smallText, HEADER_DIM, false,
               GR_TEXT_H_ALIGN_LEFT );
     }
 
@@ -1564,7 +1564,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         VECTOR2D line = at + VECTOR2D( 0, ( stack.IsEmpty() ? 34 : 58 ) * px );
         text( aGal, wxString::Format( problemLines.size() == 1 ? _( "%zu problem:" ) : _( "%zu problems:" ),
                                       problemLines.size() ),
-              line, small, PROBLEM, true, GR_TEXT_H_ALIGN_LEFT );
+              line, smallText, PROBLEM, true, GR_TEXT_H_ALIGN_LEFT );
 
         for( size_t i = 0; i < std::min<size_t>( problemLines.size(), 4 ); ++i )
         {
@@ -1573,7 +1573,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
             if( t.Length() > 64 )
                 t = t.Left( 63 ) + wxString::FromUTF8( "\xE2\x80\xA6" );
 
-            text( aGal, t, line + VECTOR2D( 0, ( i + 1 ) * 16 * px ), small, PROBLEM, false,
+            text( aGal, t, line + VECTOR2D( 0, ( i + 1 ) * 16 * px ), smallText, PROBLEM, false,
                   GR_TEXT_H_ALIGN_LEFT );
         }
     }
@@ -1601,7 +1601,7 @@ void PLAN_VIEW_ITEM::drawHeader( KIGFX::GAL* aGal, KIGFX::VIEW* aView,
         COLOR4D  tagColor = status == PLAN_STATUS::APPROVED ? COLOR4D( 0.35, 0.80, 0.45, 1.0 )
                             : status == PLAN_STATUS::REJECTED ? WARN
                                                               : COLOR4D( 0.95, 0.75, 0.30, 1.0 );
-        text( aGal, tag, at + VECTOR2D( chipW + 4 * px, 0 ), small, tagColor, true,
+        text( aGal, tag, at + VECTOR2D( chipW + 4 * px, 0 ), smallText, tagColor, true,
               GR_TEXT_H_ALIGN_LEFT );
     }
 }
