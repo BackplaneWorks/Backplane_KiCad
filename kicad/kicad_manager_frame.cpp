@@ -1219,7 +1219,7 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 
         KICAD_MESSAGE_DIALOG dlg( this, _( "KiCad found unsaved changes from your last session that are newer than "
                                            "the saved project files." ),
-                                  caption, wxYES_NO | wxICON_QUESTION );
+                                  caption, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION );
 
         dlg.SetExtendedMessage( _( "This can happen if your previous session ended unexpectedly.\n\n"
                                    "Choose 'Restore' to recover those changes, or 'Discard' to keep the "
