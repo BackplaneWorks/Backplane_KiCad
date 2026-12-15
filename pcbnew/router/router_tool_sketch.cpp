@@ -651,6 +651,10 @@ int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
                     }
                 }
 
+                // Nothing in the way of the line while it is being drawn
+                if( stroke == STROKE::GUIDE )
+                    hud.clear();
+
                 overlay.SetHud( hud, aCursor );
                 view->Update( &overlay );
             };
