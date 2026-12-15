@@ -145,6 +145,8 @@ BEGIN_EVENT_TABLE( KICAD_MANAGER_FRAME, EDA_BASE_FRAME )
     EVT_MENU( ID_IMPORT_ORCAD_PROJECT, KICAD_MANAGER_FRAME::OnImportOrcadFiles )
     EVT_MENU( ID_COMPARE_PROJECT_BRANCHES,
               KICAD_MANAGER_FRAME::OnCompareProjectBranches )
+    EVT_MENU( ID_OPEN_MULTIBOARD_DOCUMENT,
+              KICAD_MANAGER_FRAME::OnOpenMultiBoardDocument )
     EVT_MENU( ID_MULTIBOARD_SCHEMATIC,
               KICAD_MANAGER_FRAME::OnOpenMultiBoardSchematic )
     EVT_MENU( ID_MULTIBOARD_ASSEMBLY,
@@ -2092,6 +2094,24 @@ void KICAD_MANAGER_FRAME::ShowGitHistory()
         m_gitCommitPane->RefreshFileList();
         m_gitCommitPane->ShowHistory();
     }
+}
+
+
+void KICAD_MANAGER_FRAME::OnOpenMultiBoardDocument( wxCommandEvent& )
+{
+    wxFileDialog dlg( this, _( "Open Multi-Board Document" ), Prj().GetProjectPath(), wxEmptyString,
+                      _( "Multi-board documents (*.kicad_mbsch, *.kicad_mbasm)|*.kicad_mbsch;*.kicad_mbasm" ),
+                      wxFD_OPEN | wxFD_FILE_MUST_EXIST );
+
+    if( dlg.ShowModal() != wxID_OK )
+        return;
+
+    const TREE_FILE_TYPE type = PROJECT_TREE_PANE::FileType( dlg.GetPath() );
+
+    if( type == TREE_FILE_TYPE::MULTIBOARD_SCH || type == TREE_FILE_TYPE::MULTIBOARD_ASM )
+        OpenProjectTreeFile( dlg.GetPath(), type );
+    else
+        DisplayError( this, _( "Select a multi-board schematic or assembly." ) );
 }
 
 

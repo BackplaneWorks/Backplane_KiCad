@@ -88,6 +88,11 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     wxMenuItem* item = fileMenu->Add( openRecentMenu->Clone() );
 
     fileMenu->AppendSeparator();
+    fileMenu->Add( _( "Open Multi-Board Document..." ),
+                   _( "Open a multi-board schematic or 3D assembly" ),
+                   ID_OPEN_MULTIBOARD_DOCUMENT, BITMAPS::directory_open );
+    fileMenu->AppendSeparator();
+
     fileMenu->Add( KICAD_MANAGER_ACTIONS::newJobsetFile );
     fileMenu->Add( KICAD_MANAGER_ACTIONS::openJobsetFile );
 

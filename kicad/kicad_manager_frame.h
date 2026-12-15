@@ -85,6 +85,7 @@ public:
     /// Open DIALOG_GIT_MR_REVIEW so the user can pick two refs and review
     /// the changed-file list between them.
     void OnCompareProjectBranches( wxCommandEvent& event );
+    void OnOpenMultiBoardDocument( wxCommandEvent& event );
     void OnOpenMultiBoardSchematic( wxCommandEvent& event );
     void OnOpenMultiBoardAssembly( wxCommandEvent& event );
 
