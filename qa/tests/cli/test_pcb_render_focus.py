@@ -34,7 +34,7 @@ def test_focus_rejects_bad_input(kitest, tmp_path, args):
 
 @pytest.mark.parametrize("args", [
     ["--focus", "U1,J1", "--side", "bottom"],
-    ["--focus", "U1", "--rotate=-40,0,45", "--perspective"],
+    ["--focus", "U1", "--rotate", "40,0,45", "--perspective"],
 ])
 def test_focus_refs(kitest, tmp_path, args):
     output = tmp_path / "focus.png"
