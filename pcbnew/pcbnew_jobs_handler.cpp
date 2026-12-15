@@ -74,6 +74,7 @@
 #include <jobs/job_export_pcb_ps.h>
 #include <jobs/job_export_pcb_stats.h>
 #include <jobs/job_export_pcb_stackup.h>
+#include <jobs/job_export_pcb_copper_json.h>
 #include <jobs/job_export_pcb_hyperlynx.h>
 #include <jobs/job_export_pcb_svg.h>
 #include <jobs/job_export_pcb_3d.h>
@@ -94,6 +95,7 @@
 #include <lset.h>
 #include <cli/exit_codes.h>
 #include <exporters/place_file_exporter.h>
+#include <exporters/export_copper_json.h>
 #include <exporters/step/exporter_step.h>
 #include <assembly/assembly_exporter.h>
 #include <assembly/assembly_model.h>
@@ -375,6 +377,9 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
 
                   return dlg.ShowModal() == wxID_OK;
               } );
+    Register( "copper_json",
+              std::bind( &PCBNEW_JOBS_HANDLER::JobExportCopperJson, this, std::placeholders::_1 ),
+              []( JOB*, wxWindow* ) { return true; } );
     Register( "hyperlynx", std::bind( &PCBNEW_JOBS_HANDLER::JobExportHyperlynx, this, std::placeholders::_1 ),
               [aKiway]( JOB* job, wxWindow* aParent ) -> bool
               {
@@ -2504,6 +2509,94 @@ int PCBNEW_JOBS_HANDLER::JobExportStackup( JOB* aJob )
     m_reporter->Report( wxString::Format( _( "Wrote board stackup to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
 
     stackupJob->AddOutput( outPath );
+
+    return CLI::EXIT_CODES::OK;
+}
+
+
+int PCBNEW_JOBS_HANDLER::JobExportCopperJson( JOB* aJob )
+{
+    JOB_EXPORT_PCB_COPPER_JSON* copperJob = dynamic_cast<JOB_EXPORT_PCB_COPPER_JSON*>( aJob );
+
+    if( copperJob == nullptr )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    BOARD* brd = getBoard( copperJob->m_filename );
+
+    if( !brd )
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+    if( copperJob->m_checkZonesBeforeExport )
+    {
+        TOOL_MANAGER* toolManager = getToolManager( brd );
+
+        if( toolManager )
+        {
+            if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+                toolManager->RegisterTool( new ZONE_FILLER_TOOL );
+
+            toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter,
+                                                                    true );
+        }
+    }
+
+    COPPER_JSON_EXPORT_PARAMS params;
+    params.mergePolygons = copperJob->m_mergePolygons;
+    params.maxErrorMm = copperJob->m_maxErrorMm;
+
+    if( copperJob->m_argLayers && !copperJob->m_argLayers->IsEmpty() )
+    {
+        wxString layerArg = copperJob->m_argLayers.value();
+        LSEQ     parsed = convertLayerArg( layerArg, brd );
+        LSET     enabledCu = brd->GetEnabledLayers() & LSET::AllCuMask();
+
+        for( PCB_LAYER_ID layer : parsed )
+        {
+            if( IsCopperLayer( layer ) && enabledCu.Contains( layer ) )
+                params.layers.push_back( layer );
+        }
+
+        if( params.layers.empty() )
+        {
+            m_reporter->Report( _( "No valid enabled copper layers specified\n" ),
+                                RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::ERR_ARGS;
+        }
+    }
+
+    if( copperJob->m_argNets && !copperJob->m_argNets->IsEmpty() )
+    {
+        wxArrayString tokens = wxSplit( copperJob->m_argNets.value(), ',' );
+
+        for( wxString& tok : tokens )
+        {
+            tok.Trim( true ).Trim( false );
+
+            if( !tok.IsEmpty() )
+                params.nets.push_back( tok );
+        }
+    }
+
+    wxFileName boardFile = brd->GetFileName();
+
+    if( boardFile.GetName().IsEmpty() )
+        boardFile = wxFileName( copperJob->m_filename );
+
+    if( copperJob->GetConfiguredOutputPath().IsEmpty()
+        && copperJob->GetWorkingOutputPath().IsEmpty() )
+    {
+        copperJob->SetDefaultOutputPath( boardFile.GetFullPath() );
+    }
+
+    wxString outPath = resolveJobOutputPath( aJob, brd );
+
+    if( !ExportCopperJsonToFile( *brd, params, outPath, m_reporter ) )
+        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+
+    m_reporter->Report( wxString::Format( _( "Wrote copper JSON to '%s'.\n" ), outPath ),
+                        RPT_SEVERITY_ACTION );
+
+    copperJob->AddOutput( outPath );
 
     return CLI::EXIT_CODES::OK;
 }

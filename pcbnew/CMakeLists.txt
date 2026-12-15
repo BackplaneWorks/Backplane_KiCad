@@ -299,6 +299,7 @@ set( PCBNEW_EXPORTERS
     assembly/assembly_model.cpp
     assembly/assembly_board_ops.cpp
     exporters/export_hyperlynx.cpp
+    exporters/export_copper_json.cpp
     exporters/export_d356.cpp
     exporters/export_footprint_associations.cpp
     exporters/export_gencad.cpp
