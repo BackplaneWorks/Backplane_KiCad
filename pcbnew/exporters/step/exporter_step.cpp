@@ -42,14 +42,17 @@
 #include <3d_rendering/3d_placeholder_utils.h>
 
 #include <pgm_base.h>
+#include <paths.h>
 #include <reporter.h>
 #include <base_units.h>
 #include <filename_resolver.h>
 #include <trace_helpers.h>
 #include <project_pcb.h>
 #include <wildcards_and_files_ext.h>
+#include <nlohmann/json.hpp>
 
 #include <new>                        // std::bad_alloc
+#include <set>
 #include <Message.hxx>                // OpenCascade messenger
 #include <Message_PrinterOStream.hxx> // OpenCascade output messenger
 #include <occ_failure_message.h>
@@ -57,6 +60,7 @@
 #include <Standard_Version.hxx>
 
 #include <wx/crt.h>
+#include <wx/ffile.h>
 #include <wx/log.h>
 #include <wx/tokenzr.h>
 #include <core/profile.h>        // To use GetRunningMicroSecs or another profiling utility
@@ -517,14 +521,21 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
         }
     }
 
-    if( ( !(aFootprint->GetAttributes() & (FP_THROUGH_HOLE|FP_SMD)) ) && !m_params.m_IncludeUnspecified )
-    {
-        return m_params.m_Folded ? true : hasdata;
-    }
+    const std::string fpUuid = aFootprint->m_Uuid.AsString().utf8_string();
+    const std::string fpRef = aFootprint->GetReference().utf8_string();
 
     if( aFootprint->GetDNPForVariant( m_board ? m_board->GetCurrentVariant() : wxString() )
             && !m_params.m_IncludeDNP )
     {
+        m_modelReport.push_back( { fpUuid, fpRef, -1, STEP_MODEL_REPORT_STATUS::FILTERED_DNP,
+                                   "", "", "" } );
+        return m_params.m_Folded ? true : hasdata;
+    }
+
+    if( ( !(aFootprint->GetAttributes() & (FP_THROUGH_HOLE|FP_SMD)) ) && !m_params.m_IncludeUnspecified )
+    {
+        m_modelReport.push_back( { fpUuid, fpRef, -1, STEP_MODEL_REPORT_STATUS::HIDDEN,
+                                   "", "", "filtered_unspecified" } );
         return m_params.m_Folded ? true : hasdata;
     }
 
@@ -547,6 +558,8 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
     // Exit early if we don't want to include footprint models
     if( m_params.m_BoardOnly || !m_params.m_ExportComponents )
     {
+        m_modelReport.push_back( { fpUuid, fpRef, -1, STEP_MODEL_REPORT_STATUS::HIDDEN,
+                                   "", "", "components_disabled" } );
         return m_params.m_Folded ? true : hasdata;
     }
 
@@ -572,15 +585,36 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
         }
 
         if( !found )
+        {
+            m_modelReport.push_back( { fpUuid, fpRef, -1, STEP_MODEL_REPORT_STATUS::HIDDEN,
+                                       "", "", "component_filter" } );
             return m_params.m_Folded ? true : hasdata;
+        }
     }
 
     VECTOR2D newpos( pcbIUScale.IUTomm( posX ), pcbIUScale.IUTomm( posY ) );
 
-    for( const FP_3DMODEL& fp_model : aFootprint->Models() )
+    const auto& models = aFootprint->Models();
+
+    for( size_t modelIdx = 0; modelIdx < models.size(); ++modelIdx )
     {
-        if( !fp_model.m_Show || fp_model.m_Filename.empty() )
+        const FP_3DMODEL& fp_model = models[modelIdx];
+        const int         idx = static_cast<int>( modelIdx );
+        const std::string modelPath = fp_model.m_Filename.utf8_string();
+
+        if( fp_model.m_Filename.empty() )
+        {
+            m_modelReport.push_back( { fpUuid, fpRef, idx, STEP_MODEL_REPORT_STATUS::NO_MODEL,
+                                       "", "", "" } );
             continue;
+        }
+
+        if( !fp_model.m_Show )
+        {
+            m_modelReport.push_back( { fpUuid, fpRef, idx, STEP_MODEL_REPORT_STATUS::HIDDEN,
+                                       modelPath, "", "" } );
+            continue;
+        }
 
         std::vector<wxString>              searchedPaths;
         std::vector<const EMBEDDED_FILES*> embeddedFilesStack;
@@ -595,6 +629,9 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
             // the error path will return an empty name sometimes, at least report back the original filename
             if( mainPath.empty() )
                 mainPath = fp_model.m_Filename;
+
+            m_modelReport.push_back( { fpUuid, fpRef, idx, STEP_MODEL_REPORT_STATUS::UNRESOLVED_PATH,
+                                       modelPath, mainPath.utf8_string(), "" } );
 
             m_reporter->Report( wxString::Format( _( "Could not add 3D model for %s.\n"
                                                      "File not found: %s\n" ),
@@ -650,31 +687,50 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
             modelRot *= M_PI;
             modelRot /= 180.0;
 
+            bool     wasSubstituted = false;
+            wxString loadedPath;
+
             if( m_pcbModel->AddComponent(
                         baseName, mainPath, altFilenames, aFootprint->GetReference(), bottomSide,
                         newpos, aFootprint->GetOrientation().AsRadians(), fp_model.m_Offset,
-                        modelRot, fp_model.m_Scale, m_params.m_SubstModels ) )
+                        modelRot, fp_model.m_Scale, m_params.m_SubstModels,
+                        &wasSubstituted, &loadedPath ) )
             {
                 hasdata = true;
+                m_modelReport.push_back( { fpUuid, fpRef, idx,
+                                           wasSubstituted ? STEP_MODEL_REPORT_STATUS::SUBSTITUTED
+                                                          : STEP_MODEL_REPORT_STATUS::INCLUDED,
+                                           modelPath, loadedPath.utf8_string(), "" } );
             }
-            else if( m_params.m_Folded )
+            else
             {
-                // Folded component transforms are intentionally unsupported;
-                // do not silently produce a board-only STEP file.
-                componentFailure = true;
+                m_modelReport.push_back( { fpUuid, fpRef, idx, STEP_MODEL_REPORT_STATUS::LOAD_FAILED,
+                                           modelPath, mainPath.utf8_string(), "" } );
+
+                if( m_params.m_Folded )
+                {
+                    // Folded component transforms are intentionally unsupported;
+                    // do not silently produce a board-only STEP file.
+                    componentFailure = true;
+                }
             }
         }
         catch( const Standard_Failure& e )
         {
+            wxString occMsg = OccFailureMessage( e );
+            m_modelReport.push_back( { fpUuid, fpRef, idx, STEP_MODEL_REPORT_STATUS::LOAD_FAILED,
+                                       modelPath, mainPath.utf8_string(), occMsg.utf8_string() } );
             componentFailure = m_params.m_Folded;
             m_reporter->Report( wxString::Format( _( "Could not add 3D model for %s.\n"
                                                      "OpenCASCADE error: %s\n" ),
                                                   aFootprint->GetReference(),
-                                                  OccFailureMessage( e ) ),
+                                                  occMsg ),
                                 RPT_SEVERITY_WARNING );
         }
 
     }
+
+    bool extrudedBodyAdded = false;
 
     if( aFootprint->HasBody() && aFootprint->GetBody()->GetExtruded()->m_show )
     {
@@ -705,6 +761,10 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
                                                  body->m_material, aFootprint->GetReference() ) )
                 {
                     hasdata = true;
+                    extrudedBodyAdded = true;
+                    m_modelReport.push_back( { fpUuid, fpRef, static_cast<int>( models.size() ),
+                                               STEP_MODEL_REPORT_STATUS::INCLUDED,
+                                               "", "", "extruded_body" } );
                 }
             }
             catch( const Standard_Failure& e )
@@ -731,6 +791,12 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
                 }
             }
         }
+    }
+
+    if( models.empty() && !extrudedBodyAdded )
+    {
+        m_modelReport.push_back( { fpUuid, fpRef, -1, STEP_MODEL_REPORT_STATUS::NO_MODEL,
+                                   "", "", "" } );
     }
 
     return m_params.m_Folded ? !componentFailure : hasdata;
@@ -1437,8 +1503,191 @@ bool EXPORTER_STEP::buildBoard3DShapes()
 }
 
 
+const char* EXPORTER_STEP::StatusToString( STEP_MODEL_REPORT_STATUS aStatus )
+{
+    switch( aStatus )
+    {
+    case STEP_MODEL_REPORT_STATUS::INCLUDED:        return "included";
+    case STEP_MODEL_REPORT_STATUS::SUBSTITUTED:     return "substituted";
+    case STEP_MODEL_REPORT_STATUS::NO_MODEL:        return "no_model";
+    case STEP_MODEL_REPORT_STATUS::UNRESOLVED_PATH: return "unresolved_path";
+    case STEP_MODEL_REPORT_STATUS::LOAD_FAILED:     return "load_failed";
+    case STEP_MODEL_REPORT_STATUS::HIDDEN:          return "hidden";
+    case STEP_MODEL_REPORT_STATUS::FILTERED_DNP:    return "filtered_dnp";
+    }
+
+    return "unknown";
+}
+
+
+void EXPORTER_STEP::evaluateRequiredRefs( std::vector<std::string>& aRequiredRefs,
+                                          std::vector<std::string>& aMissingRequiredRefs ) const
+{
+    aRequiredRefs.clear();
+    aMissingRequiredRefs.clear();
+
+    if( m_params.m_RequireRefs.IsEmpty() )
+        return;
+
+    std::set<std::string> includedRefs;
+
+    for( const STEP_MODEL_REPORT_ENTRY& entry : m_modelReport )
+    {
+        if( entry.status == STEP_MODEL_REPORT_STATUS::INCLUDED
+            || entry.status == STEP_MODEL_REPORT_STATUS::SUBSTITUTED )
+        {
+            includedRefs.insert( entry.ref );
+        }
+    }
+
+    std::vector<wxString> boardRefs;
+
+    if( m_board )
+    {
+        for( const FOOTPRINT* fp : m_board->Footprints() )
+            boardRefs.push_back( fp->GetReference() );
+    }
+
+    std::set<std::string> seenMissing;
+    auto                  addMissing = [&]( const std::string& aRef )
+    {
+        if( seenMissing.insert( aRef ).second )
+            aMissingRequiredRefs.push_back( aRef );
+    };
+
+    wxStringTokenizer tokenizer( m_params.m_RequireRefs, wxS( ",\r\n" ), wxTOKEN_STRTOK );
+
+    while( tokenizer.HasMoreTokens() )
+    {
+        wxString token = tokenizer.GetNextToken().Trim( true ).Trim( false );
+
+        if( token.IsEmpty() )
+            continue;
+
+        std::string tokenUtf8 = token.utf8_string();
+        aRequiredRefs.push_back( tokenUtf8 );
+
+        const bool isWildcard = token.Contains( wxS( "*" ) ) || token.Contains( wxS( "?" ) );
+
+        if( isWildcard )
+        {
+            bool matchedAny = false;
+
+            for( const wxString& boardRef : boardRefs )
+            {
+                if( boardRef.Matches( token ) )
+                {
+                    matchedAny = true;
+                    std::string refUtf8 = boardRef.utf8_string();
+
+                    if( includedRefs.find( refUtf8 ) == includedRefs.end() )
+                        addMissing( refUtf8 );
+                }
+            }
+
+            if( !matchedAny )
+                addMissing( tokenUtf8 );
+        }
+        else
+        {
+            if( includedRefs.find( tokenUtf8 ) == includedRefs.end() )
+                addMissing( tokenUtf8 );
+        }
+    }
+}
+
+
+bool EXPORTER_STEP::writeModelReport( const std::vector<std::string>& aRequiredRefs,
+                                      const std::vector<std::string>& aMissingRequiredRefs ) const
+{
+    if( m_params.m_ModelReportFile.IsEmpty() )
+        return true;
+
+    if( !PATHS::EnsurePathExists( m_params.m_ModelReportFile, true ) )
+    {
+        m_reporter->Report( wxString::Format( _( "Could not create directory for model report '%s'.\n" ),
+                                              m_params.m_ModelReportFile ),
+                            RPT_SEVERITY_ERROR );
+        return false;
+    }
+
+    nlohmann::json report;
+    report["schema_version"] = 1;
+    report["board"] = m_board ? m_board->GetFileName().utf8_string() : std::string();
+    report["output"] = m_outputFile.utf8_string();
+
+    size_t countIncluded = 0;
+    size_t countSubstituted = 0;
+    size_t countNoModel = 0;
+    size_t countUnresolvedPath = 0;
+    size_t countLoadFailed = 0;
+    size_t countHidden = 0;
+    size_t countFilteredDnp = 0;
+
+    nlohmann::json modelsJson = nlohmann::json::array();
+
+    for( const STEP_MODEL_REPORT_ENTRY& entry : m_modelReport )
+    {
+        switch( entry.status )
+        {
+        case STEP_MODEL_REPORT_STATUS::INCLUDED:        ++countIncluded; break;
+        case STEP_MODEL_REPORT_STATUS::SUBSTITUTED:     ++countSubstituted; break;
+        case STEP_MODEL_REPORT_STATUS::NO_MODEL:        ++countNoModel; break;
+        case STEP_MODEL_REPORT_STATUS::UNRESOLVED_PATH: ++countUnresolvedPath; break;
+        case STEP_MODEL_REPORT_STATUS::LOAD_FAILED:     ++countLoadFailed; break;
+        case STEP_MODEL_REPORT_STATUS::HIDDEN:          ++countHidden; break;
+        case STEP_MODEL_REPORT_STATUS::FILTERED_DNP:    ++countFilteredDnp; break;
+        }
+
+        nlohmann::json item;
+        item["uuid"] = entry.uuid;
+        item["ref"] = entry.ref;
+        item["model_index"] = entry.model_index;
+        item["status"] = StatusToString( entry.status );
+        item["model_path"] = entry.model_path;
+        item["resolved_path"] = entry.resolved_path;
+
+        if( !entry.reason.empty() )
+            item["reason"] = entry.reason;
+
+        modelsJson.push_back( std::move( item ) );
+    }
+
+    report["summary"] = {
+        { "total_footprints", m_board ? m_board->Footprints().size() : 0 },
+        { "included", countIncluded },
+        { "substituted", countSubstituted },
+        { "no_model", countNoModel },
+        { "unresolved_path", countUnresolvedPath },
+        { "load_failed", countLoadFailed },
+        { "hidden", countHidden },
+        { "filtered_dnp", countFilteredDnp }
+    };
+    report["required_refs"] = aRequiredRefs;
+    report["missing_required_refs"] = aMissingRequiredRefs;
+    report["models"] = std::move( modelsJson );
+
+    std::string serialized = report.dump( 2 ) + "\n";
+
+    wxFFile out( m_params.m_ModelReportFile, wxS( "wb" ) );
+
+    if( !out.IsOpened() || out.Write( serialized.data(), serialized.size() ) != serialized.size() )
+    {
+        m_reporter->Report( wxString::Format( _( "Failed to write model report '%s'.\n" ),
+                                              m_params.m_ModelReportFile ),
+                            RPT_SEVERITY_ERROR );
+        return false;
+    }
+
+    return true;
+}
+
+
 bool EXPORTER_STEP::Export()
 {
+    m_modelReport.clear();
+    m_missingRequiredRefs.clear();
+
     // Display the export time, for statistics
     int64_t stats_startExportTime = GetRunningMicroSecs();
 
@@ -1596,6 +1845,30 @@ bool EXPORTER_STEP::Export()
                                              "Export time %.3f s\n" ),
                                           calculation_time ),
                         RPT_SEVERITY_INFO );
+
+    std::vector<std::string> requiredRefs;
+    evaluateRequiredRefs( requiredRefs, m_missingRequiredRefs );
+
+    if( !writeModelReport( requiredRefs, m_missingRequiredRefs ) )
+        return false;
+
+    if( !m_missingRequiredRefs.empty() )
+    {
+        wxString missingList;
+
+        for( size_t i = 0; i < m_missingRequiredRefs.size(); ++i )
+        {
+            if( i > 0 )
+                missingList += wxS( ", " );
+
+            missingList += wxString::FromUTF8( m_missingRequiredRefs[i] );
+        }
+
+        m_reporter->Report( wxString::Format( _( "Required 3D model(s) missing for reference(s): %s\n" ),
+                                              missingList ),
+                            RPT_SEVERITY_ERROR );
+        return false;
+    }
 
     return !m_reporter->HasMessageOfSeverity( RPT_SEVERITY_ERROR );
 }

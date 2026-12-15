@@ -28,6 +28,8 @@
 #include <layer_ids.h>
 #include <lset.h>
 #include <reporter.h>
+#include <string>
+#include <vector>
 
 
 class PCBMODEL;
@@ -40,6 +42,30 @@ class FILENAME_RESOLVER;
 class STEP_PCB_MODEL;
 
 
+enum class STEP_MODEL_REPORT_STATUS
+{
+    INCLUDED,
+    SUBSTITUTED,
+    NO_MODEL,
+    UNRESOLVED_PATH,
+    LOAD_FAILED,
+    HIDDEN,
+    FILTERED_DNP
+};
+
+
+struct STEP_MODEL_REPORT_ENTRY
+{
+    std::string              uuid;
+    std::string              ref;
+    int                      model_index = -1;
+    STEP_MODEL_REPORT_STATUS status = STEP_MODEL_REPORT_STATUS::NO_MODEL;
+    std::string              model_path;
+    std::string              resolved_path;
+    std::string              reason;
+};
+
+
 class EXPORTER_STEP
 {
 public:
@@ -47,6 +73,18 @@ public:
     ~EXPORTER_STEP();
 
     bool Export();
+
+    const std::vector<STEP_MODEL_REPORT_ENTRY>& GetModelReport() const
+    {
+        return m_modelReport;
+    }
+
+    const std::vector<std::string>& GetMissingRequiredRefs() const
+    {
+        return m_missingRequiredRefs;
+    }
+
+    static const char* StatusToString( STEP_MODEL_REPORT_STATUS aStatus );
 
     /**
      * @return true if the via drill leaves an open hole at the board surface.  Filled or capped
@@ -75,6 +113,10 @@ private:
                                  PCB_LAYER_ID aEndLayer ) const;
 
     bool netFilterMatches( const wxString& netname ) const;
+    void evaluateRequiredRefs( std::vector<std::string>& aRequiredRefs,
+                               std::vector<std::string>& aMissingRequiredRefs ) const;
+    bool writeModelReport( const std::vector<std::string>& aRequiredRefs,
+                           const std::vector<std::string>& aMissingRequiredRefs ) const;
 
     EXPORTER_STEP_PARAMS m_params;
     std::unique_ptr<FILENAME_RESOLVER> m_resolver;
@@ -99,6 +141,9 @@ private:
     KIGFX::COLOR4D m_padColor;
 
     int m_platingThickness; // plating thickness for TH pads/vias
+
+    std::vector<STEP_MODEL_REPORT_ENTRY> m_modelReport;
+    std::vector<std::string>             m_missingRequiredRefs;
 };
 
 #endif

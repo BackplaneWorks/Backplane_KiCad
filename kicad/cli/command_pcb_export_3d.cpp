@@ -60,6 +60,8 @@
 #define ARG_VRML_MODELS_DIR "--models-dir"
 #define ARG_VRML_MODELS_RELATIVE "--models-relative"
 #define ARG_COMPONENT_FILTER "--component-filter"
+#define ARG_MODEL_REPORT "--model-report"
+#define ARG_REQUIRE_REFS "--require-refs"
 
 #define REGEX_QUANTITY "([\\s]*[+-]?[\\d]*[.]?[\\d]*)"
 #define REGEX_DELIMITER "(?:[\\s]*x)"
@@ -137,6 +139,19 @@ CLI::PCB_EXPORT_3D_COMMAND::PCB_EXPORT_3D_COMMAND( const std::string&        aNa
                                       "reference designators (comma-separated, wildcards supported)"
                                       ) ) )
                 .default_value( std::string() );
+
+        m_argParser.add_argument( ARG_MODEL_REPORT )
+                .default_value( std::string() )
+                .metavar( "FILE" )
+                .help( UTF8STDSTR( _( "Write a JSON report detailing 3D model inclusion status "
+                                      "for every footprint" ) ) );
+
+        m_argParser.add_argument( ARG_REQUIRE_REFS )
+                .default_value( std::string() )
+                .metavar( "REFS" )
+                .help( UTF8STDSTR( _( "Comma-separated list of footprint references (wildcards "
+                                      "supported) that must have a 3D model included; exit "
+                                      "non-zero if any required reference is omitted" ) ) );
 
         m_argParser.add_argument( ARG_INCLUDE_TRACKS )
                 .help( UTF8STDSTR( _( "Export tracks and vias" ) ) )
@@ -268,6 +283,10 @@ int CLI::PCB_EXPORT_3D_COMMAND::doPerform( KIWAY& aKiway )
         params.m_NetFilter = From_UTF8( m_argParser.get<std::string>( ARG_NET_FILTER ).c_str() );
         params.m_ComponentFilter =
                 From_UTF8( m_argParser.get<std::string>( ARG_COMPONENT_FILTER ).c_str() );
+        params.m_ModelReportFile =
+                From_UTF8( m_argParser.get<std::string>( ARG_MODEL_REPORT ).c_str() );
+        params.m_RequireRefs =
+                From_UTF8( m_argParser.get<std::string>( ARG_REQUIRE_REFS ).c_str() );
 
     }
 
