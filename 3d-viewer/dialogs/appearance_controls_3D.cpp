@@ -953,7 +953,11 @@ void APPEARANCE_CONTROLS_3D::updateFoldControls()
     const BOARD* board = m_frame->GetBoard();
     const bool hasStructure = board && !board->GetBoardStructure().Empty();
     const size_t bendCount = hasStructure ? board->GetBoardStructure().bends.size() : 0;
-    const bool isOpenGL = m_frame->GetAdapter().m_Cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
+
+    // The panel is built before the frame loads its settings, so the first call
+    // comes with no configuration yet; UpdateLayerCtls() calls again once it is there.
+    const EDA_3D_VIEWER_SETTINGS* cfg = m_frame->GetAdapter().m_Cfg;
+    const bool isOpenGL = cfg && cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
 
     const bool visibilityChanged = ( m_cbConstructionView->IsShown() != hasStructure );
     m_cbConstructionView->Show( hasStructure );
