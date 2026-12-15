@@ -2875,3 +2875,13 @@ void RENDER_3D_RAYTRACE_BASE::addModels( CONTAINER_3D& aDstContainer, const S3DM
         }
     }
 }
+
+
+void RENDER_3D_RAYTRACE_BASE::ExpandItemBounds( std::map<const BOARD_ITEM*, BBOX_3D>& aBounds ) const
+{
+    for( const OBJECT_3D* object : m_objectContainer.GetList() )
+    {
+        if( auto it = aBounds.find( object->GetBoardItem() ); it != aBounds.end() )
+            it->second.Union( object->GetBBox() );
+    }
+}

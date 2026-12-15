@@ -79,6 +79,7 @@
 #include <jobs/job_export_pcb_3d.h>
 #include <jobs/job_pcb_assembly.h>
 #include <jobs/job_pcb_render.h>
+#include <render_focus.h>
 #include <jobs/job_pcb_drc.h>
 #include <jobs/job_pcb_import.h>
 #include <jobs/job_import_utils.h>
@@ -1395,6 +1396,37 @@ int PCBNEW_JOBS_HANDLER::JobExportRender( JOB* aJob )
     if( !aRenderJob->m_variant.IsEmpty() )
         brd->SetCurrentVariant( aRenderJob->m_variant );
 
+    std::map<const BOARD_ITEM*, BBOX_3D> focusItems;
+
+    for( const wxString& ref : aRenderJob->m_focusRefs )
+    {
+        const FOOTPRINT* match = nullptr;
+
+        for( const FOOTPRINT* fp : brd->Footprints() )
+        {
+            if( fp->GetReference() != ref )
+                continue;
+
+            if( match )
+            {
+                m_reporter->Report( wxString::Format( _( "Ambiguous focus reference '%s'." ), ref ),
+                                    RPT_SEVERITY_ERROR );
+                return CLI::EXIT_CODES::ERR_ARGS;
+            }
+
+            match = fp;
+        }
+
+        if( !match )
+        {
+            m_reporter->Report( wxString::Format( _( "Unknown focus reference '%s'." ), ref ),
+                                RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::ERR_ARGS;
+        }
+
+        focusItems.try_emplace( match );
+    }
+
     if( aRenderJob->GetConfiguredOutputPath().IsEmpty() )
     {
         wxFileName fn = brd->GetFileName();
@@ -1594,6 +1626,58 @@ int PCBNEW_JOBS_HANDLER::JobExportRender( JOB* aJob )
 
             camera.Interpolate( 1.0f );
             camera.SetT0_and_T1_current_T();
+            if( !focusItems.empty() || aRenderJob->m_focusBox )
+            {
+                const float scale = boardAdapter.BiuTo3dUnits();
+                const float mm = cmTo3D / 10.0f;
+                const float front = boardAdapter.GetFootprintZPos( false );
+                const float back = boardAdapter.GetFootprintZPos( true );
+                RENDER_FOCUS focus( glm::mat3( camera.GetRotationMatrix() ) );
+
+                if( aRenderJob->m_focusBox )
+                {
+                    const auto& box = *aRenderJob->m_focusBox;
+                    focus.Add( { box[0] * mm, -box[3] * mm, back },
+                               { box[2] * mm, -box[1] * mm, front } );
+                }
+                else
+                {
+                    for( auto& [item, bounds] : focusItems )
+                    {
+                        const BOX2I box = static_cast<const FOOTPRINT*>( item )->GetBoundingBox( false );
+                        bounds.Set( { box.GetLeft() * scale, -box.GetBottom() * scale, back },
+                                    { box.GetRight() * scale, -box.GetTop() * scale, front } );
+                    }
+
+                    raytrace.ExpandItemBounds( focusItems );
+
+                    for( const auto& [item, bounds] : focusItems )
+                        focus.Add( bounds.Min(), bounds.Max() );
+                }
+
+                // The ray tracer crops to complete packets. Fit the actual output viewport.
+                const wxSize size = raytrace.GetRealBufferSize();
+                const CAMERA_FRUSTUM& frustum = camera.GetFrustum();
+                const float pixel = frustum.tang / windowSize.y;
+                const float distance = focus.Distance( pixel * size.x, pixel * size.y,
+                                                        aRenderJob->m_focusMargin * mm,
+                                                        frustum.nearD );
+                const float zoom = distance / -camera.GetCameraInitPos().z;
+
+                if( !std::isfinite( zoom ) || zoom <= 0 || zoom > camera.GetMaxZoom()
+                    || !std::isfinite( glm::length( focus.Center() ) ) )
+                {
+                    m_reporter->Report( _( "Focus area is outside camera limits." ), RPT_SEVERITY_ERROR );
+                    return CLI::EXIT_CODES::ERR_ARGS;
+                }
+
+                camera.SetLookAtPos_T1( focus.Center() );
+                camera.SetMinZoom( std::min( zoom, camera.GetMinZoom() ) );
+                camera.Zoom_T1( camera.GetZoom() / zoom );
+                camera.Interpolate( 1.0f );
+                camera.SetT0_and_T1_current_T();
+            }
+
             camera.ParametersChanged();
         }
     }

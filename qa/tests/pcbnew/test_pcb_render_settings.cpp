@@ -24,6 +24,7 @@
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <pcb_painter.h>
+#include <render_focus.h>
 #include <pcb_point.h>
 #include <layer_ids.h>
 #include <settings/color_settings.h>
@@ -329,3 +330,27 @@ BOOST_AUTO_TEST_CASE( BackdrilledPadKeepsIndicatorColours )
 
 
 BOOST_AUTO_TEST_SUITE_END()
+
+
+BOOST_AUTO_TEST_CASE( RenderFocusViewport )
+{
+    RENDER_FOCUS focus( glm::mat3( 1.0f ) );
+    focus.Add( { 1, 2, -1 }, { 11, 6, 3 } );
+    BOOST_CHECK( focus.Center() == glm::vec3( 6, 4, 1 ) );
+    BOOST_CHECK_EQUAL( focus.Distance( 1, 0.5f, 0, -1 ), 5 );
+    BOOST_CHECK_EQUAL( focus.Distance( 1, 0.5f, 2, -1 ), 8 );
+    BOOST_CHECK_EQUAL( focus.Distance( 1, 0.5f, 2, 0.1f ), 10 );
+    BOOST_CHECK_EQUAL( focus.Distance( 0.25f, 0.5f, 0, -1 ), 20 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RenderFocusOblique )
+{
+    // Rotate 45 degrees and flip the view. The two boxes line up in camera Y.
+    const float c = std::sqrt( 0.5f );
+    RENDER_FOCUS focus( glm::mat3( -c, -c, 0, -c, c, 0, 0, 0, -1 ) );
+    focus.Add( { 0, 0, -2 }, { 2, 2, 2 } );
+    focus.Add( { 8, 8, -2 }, { 10, 10, 2 } );
+    BOOST_CHECK_SMALL( glm::length( focus.Center() - glm::vec3( 5, 5, 0 ) ), 1e-5f );
+    BOOST_CHECK_CLOSE( focus.Distance( 10, 1, 0, -1 ), 2 * c, 0.001f );
+}
