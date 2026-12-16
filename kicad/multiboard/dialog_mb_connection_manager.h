@@ -24,12 +24,12 @@
 #include <multiboard/mb_erc.h>
 #include <multiboard/mb_types.h>
 
-#include <wx/dialog.h>
+#include <dialog_shim.h>
 
 #include <vector>
 
 class wxChoice;
-class wxGrid;
+class WX_GRID;
 class wxGridEvent;
 class wxListCtrl;
 class wxListEvent;
@@ -38,7 +38,7 @@ class wxStaticText;
 namespace MULTIBOARD
 {
 
-class DIALOG_MB_ECO_PREVIEW : public wxDialog
+class DIALOG_MB_ECO_PREVIEW : public DIALOG_SHIM
 {
 public:
     DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION aDirection,
@@ -51,18 +51,20 @@ private:
     void SyncCheckboxesFromGrid();
     void OnSelectAll( wxCommandEvent& aEvent );
     void OnSelectNone( wxCommandEvent& aEvent );
-    void OnExecute( wxCommandEvent& aEvent );
+    bool TransferDataFromWindow() override;
 
     ECO_DIRECTION              m_direction;
     std::vector<MB_ECO_ACTION> m_actions;
-    wxGrid*                    m_grid = nullptr;
+    WX_GRID*                    m_grid = nullptr;
     wxStaticText*              m_summary = nullptr;
 };
 
-class DIALOG_MB_CONNECTION_MANAGER : public wxDialog
+class MB_SCH_FRAME;
+
+class DIALOG_MB_CONNECTION_MANAGER : public DIALOG_SHIM
 {
 public:
-    DIALOG_MB_CONNECTION_MANAGER( wxWindow* aParent, MB_SCHEMATIC& aSchematic );
+    explicit DIALOG_MB_CONNECTION_MANAGER( MB_SCH_FRAME* aParent );
 
     bool WasModified() const { return m_modified; }
 
@@ -79,6 +81,8 @@ private:
     void RebuildTable();
     void RefreshErc();
     void OnFilterChanged( wxCommandEvent& aEvent );
+    bool TransferDataFromWindow() override;
+    void OnCellChanging( wxGridEvent& aEvent );
     void OnCellChanged( wxGridEvent& aEvent );
     void OnSwapPins( wxCommandEvent& aEvent );
     void OnReversePinout( wxCommandEvent& aEvent );
@@ -87,15 +91,15 @@ private:
     void OnPushEco( wxCommandEvent& aEvent );
     void OnViolationSelected( wxListEvent& aEvent );
 
-    MB_SCHEMATIC&                 m_schematic;
-    std::vector<MB_ERC_VIOLATION> m_violations;
-    std::vector<ROW_REF>          m_visibleRows;
-    bool                          m_modified = false;
+    MB_SCH_FRAME*        m_frame;
+    MB_SCHEMATIC&        m_schematic;
+    std::vector<ROW_REF> m_visibleRows;
+    bool                 m_modified = false;
 
     wxStaticText* m_statsLabel = nullptr;
     wxStaticText* m_ercBadge = nullptr;
     wxChoice*     m_filterChoice = nullptr;
-    wxGrid*       m_grid = nullptr;
+    WX_GRID*       m_grid = nullptr;
     wxListCtrl*   m_ercList = nullptr;
 };
 

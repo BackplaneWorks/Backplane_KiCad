@@ -23,7 +23,7 @@
 #include <multiboard/mb_erc.h>
 #include <multiboard/mb_types.h>
 
-#include <wx/frame.h>
+#include "mb_frame.h"
 #include <wx/panel.h>
 
 #include <filesystem>
@@ -39,13 +39,13 @@ namespace MULTIBOARD
 
 class MB_SCH_CANVAS;
 
-class MB_SCH_FRAME : public wxFrame
+class MB_SCH_FRAME : public MB_FRAME
 {
 public:
-    MB_SCH_FRAME( wxWindow* aParent, const std::filesystem::path& aFilePath = {} );
+    explicit MB_SCH_FRAME( KICAD_MANAGER_FRAME* aParent );
 
-    bool LoadFile( const std::filesystem::path& aPath );
-    bool SaveFile( const std::filesystem::path& aPath );
+    bool LoadFile( const std::filesystem::path& aPath ) override;
+    bool SaveFile( const std::filesystem::path& aPath ) override;
 
     MB_SCHEMATIC&                        Schematic() { return m_schematic; }
     const MB_SCHEMATIC&                  Schematic() const { return m_schematic; }
@@ -58,21 +58,13 @@ public:
     void RefreshAll();
 
 private:
-    void OnOpen( wxCommandEvent& aEvent );
-    void OnSave( wxCommandEvent& aEvent );
-    void OnAddModule( wxCommandEvent& aEvent );
-    void OnAddConnection( wxCommandEvent& aEvent );
-    void OnConnectionManager( wxCommandEvent& aEvent );
-    void OnImportEco( wxCommandEvent& aEvent );
-    void OnPushEco( wxCommandEvent& aEvent );
-    void OnRunErc( wxCommandEvent& aEvent );
-    void OnOpenAssembly3D( wxCommandEvent& aEvent );
-    void OnFitView( wxCommandEvent& aEvent );
+    void RunCommand( const TOOL_EVENT& aEvent ) override;
+    void AddModule();
+    void AddConnection();
     void UpdateInspector();
 
     friend class MB_SCH_CANVAS;
 
-    std::filesystem::path         m_filePath;
     MB_SCHEMATIC                  m_schematic;
     std::vector<MB_ERC_VIOLATION> m_violations;
     std::string                   m_selectedModuleId;

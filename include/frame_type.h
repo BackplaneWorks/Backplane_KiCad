@@ -60,6 +60,8 @@ enum FRAME_T
     /// kicad project-manager binary and is launched via the `--mergetool`
     /// command-line argument so it can serve as a `git mergetool` driver.
     FRAME_MERGETOOL,
+    FRAME_MULTIBOARD_SCH,
+    FRAME_MULTIBOARD_ASM,
 
     KIWAY_PLAYER_COUNT, // counts subset of FRAME_T's which are KIWAY_PLAYER derivatives
 

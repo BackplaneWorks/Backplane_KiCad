@@ -276,6 +276,10 @@ std::string ACTION_MANAGER::FrameNamespacePrefix( FRAME_T aFrameType )
     case FRAME_PL_EDITOR:
         return "plEditor.";
 
+    case FRAME_MULTIBOARD_SCH:
+    case FRAME_MULTIBOARD_ASM:
+        return "multiboard.";
+
     case KICAD_MAIN_FRAME_T:
         return "kicad.";
 

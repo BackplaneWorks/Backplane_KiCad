@@ -452,6 +452,9 @@ public:
      */
     void PlayerDidClose( FRAME_T aFrameType );
 
+    /// Register an editor constructed by the project manager instead of a KIFACE.
+    void RegisterManagerPlayer( KIWAY_PLAYER* aFrame );
+
     /**
      * Send @a aPayload to @a aDestination from @a aSource.
      *

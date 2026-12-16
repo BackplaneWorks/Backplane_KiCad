@@ -43,6 +43,9 @@ KICAD_SETTINGS::KICAD_SETTINGS() :
         m_ShowHistoryPanel( false ),
         m_ShowGitCommitPanel( true )
 {
+    addParamsForWindow( &m_MultiBoardSch, "multiboard_schematic", 1340, 820 );
+    addParamsForWindow( &m_MultiBoardAsm, "multiboard_assembly", 1400, 850 );
+
     m_params.emplace_back( new PARAM<int>( "appearance.left_frame_width", &m_LeftWinWidth, 200 ) );
     m_params.emplace_back( new PARAM<bool>( "aui.show_history_panel", &m_ShowHistoryPanel, false ) );
     m_params.emplace_back( new PARAM<bool>( "aui.show_git_commit_panel", &m_ShowGitCommitPanel, true ) );

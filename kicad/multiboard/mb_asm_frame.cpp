@@ -58,12 +58,16 @@
 #include <wx/graphics.h>
 #include <wx/image.h>
 #include <wx/listctrl.h>
-#include <wx/menu.h>
+#include <wx/scrolwin.h>
 #include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
-#include <wx/splitter.h>
+#include <wx/settings.h>
+#include <tool/actions.h>
+#include <tool/tool_action.h>
+#include <tool/tool_event.h>
+#include "../kicad_manager_frame.h"
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/stdpaths.h>
@@ -398,6 +402,7 @@ public:
     {
         m_yawDeg = aYawDeg;
         m_pitchDeg = aPitchDeg;
+        m_zoom = 1.16;
         Refresh();
     }
 
@@ -514,13 +519,16 @@ private:
 
         wxImage img( sz.x, sz.y, false );
         unsigned char* rgb = img.GetData();
-        // Studio dark gradient background
+        const wxColour paper = wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOW );
+        const wxColour ink = wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOWTEXT );
+        const bool dark = paper.GetLuminance() < ink.GetLuminance();
+
         for( int y = 0; y < sz.y; ++y )
         {
-            const double t = static_cast<double>( y ) / std::max( 1, sz.y - 1 );
-            const unsigned char br = static_cast<unsigned char>( 22 + t * 24 );
-            const unsigned char bg = static_cast<unsigned char>( 30 + t * 28 );
-            const unsigned char bb = static_cast<unsigned char>( 44 + t * 34 );
+            const wxColour row = paper.ChangeLightness( 100 + ( dark ? 12 : -12 ) * y / sz.y );
+            const auto br = row.Red();
+            const auto bg = row.Green();
+            const auto bb = row.Blue();
             for( int x = 0; x < sz.x; ++x )
             {
                 const size_t i = ( static_cast<size_t>( y ) * sz.x + x ) * 3;
@@ -585,7 +593,7 @@ private:
         };
 
         std::vector<TRI_3D> sceneTris;
-        size_t              stepModelCount = 0;
+
 
         for( size_t i = 0; i < asmb.instances.size(); ++i )
         {
@@ -611,7 +619,6 @@ private:
                         ComponentLocalToBoardTransform( comp, g.thickness_mm );
                 if( mdl.valid )
                 {
-                    ++stepModelCount;
                     for( const auto& st : mdl.triangles )
                     {
                         V3 a = TransformPoint( TransformPoint( st.v0, compLocalXf ), inst.transform );
@@ -667,13 +674,25 @@ private:
 
         dc.DrawBitmap( wxBitmap( img ), 0, 0, false );
 
-        // Vector overlay: floor grid edges, board labels, collision summary callout, HUD
+        // Keep the projected collision markers clear of the board names.
         std::unique_ptr<wxGraphicsContext> gc( wxGraphicsContext::Create( dc ) );
         if( !gc )
             return;
 
         wxFont lblFont( 9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD );
-        wxFont subFont( 8, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL );
+        std::vector<wxRect> labels;
+
+        for( const auto& col : m_owner->Collisions() )
+        {
+            V3 mid{ ( col.overlap_min[0] + col.overlap_max[0] ) * 0.5,
+                    ( col.overlap_min[1] + col.overlap_max[1] ) * 0.5,
+                    ( col.overlap_min[2] + col.overlap_max[2] ) * 0.5 };
+            auto sp = ProjectCam( WorldToCam( mid, center ), sz.x, sz.y, scale );
+            gc->SetBrush( wxBrush( wxColour( 239, 68, 68, 55 ) ) );
+            gc->SetPen( wxPen( dark ? wxColour( 255, 150, 150 ) : wxColour( 175, 20, 20 ), 2 ) );
+            gc->DrawEllipse( sp[0] - 16, sp[1] - 16, 32, 32 );
+            labels.emplace_back( wxRound( sp[0] ) - 18, wxRound( sp[1] ) - 18, 36, 36 );
+        }
 
         for( size_t i = 0; i < asmb.instances.size(); ++i )
         {
@@ -688,58 +707,39 @@ private:
             auto sp = ProjectCam( WorldToCam( anchorPt, center ), sz.x, sz.y, scale );
 
             wxString txt = wxString::FromUTF8( inst.id );
-            if( inst.fixed )
-                txt += " [FIXED]";
-            double tw = 0, th = 0;
-            gc->SetFont( lblFont, *wxWHITE );
-            gc->GetTextExtent( txt, &tw, &th );
-            gc->SetBrush( wxBrush( wxColour( 15, 23, 42, 210 ) ) );
-            gc->SetPen( wxPen( wxColour( bc[0], bc[1], bc[2] ), 1.6 ) );
-            gc->DrawRoundedRectangle( sp[0] - 4, sp[1] + 4, tw + 10, th + 6, 4 );
-            gc->DrawText( txt, sp[0] + 1, sp[1] + 7 );
-        }
 
-        if( !m_owner->Collisions().empty() )
-        {
-            // Localized red target rings at each overlapping 3D collision region
-            for( const auto& col : m_owner->Collisions() )
+            double tw = 0, th = 0;
+            gc->SetFont( lblFont, ink );
+            gc->GetTextExtent( txt, &tw, &th );
+
+            wxRect label( wxRound( sp[0] ), wxRound( sp[1] ) + 5, wxRound( tw ) + 12, wxRound( th ) + 6 );
+
+            if( label.width >= sz.x || label.height >= sz.y || !wxRect( sz ).Contains( label.GetPosition() ) )
+                continue;
+
+            label.x = std::min( label.x, sz.x - label.width - 1 );
+
+            // Test again after each offset. Overlapping markers may be in any order.
+            for( ;; )
             {
-                V3 mid{ ( col.overlap_min[0] + col.overlap_max[0] ) * 0.5,
-                        ( col.overlap_min[1] + col.overlap_max[1] ) * 0.5,
-                        ( col.overlap_min[2] + col.overlap_max[2] ) * 0.5 };
-                auto sp = ProjectCam( WorldToCam( mid, center ), sz.x, sz.y, scale );
-                gc->SetBrush( wxBrush( wxColour( 239, 68, 68, 55 ) ) );
-                gc->SetPen( wxPen( wxColour( 252, 165, 165 ), 2.0 ) );
-                gc->DrawEllipse( sp[0] - 16, sp[1] - 16, 32, 32 );
+                auto conflict = std::find_if( labels.begin(), labels.end(),
+                                               [&]( const wxRect& r ) { return r.Intersects( label ); } );
+
+                if( conflict == labels.end() )
+                    break;
+
+                label.y = conflict->GetBottom() + 4;
             }
 
-            // Dock collision summary banner at top-center so it never covers any board label
-            const auto& worst = *std::min_element(
-                    m_owner->Collisions().begin(), m_owner->Collisions().end(),
-                    []( const MB_COLLISION_INFO& a, const MB_COLLISION_INFO& b )
-                    { return a.clearance_mm < b.clearance_mm; } );
-            wxString ctxt = wxString::Format( "! %zu OCCT COLLISIONS (max %.2f mm: %s:%s <-> %s:%s)",
-                                              m_owner->Collisions().size(), worst.clearance_mm,
-                                              wxString::FromUTF8( worst.first_instance ),
-                                              wxString::FromUTF8( worst.first_component ),
-                                              wxString::FromUTF8( worst.second_instance ),
-                                              wxString::FromUTF8( worst.second_component ) );
-            double tw = 0, th = 0;
-            gc->SetFont( lblFont, *wxWHITE );
-            gc->GetTextExtent( ctxt, &tw, &th );
-            const double cx = std::max( 16.0, ( sz.x - tw ) * 0.5 );
-            const double cy = 14.0;
-            gc->SetBrush( wxBrush( wxColour( 220, 38, 38, 240 ) ) );
-            gc->SetPen( wxPen( wxColour( 254, 202, 202 ), 1.5 ) );
-            gc->DrawRoundedRectangle( cx - 8, cy - 2, tw + 16, th + 8, 4 );
-            gc->DrawText( ctxt, cx, cy + 2 );
-        }
+            if( label.GetBottom() >= sz.y )
+                continue;
 
-        gc->SetFont( subFont, wxColour( 203, 213, 225 ) );
-        gc->DrawText( wxString::Format(
-                              "OCCT STEP 3D Assembly Viewport (Z-Buffered, %zu STEP models, %zu tris)  |  Yaw %.0f  Pitch %.0f  Zoom %.2fx",
-                              stepModelCount, sceneTris.size(), m_yawDeg, m_pitchDeg, m_zoom ),
-                      12, sz.y - 24 );
+            labels.push_back( label );
+            gc->SetBrush( wxBrush( paper ) );
+            gc->SetPen( wxPen( wxColour( bc[0], bc[1], bc[2] ), 2 ) );
+            gc->DrawRectangle( label.x, label.y, label.width, label.height );
+            gc->DrawText( txt, label.x + 6, label.y + 3 );
+        }
     }
 
     void OnMouseDown( wxMouseEvent& aEvent )
@@ -780,92 +780,35 @@ private:
 // MB_ASM_FRAME
 // ============================================================================
 
-MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFilePath ) :
-        wxFrame( aParent, wxID_ANY, _( "KiCad Multi-Board 3D Assembly Workspace" ),
-                 wxDefaultPosition, wxSize( 1400, 850 ) )
+MB_ASM_FRAME::MB_ASM_FRAME( KICAD_MANAGER_FRAME* aParent ) :
+        MB_FRAME( aParent, FRAME_MULTIBOARD_ASM, _( "Multi-Board 3D Assembly" ) )
 {
-    // Native KiCad-style menu bar
-    auto* menuBar = new wxMenuBar();
-    auto* fileMenu = new wxMenu();
-    fileMenu->Append( wxID_OPEN, _( "&Open .kicad_mbasm...\tCtrl+O" ) );
-    fileMenu->Append( wxID_SAVE, _( "&Save\tCtrl+S" ) );
-    fileMenu->AppendSeparator();
-    fileMenu->Append( wxID_EXIT, _( "&Close\tCtrl+W" ) );
-    auto* asmMenu = new wxMenu();
-    asmMenu->Append( wxID_HIGHEST + 201, _( "Check OCCT 3D &Collisions" ) );
-    asmMenu->Append( wxID_HIGHEST + 202, _( "Export Unified &STEP..." ) );
-    menuBar->Append( fileMenu, _( "&File" ) );
-    menuBar->Append( asmMenu, _( "&Assembly" ) );
-    SetMenuBar( menuBar );
-
-    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnOpen, this, wxID_OPEN );
-    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnSave, this, wxID_SAVE );
-    Bind( wxEVT_MENU, [this]( wxCommandEvent& ) { Close(); }, wxID_EXIT );
-    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnCheckCollisions, this, wxID_HIGHEST + 201 );
-    Bind( wxEVT_MENU, &MB_ASM_FRAME::OnExportStep, this, wxID_HIGHEST + 202 );
-
-    auto* root = new wxBoxSizer( wxVERTICAL );
-
-    // Top toolbar
-    auto* bar = new wxPanel( this );
-    bar->SetBackgroundColour( wxColour( 15, 23, 42 ) );
-    auto* barSizer = new wxBoxSizer( wxHORIZONTAL );
-
-    auto addBtn = [&]( const wxString& label, void ( MB_ASM_FRAME::*fn )( wxCommandEvent& ) )
-    {
-        auto* b = new wxButton( bar, wxID_ANY, label );
-        b->Bind( wxEVT_BUTTON, fn, this );
-        barSizer->Add( b, 0, wxALL | wxALIGN_CENTER_VERTICAL, 4 );
-        return b;
-    };
-
-    addBtn( _( "Open .kicad_mbasm..." ), &MB_ASM_FRAME::OnOpen );
-    addBtn( _( "Save" ), &MB_ASM_FRAME::OnSave );
-    addBtn( _( "Check OCCT Collisions" ), &MB_ASM_FRAME::OnCheckCollisions );
-    addBtn( _( "Export Unified STEP..." ), &MB_ASM_FRAME::OnExportStep );
-
-    barSizer->AddStretchSpacer( 1 );
-
-    auto addCamBtn = [&]( const wxString& label, double yaw, double pitch )
-    {
-        auto* b = new wxButton( bar, wxID_ANY, label );
-        b->Bind( wxEVT_BUTTON, [this, yaw, pitch]( wxCommandEvent& ) { OnCameraPreset( yaw, pitch ); } );
-        barSizer->Add( b, 0, wxALL | wxALIGN_CENTER_VERTICAL, 3 );
-    };
-    addCamBtn( _( "Iso" ), -34.0, -28.0 );
-    addCamBtn( _( "Front" ), 0.0, -8.0 );
-    addCamBtn( _( "Side" ), -90.0, -10.0 );
-    addCamBtn( _( "Top" ), 0.0, -86.0 );
-
-    bar->SetSizer( barSizer );
-    root->Add( bar, 0, wxEXPAND );
-
-    // Main splitter: 3D viewport on left, Inspector + Mating + Collisions on right
-    auto* split = new wxSplitterWindow( this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                        wxSP_LIVE_UPDATE | wxSP_3DSASH );
-    m_viewport = new MB_ASM_VIEWPORT( split, this );
-
-    auto* rightPanel = new wxPanel( split );
+    m_viewport = new MB_ASM_VIEWPORT( this, this );
+    auto* rightPanel = new wxScrolledWindow( this );
+    rightPanel->SetScrollRate( FromDIP( 8 ), FromDIP( 8 ) );
     auto* rightSizer = new wxBoxSizer( wxVERTICAL );
 
-    // 1. Board Instances & 3D Transform (sized cleanly so all 3 rows & columns fit without truncation)
-    auto* instBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel, _( "Board Instances & 3D Transform" ) );
-    m_instList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxSize( -1, 118 ),
+    // 1. Board Instances && 3D Transform (sized cleanly so all 3 rows & columns fit without truncation)
+    auto* instBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel, _( "Board Instances && 3D Transform" ) );
+    m_instList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, FromDIP( wxSize( -1, 135 ) ),
                                  wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_instList->InsertColumn( 0, _( "Instance" ), wxLIST_FORMAT_LEFT, 138 );
-    m_instList->InsertColumn( 1, _( "Anchor" ), wxLIST_FORMAT_LEFT, 60 );
-    m_instList->InsertColumn( 2, _( "Translation (mm)" ), wxLIST_FORMAT_LEFT, 132 );
-    m_instList->InsertColumn( 3, _( "Rotation (deg)" ), wxLIST_FORMAT_LEFT, 110 );
+    m_instList->InsertColumn( 0, _( "Instance" ), wxLIST_FORMAT_LEFT, FromDIP( 160 ) );
+    m_instList->InsertColumn( 1, _( "Anchor" ), wxLIST_FORMAT_LEFT, FromDIP( 80 ) );
+    m_instList->InsertColumn( 2, _( "Translation (mm)" ), wxLIST_FORMAT_LEFT, FromDIP( 145 ) );
+    m_instList->InsertColumn( 3, _( "Rotation (deg)" ), wxLIST_FORMAT_LEFT, FromDIP( 125 ) );
     instBox->Add( m_instList, 0, wxEXPAND | wxALL, 4 );
 
     auto* xfGrid = new wxFlexGridSizer( 2, 6, 4, 4 );
-    auto  makeSpin = [&]( double mn, double mx, double inc )
+    for( int col : { 1, 3, 5 } )
+        xfGrid->AddGrowableCol( col );
+
+    auto makeSpin = [&]( double mn, double mx, double inc )
     {
         auto* s = new wxSpinCtrlDouble( rightPanel, wxID_ANY );
         s->SetRange( mn, mx );
         s->SetIncrement( inc );
         s->SetDigits( 2 );
-        s->SetMinSize( wxSize( 78, -1 ) );
+        s->SetMinSize( FromDIP( wxSize( 128, -1 ) ) );
         return s;
     };
 
@@ -895,19 +838,28 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
     instBox->Add( btnApplyXf, 0, wxALL | wxALIGN_RIGHT, 4 );
     rightSizer->Add( instBox, 0, wxEXPAND | wxALL, 6 );
 
-    // 2. Connector-to-Connector Mating Controls
+    // Connector constraints
     auto* mateBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel,
-                                          _( "Connector-to-Connector Mating" ) );
-    m_mateList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxSize( -1, 78 ),
+                                          _( "Connector Mates" ) );
+    m_mateList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, FromDIP( wxSize( -1, 85 ) ),
                                  wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_mateList->InsertColumn( 0, _( "Mate" ), wxLIST_FORMAT_LEFT, 112 );
-    m_mateList->InsertColumn( 1, _( "From" ), wxLIST_FORMAT_LEFT, 112 );
-    m_mateList->InsertColumn( 2, _( "To" ), wxLIST_FORMAT_LEFT, 145 );
-    m_mateList->InsertColumn( 3, _( "Standoff" ), wxLIST_FORMAT_RIGHT, 78 );
+    m_mateList->InsertColumn( 0, _( "Mate" ), wxLIST_FORMAT_LEFT, FromDIP( 130 ) );
+    m_mateList->InsertColumn( 1, _( "From" ), wxLIST_FORMAT_LEFT, FromDIP( 112 ) );
+    m_mateList->InsertColumn( 2, _( "To" ), wxLIST_FORMAT_LEFT, FromDIP( 175 ) );
+    m_mateList->InsertColumn( 3, _( "Standoff" ), wxLIST_FORMAT_RIGHT, FromDIP( 78 ) );
     mateBox->Add( m_mateList, 0, wxEXPAND | wxALL, 4 );
 
     auto* mateGrid = new wxFlexGridSizer( 2, 4, 4, 6 );
+    mateGrid->AddGrowableCol( 1 );
+    mateGrid->AddGrowableCol( 3 );
     m_standoff = makeSpin( -50.0, 200.0, 0.5 );
+    m_standoff->SetToolTip( _( "Distance between the mated boards, in millimeters" ) );
+    m_standoff->Bind( wxEVT_SPINCTRLDOUBLE, [this]( wxSpinDoubleEvent& aEvent )
+                      {
+                          if( static_cast<size_t>( m_selectedMate ) < m_assembly.mates.size()
+                              && m_assembly.mates[m_selectedMate].standoff_mm != aEvent.GetValue() )
+                              OnApplyMate( aEvent );
+                      } );
     m_offX = makeSpin( -100.0, 100.0, 0.5 );
     m_offY = makeSpin( -100.0, 100.0, 0.5 );
     m_rotDeg = makeSpin( -180.0, 180.0, 90.0 );
@@ -935,38 +887,48 @@ MB_ASM_FRAME::MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFil
     mateBox->Add( mateRow, 0, wxEXPAND );
     rightSizer->Add( mateBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
 
-    // 3. Real OCCT 3D Collision / Interference Detection
-    auto* colBox = new wxStaticBoxSizer( wxVERTICAL, rightPanel,
-                                         _( "OCCT 3D Collision / Interference Detection" ) );
-    m_collisionBanner = new wxStaticText( rightPanel, wxID_ANY, _( "0 collisions detected" ) );
-    wxFont bf = m_collisionBanner->GetFont();
-    bf.SetWeight( wxFONTWEIGHT_BOLD );
-    m_collisionBanner->SetFont( bf );
-    colBox->Add( m_collisionBanner, 0, wxALL, 4 );
-
-    m_collisionList = new wxListCtrl( rightPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                      wxLC_REPORT | wxLC_SINGLE_SEL );
-    m_collisionList->InsertColumn( 0, _( "Board A / Part" ), wxLIST_FORMAT_LEFT, 162 );
-    m_collisionList->InsertColumn( 1, _( "Board B / Part" ), wxLIST_FORMAT_LEFT, 185 );
-    m_collisionList->InsertColumn( 2, _( "Overlap" ), wxLIST_FORMAT_RIGHT, 92 );
-    colBox->Add( m_collisionList, 1, wxEXPAND | wxALL, 4 );
-    rightSizer->Add( colBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6 );
-
     rightPanel->SetSizer( rightSizer );
 
-    split->SplitVertically( m_viewport, rightPanel, 905 );
-    split->SetMinimumPaneSize( 475 );
-    root->Add( split, 1, wxEXPAND );
+    m_collisionList = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                      wxLC_REPORT | wxLC_SINGLE_SEL );
+    m_collisionList->InsertColumn( 0, _( "Board A / Part" ), wxLIST_FORMAT_LEFT, FromDIP( 220 ) );
+    m_collisionList->InsertColumn( 1, _( "Board B / Part" ), wxLIST_FORMAT_LEFT, FromDIP( 220 ) );
+    m_collisionList->InsertColumn( 2, _( "Box overlap" ), wxLIST_FORMAT_RIGHT, FromDIP( 125 ) );
 
-    SetSizer( root );
-    CreateStatusBar( 2 );
+    FinishLayout( m_viewport, rightPanel, m_collisionList );
 
     m_instList->Bind( wxEVT_LIST_ITEM_SELECTED, &MB_ASM_FRAME::OnInstanceSelected, this );
     m_mateList->Bind( wxEVT_LIST_ITEM_SELECTED, &MB_ASM_FRAME::OnMateSelected, this );
 
-    if( !aFilePath.empty() && std::filesystem::exists( aFilePath ) )
-        LoadFile( aFilePath );
+    btnApplyXf->Bind( wxEVT_UPDATE_UI, [this]( wxUpdateUIEvent& e )
+                      { e.Enable( !m_assembly.instances.empty() ); } );
+    btnApplyMate->Bind( wxEVT_UPDATE_UI, [this]( wxUpdateUIEvent& e )
+                        { e.Enable( !m_assembly.mates.empty() ); } );
 }
+
+
+void MB_ASM_FRAME::RunCommand( const TOOL_EVENT& aEvent )
+{
+    using namespace MB_ACTIONS;
+
+    if( aEvent.IsAction( &collisions ) )
+    {
+        m_auimgr.GetPane( "Results" ).Show();
+        m_auimgr.Update();
+        ResolveAndRefresh();
+    }
+    else if( aEvent.IsAction( &exportStep ) )
+        ExportStep();
+    else if( aEvent.IsAction( &iso ) )
+        OnCameraPreset( -34.0, -28.0 );
+    else if( aEvent.IsAction( &front ) )
+        OnCameraPreset( 0.0, 0.0 );
+    else if( aEvent.IsAction( &side ) )
+        OnCameraPreset( -90.0, 0.0 );
+    else if( aEvent.IsAction( &top ) )
+        OnCameraPreset( 0.0, -90.0 );
+}
+
 
 bool MB_ASM_FRAME::LoadFile( const std::filesystem::path& aPath )
 {
@@ -974,8 +936,6 @@ bool MB_ASM_FRAME::LoadFile( const std::filesystem::path& aPath )
     {
         m_assembly = MB_ASSEMBLY::Load( aPath );
         m_filePath = std::filesystem::weakly_canonical( aPath );
-        SetTitle( wxString::Format( _( "Multi-Board 3D Assembly — %s" ),
-                                    wxString::FromUTF8( m_filePath.filename().string() ) ) );
         m_selectedInst = 0;
         m_selectedMate = 0;
         ReloadGeometries();
@@ -1020,32 +980,36 @@ void MB_ASM_FRAME::ResolveAndRefresh()
 {
     std::vector<std::string> errors;
     ResolveConnectorMates( m_assembly, errors );
-    m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
-    PopulateLists();
+    RefreshCollisions();
     LoadSelectedInstanceControls();
     LoadSelectedMateControls();
 
-    if( m_collisions.empty() )
-    {
-        m_collisionBanner->SetLabel( _( "PASS: 0 OCCT 3D collisions (mated connectors engaged)" ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 74, 222, 128 ) );
-    }
+    if( !errors.empty() )
+        SetStatusText( wxString::FromUTF8( errors.front() ), 1 );
+    else if( m_geometries.size() != m_assembly.instances.size()
+             || std::any_of( m_geometries.begin(), m_geometries.end(),
+                             []( const auto& item ) { return !item.second.valid; } ) )
+        SetStatusText( _( "Collision check incomplete. Check the board paths." ), 1 );
     else
+        SetStatusText( _( "Connector mates resolved" ), 1 );
+}
+
+
+void MB_ASM_FRAME::RefreshCollisions()
+{
+    m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
+    PopulateLists();
+
+    if( !m_collisions.empty() && !m_auimgr.GetPane( "Results" ).IsShown() )
     {
-        m_collisionBanner->SetLabel( wxString::Format(
-                _( "INTERFERENCE: %zu OCCT 3D collision(s) detected!" ), m_collisions.size() ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 248, 113, 113 ) );
+        m_auimgr.GetPane( "Results" ).Show();
+        m_auimgr.Update();
     }
 
     SetStatusText( wxString::Format( _( "Boards: %zu  |  Mates: %zu  |  OCCT Collisions: %zu" ),
                                      m_assembly.instances.size(), m_assembly.mates.size(),
                                      m_collisions.size() ),
                    0 );
-    if( !errors.empty() )
-        SetStatusText( wxString::FromUTF8( errors.front() ), 1 );
-    else
-        SetStatusText( _( "Connector mates & OCCT solids resolved" ), 1 );
-
     if( m_viewport )
         m_viewport->Refresh();
 }
@@ -1108,9 +1072,8 @@ void MB_ASM_FRAME::PopulateLists()
                 wxString::FromUTF8( c.first_instance + ":" + c.first_component ) );
         m_collisionList->SetItem(
                 r, 1, wxString::FromUTF8( c.second_instance + ":" + c.second_component ) );
-        m_collisionList->SetItem( r, 2, wxString::Format( "%.2f mm", c.clearance_mm ) );
-        m_collisionList->SetItemBackgroundColour( r, wxColour( 254, 226, 226 ) );
-        m_collisionList->SetItemTextColour( r, wxColour( 153, 27, 27 ) );
+        m_collisionList->SetItem( r, 2, wxString::Format( "%.2f mm", -c.clearance_mm ) );
+        m_collisionList->SetItemFont( r, GetFont().Bold() );
     }
 }
 
@@ -1139,30 +1102,6 @@ void MB_ASM_FRAME::LoadSelectedMateControls()
     m_rotDeg->SetValue( m.rotate_deg );
 }
 
-void MB_ASM_FRAME::OnOpen( wxCommandEvent& )
-{
-    wxFileDialog dlg( this, _( "Open Multi-Board 3D Assembly" ), wxEmptyString, wxEmptyString,
-                      _( "Multi-Board Assembly (*.kicad_mbasm)|*.kicad_mbasm|All files|*.*" ),
-                      wxFD_OPEN | wxFD_FILE_MUST_EXIST );
-    if( dlg.ShowModal() == wxID_OK )
-        LoadFile( dlg.GetPath().ToStdString() );
-}
-
-void MB_ASM_FRAME::OnSave( wxCommandEvent& )
-{
-    if( m_filePath.empty() )
-    {
-        wxFileDialog dlg( this, _( "Save Multi-Board 3D Assembly" ), wxEmptyString,
-                          "assembly.kicad_mbasm",
-                          _( "Multi-Board Assembly (*.kicad_mbasm)|*.kicad_mbasm" ),
-                          wxFD_SAVE | wxFD_OVERWRITE_PROMPT );
-        if( dlg.ShowModal() != wxID_OK )
-            return;
-        m_filePath = dlg.GetPath().ToStdString();
-    }
-    SaveFile( m_filePath );
-}
-
 void MB_ASM_FRAME::OnApplyTransform( wxCommandEvent& )
 {
     if( m_selectedInst < 0 || static_cast<size_t>( m_selectedInst ) >= m_assembly.instances.size() )
@@ -1170,29 +1109,9 @@ void MB_ASM_FRAME::OnApplyTransform( wxCommandEvent& )
     auto& inst = m_assembly.instances[m_selectedInst];
     inst.transform.translation_mm = { m_tx->GetValue(), m_ty->GetValue(), m_tz->GetValue() };
     inst.transform.rotation_deg = { m_rx->GetValue(), m_ry->GetValue(), m_rz->GetValue() };
-    m_collisions = RunPartLevelOcctCollisions( m_assembly, m_geometries );
-    PopulateLists();
-
-    if( m_collisions.empty() )
-    {
-        m_collisionBanner->SetLabel( _( "PASS: 0 OCCT 3D collisions (mated connectors engaged)" ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 74, 222, 128 ) );
-    }
-    else
-    {
-        m_collisionBanner->SetLabel( wxString::Format(
-                _( "INTERFERENCE: %zu OCCT 3D collision(s) detected!" ), m_collisions.size() ) );
-        m_collisionBanner->SetForegroundColour( wxColour( 248, 113, 113 ) );
-    }
-
-    SetStatusText( wxString::Format( _( "Boards: %zu  |  Mates: %zu  |  OCCT Collisions: %zu" ),
-                                     m_assembly.instances.size(), m_assembly.mates.size(),
-                                     m_collisions.size() ),
-                   0 );
+    SetModified();
+    RefreshCollisions();
     SetStatusText( wxString::Format( _( "Updated transform for %s" ), wxString::FromUTF8( inst.id ) ), 1 );
-
-    if( m_viewport )
-        m_viewport->Refresh();
 }
 
 void MB_ASM_FRAME::OnApplyMate( wxCommandEvent& )
@@ -1200,17 +1119,22 @@ void MB_ASM_FRAME::OnApplyMate( wxCommandEvent& )
     if( m_selectedMate < 0 || static_cast<size_t>( m_selectedMate ) >= m_assembly.mates.size() )
         return;
     auto& m = m_assembly.mates[m_selectedMate];
+
+    if( m.standoff_mm == m_standoff->GetValue() && m.offset_x_mm == m_offX->GetValue()
+        && m.offset_y_mm == m_offY->GetValue() && m.flip == m_flip->GetValue()
+        && m.rotate_deg == m_rotDeg->GetValue() )
+        return;
+
     m.standoff_mm = m_standoff->GetValue();
     m.offset_x_mm = m_offX->GetValue();
     m.offset_y_mm = m_offY->GetValue();
     m.flip = m_flip->GetValue();
     m.rotate_deg = m_rotDeg->GetValue();
+    SetModified();
     ResolveAndRefresh();
 }
 
-void MB_ASM_FRAME::OnCheckCollisions( wxCommandEvent& ) { ResolveAndRefresh(); }
-
-void MB_ASM_FRAME::OnExportStep( wxCommandEvent& )
+void MB_ASM_FRAME::ExportStep()
 {
     if( m_filePath.empty() )
     {
@@ -1218,7 +1142,6 @@ void MB_ASM_FRAME::OnExportStep( wxCommandEvent& )
                       _( "Export STEP" ), wxOK | wxICON_INFORMATION, this );
         return;
     }
-    SaveFile( m_filePath );
 
     wxFileDialog dlg( this, _( "Export Unified Multi-Board STEP" ), wxEmptyString,
                       wxString::FromUTF8( ( m_assembly.name.empty() ? "multiboard_assembly"
@@ -1229,28 +1152,35 @@ void MB_ASM_FRAME::OnExportStep( wxCommandEvent& )
     if( dlg.ShowModal() != wxID_OK )
         return;
 
+    if( IsModified() && !SaveFile( m_filePath ) )
+        return;
+
+    SetModified( false );
     const std::filesystem::path exeDir =
             std::filesystem::path( wxStandardPaths::Get().GetExecutablePath().ToStdString() )
                     .parent_path();
+#ifdef __WINDOWS__
+    const std::filesystem::path cliPath = exeDir / "kicad-cli.exe";
+#else
     const std::filesystem::path cliPath = exeDir / "kicad-cli";
-    const wxString cmd = wxString::Format( "\"%s\" multiboard export-step \"%s\" -o \"%s\"",
-                                           wxString::FromUTF8( cliPath.string() ),
-                                           wxString::FromUTF8( m_filePath.string() ),
-                                           dlg.GetPath() );
-    wxArrayString out, err;
-    long          rc = wxExecute( cmd, out, err, wxEXEC_SYNC );
+#endif
+    const wxString cli = wxString::FromUTF8( cliPath.string() );
+    const wxString source = GetCurrentFileName();
+    const wxString dest = dlg.GetPath();
+    const wxChar* args[] = { cli.c_str(), wxT( "multiboard" ), wxT( "export-step" ),
+                             source.c_str(), wxT( "-o" ), dest.c_str(), nullptr };
+    const long rc = wxExecute( args, wxEXEC_SYNC );
+
     if( rc == 0 )
     {
         SetStatusText( wxString::Format( _( "Exported unified STEP: %s" ), dlg.GetPath() ), 0 );
-        wxMessageBox( wxString::Format( _( "Unified multi-board STEP exported to:\n%s" ),
-                                        dlg.GetPath() ),
+        wxMessageBox( wxString::Format( _( "Exported unified assembly to '%s'." ),
+                                        dlg.GetFilename() ),
                       _( "STEP Export Complete" ), wxOK | wxICON_INFORMATION, this );
     }
     else
     {
-        wxString msg = _( "STEP export failed." );
-        if( !err.empty() )
-            msg += "\n" + err[0];
+        wxString msg = wxString::Format( _( "Could not export '%s' (exit code %ld)." ), dest, rc );
         wxMessageBox( msg, _( "STEP Export Error" ), wxOK | wxICON_ERROR, this );
     }
 }

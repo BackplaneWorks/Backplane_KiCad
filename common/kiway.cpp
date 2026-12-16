@@ -461,7 +461,7 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
     if( frame )
         return frame;
 
-    if( doCreate )
+    if( doCreate && aFrameType != FRAME_MULTIBOARD_SCH && aFrameType != FRAME_MULTIBOARD_ASM )
     {
         try
         {
@@ -512,6 +512,16 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
     }
 
     return nullptr;
+}
+
+
+void KIWAY::RegisterManagerPlayer( KIWAY_PLAYER* aFrame )
+{
+    FRAME_T type = aFrame->GetFrameType();
+    wxCHECK_RET( type == FRAME_MULTIBOARD_SCH || type == FRAME_MULTIBOARD_ASM,
+                 "Only manager-hosted editors can be registered here" );
+    wxCHECK_RET( !GetPlayerFrame( type ), "Editor already open" );
+    m_playerFrameId[type].store( aFrame->GetId() );
 }
 
 

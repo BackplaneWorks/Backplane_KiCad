@@ -69,6 +69,27 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::openProject( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Open Project..." ) )
         .Icon( BITMAPS::open_project ) );
 
+TOOL_ACTION KICAD_MANAGER_ACTIONS::openMultiBoard( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.openMultiBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Open Multi-Board Document..." ) )
+        .Tooltip( _( "Open a multi-board schematic or 3D assembly" ) )
+        .Icon( BITMAPS::directory_open ) );
+
+TOOL_ACTION KICAD_MANAGER_ACTIONS::editMultiBoard( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.editMultiBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Multi-Board Schematic Editor" ) )
+        .Tooltip( _( "Edit board connections and check electrical rules" ) )
+        .Icon( BITMAPS::hierarchy_nav ) );
+
+TOOL_ACTION KICAD_MANAGER_ACTIONS::viewMultiBoard( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.viewMultiBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Multi-Board 3D Assembly" ) )
+        .Tooltip( _( "Edit connector mates and check for collisions" ) )
+        .Icon( BITMAPS::axis3d ) );
+
 TOOL_ACTION KICAD_MANAGER_ACTIONS::openJobsetFile( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.openJobset" )
         .Scope( AS_GLOBAL )

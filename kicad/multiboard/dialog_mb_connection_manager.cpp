@@ -18,11 +18,12 @@
  */
 
 #include "dialog_mb_connection_manager.h"
+#include "mb_sch_frame.h"
 
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/display.h>
-#include <wx/grid.h>
+#include <widgets/wx_grid.h>
 #include <wx/listctrl.h>
 #include <wx/msgdlg.h>
 #include <wx/panel.h>
@@ -93,78 +94,56 @@ wxString FormatErcLabel( ERC_CODE aCode, const MB_PIN_MAPPING* aPm = nullptr )
 
 DIALOG_MB_ECO_PREVIEW::DIALOG_MB_ECO_PREVIEW( wxWindow* aParent, ECO_DIRECTION aDirection,
                                               std::vector<MB_ECO_ACTION> aActions ) :
-        wxDialog( aParent, wxID_ANY,
+        DIALOG_SHIM( aParent, wxID_ANY,
                   aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD
                           ? _( "Multi-Board ECO Preview — Import Changes from Child Boards" )
                           : _( "Multi-Board ECO Preview — Update Child Boards" ),
-                  wxDefaultPosition, ClampDialogToDisplay( aParent, wxSize( 1380, 560 ) ),
+                  wxDefaultPosition, wxDefaultSize,
                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
         m_direction( aDirection ),
         m_actions( std::move( aActions ) )
 {
     auto* root = new wxBoxSizer( wxVERTICAL );
 
-    auto* headerPanel = new wxPanel( this );
-    headerPanel->SetBackgroundColour( wxColour( 30, 41, 59 ) );
-    auto* headerSizer = new wxBoxSizer( wxHORIZONTAL );
-    auto* titleLbl = new wxStaticText(
-            headerPanel, wxID_ANY,
-            aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD
-                    ? _( "ECO: Import Changes (Child Projects -> Multi-Board Schematic)" )
-                    : _( "ECO: Update Child Boards (Multi-Board Schematic -> Child PCBs)" ) );
-    titleLbl->SetForegroundColour( *wxWHITE );
-    wxFont titleFont = titleLbl->GetFont();
-    titleFont.SetPointSize( titleFont.GetPointSize() + 2 );
-    titleFont.SetWeight( wxFONTWEIGHT_BOLD );
-    titleLbl->SetFont( titleFont );
-    headerSizer->Add( titleLbl, 1, wxALL | wxALIGN_CENTER_VERTICAL, 10 );
+    m_summary = new wxStaticText( this, wxID_ANY, wxEmptyString );
+    root->Add( m_summary, 0, wxLEFT | wxTOP | wxRIGHT, 10 );
 
-    m_summary = new wxStaticText( headerPanel, wxID_ANY, wxEmptyString );
-    m_summary->SetForegroundColour( wxColour( 203, 213, 225 ) );
-    headerSizer->Add( m_summary, 0, wxALL | wxALIGN_CENTER_VERTICAL, 10 );
-    headerPanel->SetSizer( headerSizer );
-    root->Add( headerPanel, 0, wxEXPAND );
-
-    m_grid = new wxGrid( this, wxID_ANY );
+    m_grid = new WX_GRID( this, wxID_ANY );
     m_grid->CreateGrid( 0, 8 );
-    m_grid->SetRowLabelSize( 36 );
-    m_grid->SetDefaultRowSize( 26 );
+    m_grid->SetMinSize( FromDIP( wxSize( 600, 160 ) ) );
+    m_grid->SetRowLabelSize( FromDIP( 36 ) );
+    m_grid->SetDefaultRowSize( GetCharHeight() + FromDIP( 9 ) );
     m_grid->SetColFormatBool( 0 );
     m_grid->SetDefaultCellOverflow( false );
 
-    const char* cols[] = { "Apply", "ID", "Category", "Board Module",
-                           "Target", "Before", "After", "Description" };
-    const int   widths[] = { 52, 92, 148, 134, 128, 108, 114, 530 };
+    const wxString cols[] = { _( "Apply" ), _( "ID" ), _( "Category" ), _( "Board Module" ),
+                           _( "Target" ), _( "Before" ), _( "After" ), _( "Description" ) };
     for( int c = 0; c < 8; ++c )
-    {
         m_grid->SetColLabelValue( c, cols[c] );
-        m_grid->SetColSize( c, widths[c] );
-    }
 
     root->Add( m_grid, 1, wxEXPAND | wxALL, 10 );
 
     auto* btns = new wxBoxSizer( wxHORIZONTAL );
     auto* btnAll = new wxButton( this, wxID_ANY, _( "Select All" ) );
     auto* btnNone = new wxButton( this, wxID_ANY, _( "Select None" ) );
-    auto* btnExec = new wxButton( this, wxID_OK, _( "Execute Selected Changes" ) );
-    auto* btnCancel = new wxButton( this, wxID_CANCEL, _( "Cancel" ) );
+    auto* standard = CreateStdDialogButtonSizer( wxOK | wxCANCEL );
 
-    btnExec->SetDefault();
     btns->Add( btnAll, 0, wxRIGHT, 6 );
     btns->Add( btnNone, 0, wxRIGHT, 6 );
     btns->AddStretchSpacer( 1 );
-    btns->Add( btnExec, 0, wxRIGHT, 8 );
-    btns->Add( btnCancel, 0 );
+    btns->Add( standard, 0 );
     root->Add( btns, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10 );
 
     btnAll->Bind( wxEVT_BUTTON, &DIALOG_MB_ECO_PREVIEW::OnSelectAll, this );
     btnNone->Bind( wxEVT_BUTTON, &DIALOG_MB_ECO_PREVIEW::OnSelectNone, this );
-    btnExec->Bind( wxEVT_BUTTON, &DIALOG_MB_ECO_PREVIEW::OnExecute, this );
 
     PopulateGrid();
     SetSizer( root );
-    Layout();
-    CentreOnParent();
+    SetupStandardButtons( { { wxID_OK, _( "Apply Selected Changes" ) } } );
+    finishDialogSettings();
+    const int rows = std::clamp( m_grid->GetNumberRows(), 5, 15 );
+    const int height = FromDIP( 150 ) + rows * m_grid->GetDefaultRowSize();
+    SetSize( ClampDialogToDisplay( aParent, wxSize( FromDIP( 1380 ), height ) ) );
 }
 
 void DIALOG_MB_ECO_PREVIEW::PopulateGrid()
@@ -190,13 +169,19 @@ void DIALOG_MB_ECO_PREVIEW::PopulateGrid()
         for( int c = 1; c < 8; ++c )
             m_grid->SetReadOnly( r, c, true );
 
-        m_grid->SetCellBackgroundColour( r, 5, wxColour( 254, 242, 242 ) );
-        m_grid->SetCellTextColour( r, 5, wxColour( 153, 27, 27 ) );
-        m_grid->SetCellBackgroundColour( r, 6, wxColour( 236, 253, 245 ) );
-        m_grid->SetCellTextColour( r, 6, wxColour( 6, 95, 70 ) );
+        m_grid->SetCellFont( r, 6, GetFont().Bold() );
     }
 
-    m_summary->SetLabel( wxString::Format( _( "%zu pending change(s)" ), m_actions.size() ) );
+    m_grid->AutoSizeColumns( false );
+    for( int col = 0; col < m_grid->GetNumberCols(); ++col )
+        m_grid->SetColSize( col, m_grid->GetColSize( col ) + FromDIP( 12 ) );
+
+    m_grid->SetColSize( 0, FromDIP( 64 ) );
+    m_grid->SetColSize( 7, std::max( FromDIP( 460 ), m_grid->GetColSize( 7 ) ) );
+    m_summary->SetLabel( wxString::Format(
+            m_direction == ECO_DIRECTION::IMPORT_FROM_CHILD
+                    ? _( "Import from child boards (%zu changes)" )
+                    : _( "Update child boards (%zu changes)" ), m_actions.size() ) );
 }
 
 void DIALOG_MB_ECO_PREVIEW::SyncCheckboxesFromGrid()
@@ -210,59 +195,59 @@ void DIALOG_MB_ECO_PREVIEW::SyncCheckboxesFromGrid()
 
 void DIALOG_MB_ECO_PREVIEW::OnSelectAll( wxCommandEvent& )
 {
+    if( !m_grid->CommitPendingChanges() )
+        return;
+
     for( int r = 0; r < m_grid->GetNumberRows(); ++r )
         m_grid->SetCellValue( r, 0, "1" );
 }
 
 void DIALOG_MB_ECO_PREVIEW::OnSelectNone( wxCommandEvent& )
 {
+    if( !m_grid->CommitPendingChanges() )
+        return;
+
     for( int r = 0; r < m_grid->GetNumberRows(); ++r )
         m_grid->SetCellValue( r, 0, "" );
 }
 
-void DIALOG_MB_ECO_PREVIEW::OnExecute( wxCommandEvent& )
+bool DIALOG_MB_ECO_PREVIEW::TransferDataFromWindow()
 {
+    if( !m_grid->CommitPendingChanges() )
+        return false;
+
     SyncCheckboxesFromGrid();
-    EndModal( wxID_OK );
+
+    if( std::none_of( m_actions.begin(), m_actions.end(),
+                      []( const MB_ECO_ACTION& aAction ) { return aAction.enabled; } ) )
+    {
+        wxMessageBox( _( "Select at least one change to apply." ), GetTitle(), wxOK | wxICON_INFORMATION, this );
+        return false;
+    }
+
+    return DIALOG_SHIM::TransferDataFromWindow();
 }
 
 // ============================================================================
 // DIALOG_MB_CONNECTION_MANAGER
 // ============================================================================
 
-DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParent,
-                                                            MB_SCHEMATIC& aSchematic ) :
-        wxDialog( aParent, wxID_ANY, _( "Multi-Board Connection Manager" ), wxDefaultPosition,
-                  ClampDialogToDisplay( aParent, wxSize( 1380, 820 ) ),
+DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( MB_SCH_FRAME* aParent ) :
+        DIALOG_SHIM( aParent, wxID_ANY, _( "Multi-Board Connection Manager" ), wxDefaultPosition,
+                  wxDefaultSize,
                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
-        m_schematic( aSchematic )
+        m_frame( aParent ),
+        m_schematic( aParent->Schematic() )
 {
     auto* root = new wxBoxSizer( wxVERTICAL );
 
-    // Top summary bar
-    auto* topBar = new wxPanel( this );
-    topBar->SetBackgroundColour( wxColour( 15, 23, 42 ) );
-    auto* topSizer = new wxBoxSizer( wxHORIZONTAL );
-
-    auto* heading = new wxStaticText( topBar, wxID_ANY, _( "Connection Manager" ) );
-    heading->SetForegroundColour( *wxWHITE );
-    wxFont hf = heading->GetFont();
-    hf.SetPointSize( hf.GetPointSize() + 3 );
-    hf.SetWeight( wxFONTWEIGHT_BOLD );
-    heading->SetFont( hf );
-    topSizer->Add( heading, 0, wxALL | wxALIGN_CENTER_VERTICAL, 10 );
-
-    m_statsLabel = new wxStaticText( topBar, wxID_ANY, wxEmptyString );
-    m_statsLabel->SetForegroundColour( wxColour( 203, 213, 225 ) );
-    topSizer->Add( m_statsLabel, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, 12 );
-
-    m_ercBadge = new wxStaticText( topBar, wxID_ANY, wxEmptyString );
-    wxFont bf = m_ercBadge->GetFont();
-    bf.SetWeight( wxFONTWEIGHT_BOLD );
-    m_ercBadge->SetFont( bf );
-    topSizer->Add( m_ercBadge, 0, wxALL | wxALIGN_CENTER_VERTICAL, 10 );
-    topBar->SetSizer( topSizer );
-    root->Add( topBar, 0, wxEXPAND );
+    auto* summary = new wxBoxSizer( wxHORIZONTAL );
+    m_statsLabel = new wxStaticText( this, wxID_ANY, wxEmptyString );
+    m_ercBadge = new wxStaticText( this, wxID_ANY, wxEmptyString );
+    m_ercBadge->SetFont( GetFont().Bold() );
+    summary->Add( m_statsLabel, 1, wxALIGN_CENTER_VERTICAL );
+    summary->Add( m_ercBadge, 0, wxALIGN_CENTER_VERTICAL );
+    root->Add( summary, 0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, 10 );
 
     // Action & filter bar
     auto* ctrlBar = new wxBoxSizer( wxHORIZONTAL );
@@ -270,50 +255,50 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParen
                   wxALIGN_CENTER_VERTICAL | wxRIGHT, 6 );
 
     m_filterChoice = new wxChoice( this, wxID_ANY );
-    m_filterChoice->Append( _( "All Connections & Pins" ) );
-    m_filterChoice->Append( _( "Conflicts & Errors Only" ) );
+    m_filterChoice->Append( _( "All Connections" ) );
+    m_filterChoice->Append( _( "Conflicts and Errors" ) );
     for( const auto& c : m_schematic.connections )
         m_filterChoice->Append( wxString::FromUTF8( c.id + " (" + c.label + ")" ) );
     m_filterChoice->SetSelection( 0 );
-    ctrlBar->Add( m_filterChoice, 0, wxRIGHT, 12 );
+    m_filterChoice->SetMinSize( FromDIP( wxSize( 230, -1 ) ) );
+    ctrlBar->Add( m_filterChoice, 1, wxRIGHT, 12 );
 
-    auto* btnSwap = new wxButton( this, wxID_ANY, _( "Swap Selected 2 Pins" ) );
+    auto* btnSwap = new wxButton( this, wxID_ANY, _( "Swap Pins" ) );
     auto* btnRev = new wxButton( this, wxID_ANY, _( "Reverse Pinout" ) );
-    auto* btnErc = new wxButton( this, wxID_ANY, _( "Run Cross-Board ERC" ) );
-    auto* btnImp = new wxButton( this, wxID_ANY, _( "Import Changes (ECO)..." ) );
-    auto* btnPush = new wxButton( this, wxID_ANY, _( "Update Child Boards (ECO)..." ) );
+    auto* btnErc = new wxButton( this, wxID_ANY, _( "Run ERC" ) );
+    auto* btnImp = new wxButton( this, wxID_ANY, _( "Import Changes..." ) );
+    auto* btnPush = new wxButton( this, wxID_ANY, _( "Update Child Boards..." ) );
 
     ctrlBar->Add( btnSwap, 0, wxRIGHT, 6 );
     ctrlBar->Add( btnRev, 0, wxRIGHT, 6 );
-    ctrlBar->Add( btnErc, 0, wxRIGHT, 12 );
-    ctrlBar->AddStretchSpacer( 1 );
-    ctrlBar->Add( btnImp, 0, wxRIGHT, 6 );
-    ctrlBar->Add( btnPush, 0 );
+    ctrlBar->Add( btnErc, 0 );
+
     root->Add( ctrlBar, 0, wxEXPAND | wxALL, 8 );
 
     // Main pin-to-pin connection grid
-    m_grid = new wxGrid( this, wxID_ANY );
+    m_grid = new WX_GRID( this, wxID_ANY );
     m_grid->CreateGrid( 0, 13 );
-    m_grid->SetRowLabelSize( 38 );
-    m_grid->SetDefaultRowSize( 25 );
+    m_grid->SetMinSize( FromDIP( wxSize( 640, 180 ) ) );
+    m_grid->SetRowLabelSize( FromDIP( 38 ) );
+    m_grid->SetDefaultRowSize( GetCharHeight() + FromDIP( 9 ) );
     m_grid->SetSelectionMode( wxGrid::wxGridSelectRows );
     m_grid->SetDefaultCellOverflow( false );
 
-    const char* headers[] = { "Connection", "Type",      "From Board", "From Conn",  "From Pin",
-                              "From Net",   "<->",       "To Board",   "To Conn",    "To Pin*",
-                              "To Net",     "System Net*", "Status" };
-    const int   colWidths[] = { 84, 72, 138, 82, 68, 114, 38, 142, 76, 68, 114, 114, 156 };
+    const wxString headers[] = { _( "Connection" ), _( "Type" ), _( "From Board" ),
+                                 _( "From Conn" ), _( "From Pin" ), _( "From Net" ), "↔",
+                                 _( "To Board" ), _( "To Conn" ), _( "To Pin" ),
+                                 _( "To Net" ), _( "System Net" ), _( "Status" ) };
+
     for( int c = 0; c < 13; ++c )
-    {
         m_grid->SetColLabelValue( c, headers[c] );
-        m_grid->SetColSize( c, colWidths[c] );
-    }
-    root->Add( m_grid, 3, wxEXPAND | wxLEFT | wxRIGHT, 8 );
+
+    root->Add( m_grid, 5, wxEXPAND | wxLEFT | wxRIGHT, 8 );
 
     // Cross-Board ERC violations panel
-    auto* ercBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Cross-Board ERC Violations (click to locate)" ) );
+    auto* ercBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Cross-Board ERC" ) );
     m_ercList = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxSize( -1, 215 ),
                                 wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_HRULES );
+    m_ercList->SetMinSize( FromDIP( wxSize( 480, 110 ) ) );
     m_ercList->InsertColumn( 0, _( "Severity" ), wxLIST_FORMAT_LEFT, 82 );
     m_ercList->InsertColumn( 1, _( "Rule" ), wxLIST_FORMAT_LEFT, 165 );
     m_ercList->InsertColumn( 2, _( "Connection" ), wxLIST_FORMAT_LEFT, 96 );
@@ -325,14 +310,16 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParen
     auto* footer = new wxBoxSizer( wxHORIZONTAL );
     auto* hint = new wxStaticText(
             this, wxID_ANY,
-            _( "* Tip: Edit 'To Pin' or 'System Net' directly, or select 2 rows and click 'Swap Selected 2 Pins'." ) );
-    hint->SetForegroundColour( wxColour( 100, 116, 139 ) );
+            _( "Edit To Pin or System Net, or select two rows to swap pins." ) );
+    footer->Add( btnImp, 0, wxRIGHT, 6 );
+    footer->Add( btnPush, 0, wxRIGHT, 12 );
     footer->Add( hint, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 4 );
     auto* btnClose = new wxButton( this, wxID_OK, _( "Close" ) );
     footer->Add( btnClose, 0 );
     root->Add( footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8 );
 
     m_filterChoice->Bind( wxEVT_CHOICE, &DIALOG_MB_CONNECTION_MANAGER::OnFilterChanged, this );
+    m_grid->Bind( wxEVT_GRID_CELL_CHANGING, &DIALOG_MB_CONNECTION_MANAGER::OnCellChanging, this );
     m_grid->Bind( wxEVT_GRID_CELL_CHANGED, &DIALOG_MB_CONNECTION_MANAGER::OnCellChanged, this );
     btnSwap->Bind( wxEVT_BUTTON, &DIALOG_MB_CONNECTION_MANAGER::OnSwapPins, this );
     btnRev->Bind( wxEVT_BUTTON, &DIALOG_MB_CONNECTION_MANAGER::OnReversePinout, this );
@@ -344,21 +331,22 @@ DIALOG_MB_CONNECTION_MANAGER::DIALOG_MB_CONNECTION_MANAGER( wxWindow*     aParen
 
     SetSizer( root );
     RefreshErc();
-    Layout();
-    CentreOnParent();
+    finishDialogSettings();
+    SetSize( ClampDialogToDisplay( aParent, FromDIP( wxSize( 1420, 900 ) ) ) );
 }
 
 void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
 {
-    m_violations = RunCrossBoardErc( m_schematic, true );
+    // The dock and the dialog must display the same ERC snapshot during edits.
+    m_frame->RefreshAll();
     RebuildTable();
 
     int errCount = 0;
     int warnCount = 0;
     m_ercList->DeleteAllItems();
-    for( size_t i = 0; i < m_violations.size(); ++i )
+    for( size_t i = 0; i < m_frame->Violations().size(); ++i )
     {
-        const auto& v = m_violations[i];
+        const auto& v = m_frame->Violations()[i];
         if( v.severity == ERC_SEVERITY::ERR )
             ++errCount;
         else if( v.severity == ERC_SEVERITY::WARNING )
@@ -370,15 +358,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
         m_ercList->SetItem( idx, 2, wxString::FromUTF8( v.connection_id ) );
         m_ercList->SetItem( idx, 3, wxString::FromUTF8( v.message ) );
         if( v.severity == ERC_SEVERITY::ERR )
-        {
-            m_ercList->SetItemBackgroundColour( idx, wxColour( 254, 226, 226 ) );
-            m_ercList->SetItemTextColour( idx, wxColour( 153, 27, 27 ) );
-        }
-        else if( v.severity == ERC_SEVERITY::WARNING )
-        {
-            m_ercList->SetItemBackgroundColour( idx, wxColour( 254, 243, 199 ) );
-            m_ercList->SetItemTextColour( idx, wxColour( 146, 64, 14 ) );
-        }
+            m_ercList->SetItemFont( idx, GetFont().Bold() );
     }
 
     size_t totalPins = 0;
@@ -389,22 +369,9 @@ void DIALOG_MB_CONNECTION_MANAGER::RefreshErc()
                                               m_schematic.modules.size(),
                                               m_schematic.connections.size(), totalPins ) );
 
-    if( errCount > 0 )
-    {
-        m_ercBadge->SetLabel(
-                wxString::Format( _( "  %d ERROR(S), %d WARNING(S)  " ), errCount, warnCount ) );
-        m_ercBadge->SetForegroundColour( wxColour( 254, 202, 202 ) );
-    }
-    else if( warnCount > 0 )
-    {
-        m_ercBadge->SetLabel( wxString::Format( _( "  0 ERRORS, %d WARNING(S)  " ), warnCount ) );
-        m_ercBadge->SetForegroundColour( wxColour( 253, 230, 138 ) );
-    }
-    else
-    {
-        m_ercBadge->SetLabel( _( "  ERC PASS (0 VIOLATIONS)  " ) );
-        m_ercBadge->SetForegroundColour( wxColour( 134, 239, 172 ) );
-    }
+    m_ercBadge->SetLabel( wxString::Format( _( "ERC: %d errors, %d warnings" ), errCount, warnCount ) );
+    m_ercList->SetColumnWidth( 3, wxLIST_AUTOSIZE );
+    m_ercList->SetColumnWidth( 3, std::max( FromDIP( 620 ), m_ercList->GetColumnWidth( 3 ) ) );
     Layout();
 }
 
@@ -448,7 +415,7 @@ void DIALOG_MB_CONNECTION_MANAGER::RebuildTable()
         m_grid->SetCellValue( row, 3, wxString::FromUTF8( conn.from_entry ) );
         m_grid->SetCellValue( row, 4, wxString::FromUTF8( pm.from_pin ) );
         m_grid->SetCellValue( row, 5, wxString::FromUTF8( pm.from_net ) );
-        m_grid->SetCellValue( row, 6, pm.swapped ? "<X>" : "<->" );
+        m_grid->SetCellValue( row, 6, pm.swapped ? "⇄" : "↔" );
         m_grid->SetCellAlignment( row, 6, wxALIGN_CENTRE, wxALIGN_CENTRE );
         m_grid->SetCellValue( row, 7, wxString::FromUTF8( conn.to_module ) );
         m_grid->SetCellValue( row, 8, wxString::FromUTF8( conn.to_entry ) );
@@ -460,39 +427,43 @@ void DIALOG_MB_CONNECTION_MANAGER::RebuildTable()
         for( int c = 0; c < 13; ++c )
             m_grid->SetReadOnly( row, c, ( c != 9 && c != 11 ) );
 
-        // Subtle theme-safe editable tint on To Pin & System Net
-        m_grid->SetCellBackgroundColour( row, 9, wxColour( 37, 52, 74 ) );
-        m_grid->SetCellTextColour( row, 9, wxColour( 241, 245, 249 ) );
-        m_grid->SetCellBackgroundColour( row, 11, wxColour( 37, 52, 74 ) );
-        m_grid->SetCellTextColour( row, 11, wxColour( 241, 245, 249 ) );
+        m_grid->SetCellFont( row, 9, GetFont().Bold() );
+        m_grid->SetCellFont( row, 11, GetFont().Bold() );
 
-        const bool isAutoNet = ( pm.status == ERC_CODE::NET_NAME_CONFLICT
-                                 && ( pm.from_net.rfind( "Net-(", 0 ) == 0
-                                      || pm.to_net.rfind( "Net-(", 0 ) == 0 ) );
+        if( pm.status != ERC_CODE::OK )
+            m_grid->SetCellFont( row, 12, GetFont().Bold() );
+    }
 
-        if( pm.status == ERC_CODE::OK )
-        {
-            m_grid->SetCellBackgroundColour( row, 12, wxColour( 220, 252, 231 ) );
-            m_grid->SetCellTextColour( row, 12, wxColour( 22, 101, 52 ) );
-        }
-        else if( pm.status == ERC_CODE::POWER_GROUND_SHORT || pm.status == ERC_CODE::REVERSED_PINOUT
-                 || pm.status == ERC_CODE::PIN_COUNT_MISMATCH )
-        {
-            m_grid->SetCellBackgroundColour( row, 12, wxColour( 254, 226, 226 ) );
-            m_grid->SetCellTextColour( row, 12, wxColour( 153, 27, 27 ) );
-        }
-        else if( isAutoNet )
-        {
-            m_grid->SetCellBackgroundColour( row, 12, wxColour( 219, 234, 254 ) );
-            m_grid->SetCellTextColour( row, 12, wxColour( 30, 64, 175 ) );
-        }
-        else
-        {
-            m_grid->SetCellBackgroundColour( row, 12, wxColour( 254, 243, 199 ) );
-            m_grid->SetCellTextColour( row, 12, wxColour( 146, 64, 14 ) );
-        }
+    m_grid->AutoSizeColumns( false );
+
+    for( int col = 0; col < m_grid->GetNumberCols(); ++col )
+        m_grid->SetColSize( col, m_grid->GetColSize( col ) + FromDIP( 10 ) );
+}
+
+
+bool DIALOG_MB_CONNECTION_MANAGER::TransferDataFromWindow()
+{
+    return m_grid->CommitPendingChanges() && DIALOG_SHIM::TransferDataFromWindow();
+}
+
+
+void DIALOG_MB_CONNECTION_MANAGER::OnCellChanging( wxGridEvent& aEvent )
+{
+    if( aEvent.GetCol() != 9 || static_cast<size_t>( aEvent.GetRow() ) >= m_visibleRows.size() )
+        return;
+
+    const auto& conn = m_schematic.connections[m_visibleRows[aEvent.GetRow()].conn_idx];
+    const auto* mod = m_schematic.FindModule( conn.to_module );
+    const auto* entry = mod ? mod->FindEntry( conn.to_entry ) : nullptr;
+
+    if( !entry || !entry->FindPin( aEvent.GetString().ToStdString() ) )
+    {
+        aEvent.Veto();
+        wxMessageBox( _( "Enter a pin number on the destination connector." ), GetTitle(),
+                      wxOK | wxICON_WARNING, this );
     }
 }
+
 
 void DIALOG_MB_CONNECTION_MANAGER::OnFilterChanged( wxCommandEvent& )
 {
@@ -627,6 +598,9 @@ void DIALOG_MB_CONNECTION_MANAGER::OnRunErc( wxCommandEvent& )
 
 void DIALOG_MB_CONNECTION_MANAGER::ShowEcoPreview( ECO_DIRECTION aDirection )
 {
+    if( !m_grid->CommitPendingChanges() )
+        return;
+
     std::vector<MB_ECO_ACTION> actions = ( aDirection == ECO_DIRECTION::IMPORT_FROM_CHILD )
                                                  ? ComputeImportEco( m_schematic )
                                                  : ComputePushEco( m_schematic );
@@ -638,7 +612,7 @@ void DIALOG_MB_CONNECTION_MANAGER::ShowEcoPreview( ECO_DIRECTION aDirection )
         return;
     }
 
-    DIALOG_MB_ECO_PREVIEW dlg( this, aDirection, std::move( actions ) );
+    DIALOG_MB_ECO_PREVIEW dlg( IsShown() ? this : GetParent(), aDirection, std::move( actions ) );
     if( dlg.ShowModal() == wxID_OK )
     {
         const MB_ECO_RESULT res = ApplyEcoActions( m_schematic, dlg.GetActions() );
@@ -670,18 +644,27 @@ void DIALOG_MB_CONNECTION_MANAGER::OnPushEco( wxCommandEvent& )
 void DIALOG_MB_CONNECTION_MANAGER::OnViolationSelected( wxListEvent& aEvent )
 {
     const long idx = aEvent.GetIndex();
-    if( idx < 0 || static_cast<size_t>( idx ) >= m_violations.size() )
+    if( idx < 0 || static_cast<size_t>( idx ) >= m_frame->Violations().size() )
         return;
 
-    const auto& v = m_violations[idx];
+    const auto& v = m_frame->Violations()[idx];
+
+    if( m_filterChoice->GetSelection() != 0 )
+    {
+        m_filterChoice->SetSelection( 0 );
+        RebuildTable();
+    }
+
     for( size_t r = 0; r < m_visibleRows.size(); ++r )
     {
         const auto& ref = m_visibleRows[r];
         const auto& conn = m_schematic.connections[ref.conn_idx];
         const auto& pm = conn.pin_mappings[ref.map_idx];
         if( conn.id == v.connection_id
-            && ( v.from_pin.empty() || pm.from_pin == v.from_pin || pm.to_pin == v.to_pin ) )
+            && ( v.from_pin.empty() || pm.from_pin == v.from_pin )
+            && ( v.to_pin.empty() || pm.to_pin == v.to_pin ) )
         {
+            m_grid->SetGridCursor( static_cast<int>( r ), 0 );
             m_grid->SelectRow( static_cast<int>( r ), false );
             m_grid->MakeCellVisible( static_cast<int>( r ), 0 );
             break;
