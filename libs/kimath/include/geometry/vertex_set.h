@@ -362,6 +362,14 @@ protected:
         VERTEX*  v;
     };
 
+    // A Morton range can contain large gaps on either side of a narrow ear.
+    static constexpr size_t REFLEX_BLOCK_SIZE = 32;
+    struct REFLEX_BLOCK
+    {
+        double minX, minY, maxX, maxY;
+    };
+
+    std::vector<REFLEX_BLOCK> m_reflexBlocks;
     BOX2I                     m_bbox;
     std::deque<VERTEX>        m_vertices;
     VECTOR2I::extended_type   m_simplificationLevel;

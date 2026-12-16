@@ -44,6 +44,8 @@
 #include <string_utils.h>
 #include <core/utf8.h>
 #include <markup_parser.h>
+#include <deque>
+#include <future>
 #include <fmt/format.h>
 #include <fmt/chrono.h>
 #include <fmt/ranges.h>
@@ -763,26 +765,119 @@ void PDF_PLOTTER::closePdfObject()
 }
 
 
-int PDF_PLOTTER::startPdfStream( int aHandle )
+// Only the deflater works off-thread. Object numbers are allocated in plot
+// order and offsets are recorded on the writer thread as each page drains.
+struct PDF_PLOTTER::PAGE_QUEUE
 {
-    wxCHECK( m_outputFile, 0 );
-    wxASSERT( !m_workFile );
-    int handle = startPdfObject( aHandle );
-
-    // This is guaranteed to be handle+1 but needs to be allocated since
-    // you could allocate more object during stream preparation
-    m_streamLengthHandle = allocPdfObject();
-
-    if( ADVANCED_CFG::GetCfg().m_DebugPDFWriter )
+    struct PAGE
     {
-        fmt::print( m_outputFile, "<< /Length {} 0 R >>\nstream\n",
-                     m_streamLengthHandle );
+        int          handle;
+        int          length;
+        size_t       bytes;
+        std::future<std::unique_ptr<wxMemoryOutputStream>> stream;
+        std::vector<std::pair<int, std::string>> objects;
+    };
+
+    std::deque<PAGE> pages;
+    size_t           bytes = 0;
+};
+
+
+static std::unique_ptr<wxMemoryOutputStream> compressStream( std::vector<unsigned char> aInput )
+{
+    auto output = std::make_unique<wxMemoryOutputStream>( nullptr, std::max<size_t>( 2000, aInput.size() ) );
+
+    {
+        wxZlibOutputStream zos( *output, wxZ_BEST_COMPRESSION, wxZLIB_ZLIB );
+        zos.Write( aInput.data(), aInput.size() );
+    }
+
+    return output;
+}
+
+
+void PDF_PLOTTER::flushPages( bool aAll )
+{
+    if( !m_pendingPages )
+        return;
+
+    auto& queue = *m_pendingPages;
+
+    while( !queue.pages.empty() )
+    {
+        PAGE_QUEUE::PAGE& page = queue.pages.front();
+
+        if( !aAll && queue.pages.size() < 6 && queue.bytes < 64 * 1024 * 1024
+            && page.stream.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready )
+        {
+            break;
+        }
+
+        auto            output = page.stream.get();
+        wxStreamBuffer* buffer = output->GetOutputStreamBuffer();
+        size_t          count = buffer->Tell();
+
+        startPdfObject( page.handle );
+        fmt::print( m_outputFile, "<< /Length {} 0 R /Filter /FlateDecode >>\nstream\n", page.length );
+        fwrite( buffer->GetBufferStart(), 1, count, m_outputFile );
+        fmt::print( m_outputFile, "\nendstream\n" );
+        closePdfObject();
+        startPdfObject( page.length );
+        fmt::println( m_outputFile, "{}", count );
+        closePdfObject();
+
+        for( const auto& [handle, body] : page.objects )
+        {
+            startPdfObject( handle );
+            fwrite( body.data(), 1, body.size(), m_outputFile );
+            closePdfObject();
+        }
+
+        queue.bytes -= page.bytes;
+        queue.pages.pop_front();
+    }
+}
+
+
+int PDF_PLOTTER::emitPageObject( std::string aBody )
+{
+    int handle = allocPdfObject();
+
+    if( m_pendingPages && !m_pendingPages->pages.empty() )
+    {
+        m_pendingPages->pages.back().objects.emplace_back( handle, std::move( aBody ) );
     }
     else
     {
-        fmt::print( m_outputFile, "<< /Length {} 0 R /Filter /FlateDecode >>\nstream\n",
-                     m_streamLengthHandle );
+        startPdfObject( handle );
+        fwrite( aBody.data(), 1, aBody.size(), m_outputFile );
+        closePdfObject();
     }
+
+    return handle;
+}
+
+
+int PDF_PLOTTER::startPdfStream( int aHandle, bool aPage )
+{
+    wxCHECK( m_outputFile, 0 );
+    wxASSERT( !m_workFile );
+
+    const bool debug = ADVANCED_CFG::GetCfg().m_DebugPDFWriter;
+    const bool defer = aPage && !debug;
+    flushPages( !defer );
+
+    if( defer && !m_pendingPages )
+        m_pendingPages = std::make_shared<PAGE_QUEUE>();
+
+    int handle = defer ? allocPdfObject() : startPdfObject( aHandle );
+    m_streamLengthHandle = allocPdfObject();
+
+    if( debug )
+        fmt::print( m_outputFile, "<< /Length {} 0 R >>\nstream\n", m_streamLengthHandle );
+    else if( !defer )
+        fmt::print( m_outputFile, "<< /Length {} 0 R /Filter /FlateDecode >>\nstream\n",
+                    m_streamLengthHandle );
 
     // Open a temporary file to accumulate the stream
     m_workFilename = wxFileName::CreateTempFileName( "" );
@@ -806,9 +901,9 @@ void PDF_PLOTTER::closePdfStream()
 
     // Rewind the file, read in the page stream and DEFLATE it
     fseek( m_workFile, 0, SEEK_SET );
-    unsigned char *inbuf = new unsigned char[stream_len];
+    std::vector<unsigned char> inbuf( stream_len );
 
-    int rc = fread( inbuf, 1, stream_len, m_workFile );
+    long rc = fread( inbuf.data(), 1, stream_len, m_workFile );
     wxASSERT( rc == stream_len );
     ignore_unused( rc );
 
@@ -817,38 +912,32 @@ void PDF_PLOTTER::closePdfStream()
     m_workFile = nullptr;
     ::wxRemoveFile( m_workFilename );
 
-    unsigned out_count;
+    size_t out_count;
 
     if( ADVANCED_CFG::GetCfg().m_DebugPDFWriter )
     {
         out_count = stream_len;
-        fwrite( inbuf, out_count, 1, m_outputFile );
+        fwrite( inbuf.data(), out_count, 1, m_outputFile );
+    }
+    else if( m_pageStreamHandle != -1 && m_pendingPages )
+    {
+        // Bounded by flushPages at the start of each page. A deferred
+        // future is also safe when no asynchronous worker is available.
+        auto job = std::async( std::launch::async | std::launch::deferred,
+                               compressStream, std::move( inbuf ) );
+        m_pendingPages->pages.push_back( { m_pageStreamHandle, m_streamLengthHandle,
+                                           size_t( stream_len ), std::move( job ), {} } );
+        m_pendingPages->bytes += stream_len;
+        return;
     }
     else
     {
-        // NULL means memos owns the memory, but provide a hint on optimum size needed.
-        wxMemoryOutputStream memos( nullptr, std::max( 2000l, stream_len ) ) ;
-
-        {
-            /* Somewhat standard parameters to compress in DEFLATE. The PDF spec is
-             * misleading, it says it wants a DEFLATE stream but it really want a ZLIB
-             * stream! (a DEFLATE stream would be generated with -15 instead of 15)
-             * rc = deflateInit2( &zstrm, Z_BEST_COMPRESSION, Z_DEFLATED, 15,
-             *                    8, Z_DEFAULT_STRATEGY );
-             */
-
-            wxZlibOutputStream zos( memos, wxZ_BEST_COMPRESSION, wxZLIB_ZLIB );
-
-            zos.Write( inbuf, stream_len );
-        }   // flush the zip stream using zos destructor
-
-        wxStreamBuffer* sb = memos.GetOutputStreamBuffer();
-
+        auto            output = compressStream( std::move( inbuf ) );
+        wxStreamBuffer* sb = output->GetOutputStreamBuffer();
         out_count = sb->Tell();
         fwrite( sb->GetBufferStart(), 1, out_count, m_outputFile );
     }
 
-    delete[] inbuf;
     fmt::print( m_outputFile, "\nendstream\n" );
     closePdfObject();
 
@@ -892,7 +981,7 @@ void PDF_PLOTTER::StartPage( const wxString& aPageNumber, const wxString& aPageN
     if( !m_3dExportMode )
     {
         // Open the content stream; the page object will go later
-        m_pageStreamHandle = startPdfStream();
+        m_pageStreamHandle = startPdfStream( -1, true );
 
         /* Now, until ClosePage *everything* must be wrote in workFile, to be
            compressed later in closePdfStream */
@@ -1071,30 +1160,20 @@ void PDF_PLOTTER::ClosePage()
     // If we have added any annotation links, create an array containing all the objects
     if( annotHandles.size() > 0 )
     {
-        annotArrayHandle = startPdfObject();
-        bool isFirst = true;
-
-        fmt::print( m_outputFile, "[" );
+        std::string array = "[";
 
         for( int handle : annotHandles )
         {
-            if( isFirst )
-                isFirst = false;
-            else
-                fmt::print( m_outputFile, " " );
+            if( array.size() > 1 )
+                array += ' ';
 
-            fmt::print( m_outputFile, "{} 0 R", handle );
+            array += fmt::format( "{} 0 R", handle );
         }
 
-        fmt::println( m_outputFile, "]" );
-        closePdfObject();
+        annotArrayHandle = emitPageObject( array + "]\n" );
     }
 
-    // Emit the page object and put it in the page list for later
-    int pageHandle = startPdfObject();
-    m_pageHandles.push_back( pageHandle );
-
-    fmt::print( m_outputFile,
+    std::string body = fmt::format(
                 "<<\n"
                 "/Type /Page\n"
                 "/Parent {} 0 R\n"
@@ -1112,14 +1191,13 @@ void PDF_PLOTTER::ClosePage()
                 encodeDoubleForPlotter( psPaperSize.y ) );
 
     if( m_pageStreamHandle != -1 )
-        fmt::print( m_outputFile, "/Contents {} 0 R\n", m_pageStreamHandle );
+        body += fmt::format( "/Contents {} 0 R\n", m_pageStreamHandle );
 
     if( annotHandles.size() > 0 )
-        fmt::print( m_outputFile, "/Annots {} 0 R", annotArrayHandle );
+        body += fmt::format( "/Annots {} 0 R", annotArrayHandle );
 
-    fmt::print( m_outputFile, ">>\n" );
-
-    closePdfObject();
+    int pageHandle = emitPageObject( body + ">>\n" );
+    m_pageHandles.push_back( pageHandle );
 
     if( m_3dExportMode )
     {
@@ -1273,37 +1351,15 @@ bool PDF_PLOTTER::StartPlot( const wxString& aPageNumber, const wxString& aPageN
 
 int PDF_PLOTTER::emitGoToAction( int aPageHandle, const VECTOR2I& aBottomLeft, const VECTOR2I& aTopRight )
 {
-    int actionHandle = allocPdfObject();
-    startPdfObject( actionHandle );
-
-    fmt::print( m_outputFile,
-                "<</S /GoTo /D [{} 0 R /FitR {} {} {} {}]\n"
-                ">>\n",
-                aPageHandle,
-                aBottomLeft.x,
-                aBottomLeft.y,
-                aTopRight.x,
-                aTopRight.y );
-
-    closePdfObject();
-
-    return actionHandle;
+    return emitPageObject( fmt::format( "<</S /GoTo /D [{} 0 R /FitR {} {} {} {}]\n>>\n",
+                                        aPageHandle, aBottomLeft.x, aBottomLeft.y,
+                                        aTopRight.x, aTopRight.y ) );
 }
 
 
 int PDF_PLOTTER::emitGoToAction( int aPageHandle )
 {
-    int actionHandle = allocPdfObject();
-    startPdfObject( actionHandle );
-
-    fmt::println( m_outputFile,
-                  "<</S /GoTo /D [{} 0 R /Fit]\n"
-                  ">>",
-                  aPageHandle );
-
-    closePdfObject();
-
-    return actionHandle;
+    return emitPageObject( fmt::format( "<</S /GoTo /D [{} 0 R /Fit]\n>>\n", aPageHandle ) );
 }
 
 
@@ -2068,6 +2124,7 @@ bool PDF_PLOTTER::EndPlot()
 
     // Close the current page (often the only one)
     ClosePage();
+    flushPages( true );
 
     if( !m_3dExportMode )
         endPlotEmitResources();

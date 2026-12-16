@@ -34,6 +34,7 @@
 #include "pns_node.h"
 #include "pns_joint.h"
 #include "pns_solid.h"
+#include "pns_hole.h"
 #include "pns_router.h"
 #include "pns_utils.h"
 
@@ -1245,7 +1246,10 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
     COLLISION_SEARCH_OPTIONS opts;
 
     opts.m_differentNetsOnly = false;
-    opts.SetFixedClearanceOverride( aOverrideClearance );
+    // A negative fixed override always returns the resolved clearance.
+    // Keep the regular geometric broad phase available in this case.
+    if( aOverrideClearance >= 0 )
+        opts.SetFixedClearanceOverride( aOverrideClearance );
 
     pending.push_back( aStart );
 
@@ -1261,7 +1265,38 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
         initialArea = clusterBBox.GetArea();
     }
 
-    std::unordered_set<ITEM*> processed;
+    std::unordered_set<const ITEM*> processed;
+
+    // In an uncapped flood fill an item that cannot enter the queue
+    // cannot change the result. With an area cap, even a visited neighbour
+    // can expand the box, so retain the full ordered search in that case.
+    if( !limitArea )
+    {
+        opts.m_filter = [&]( const ITEM* aItem, const ITEM* aHead )
+        {
+            auto eligible = [&]( const ITEM* item )
+            {
+                if( !item->Layers().Overlaps( aLayer ) || ( item->Marker() & MK_HEAD )
+                    || ( aExcludedNet && item->Net() == aExcludedNet ) )
+                {
+                    return false;
+                }
+
+                if( item->Kind() == ITEM::SEGMENT_T && aHead->Kind() == ITEM::SEGMENT_T
+                    && item->Net() != aHead->Net() )
+                {
+                    return false;
+                }
+
+                return !processed.count( item );
+            };
+
+            // collideSimple may return a child hole independently of its
+            // parent. Lines can also carry a via with its own hole.
+            return aItem->Kind() == ITEM::LINE_T || eligible( aItem )
+                   || ( aItem->HasHole() && eligible( aItem->Hole() ) );
+        };
+    }
 
     RULE_RESOLVER* resolver = m_world->GetRuleResolver();
     std::vector<std::pair<CLUSTER_ORDER_KEY, const OBSTACLE*>> sortedObstacles;

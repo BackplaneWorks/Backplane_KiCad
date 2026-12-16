@@ -156,6 +156,36 @@ public:
 BOOST_FIXTURE_TEST_SUITE( SymbolLibraryParseError, SYMBOL_LIBRARY_PARSE_ERROR_FIXTURE )
 
 
+BOOST_AUTO_TEST_CASE( IndexedEnumerationAndMaterialization )
+{
+    wxString path = GetTempLibraryPath();
+    CreateValidLibrary( path, 5 );
+    SCH_IO_KICAD_SEXPR initial;
+    initial.IndexLibrary( path );
+    SCH_IO_KICAD_SEXPR reader;
+    reader.IndexLibrary( path );
+    BOOST_CHECK_EQUAL( reader.GetModifyHash(), initial.GetModifyHash() );
+
+    wxArrayString expected, actual;
+    initial.EnumerateSymbolLib( expected, path );
+    reader.EnumerateSymbolLib( actual, path );
+    BOOST_REQUIRE_EQUAL( actual.size(), 5 );
+    BOOST_CHECK( actual == expected );
+    LIB_SYMBOL* symbol = reader.LoadSymbol( path, "Symbol_2" );
+    BOOST_REQUIRE( symbol );
+    BOOST_CHECK( symbol->GetName() == "Symbol_2" );
+    BOOST_CHECK_EQUAL( reader.GetModifyHash(), initial.GetModifyHash() );
+
+    SCH_IO_KICAD_SEXPR pending;
+    pending.IndexLibrary( path );
+    CorruptLibraryAfterSymbol( path, 2 );
+    SCH_IO_KICAD_SEXPR fresh;
+    BOOST_CHECK_THROW( fresh.IndexLibrary( path ), IO_ERROR );
+    BOOST_CHECK_THROW( pending.EnumerateSymbolLib( actual, path ), IO_ERROR );
+}
+
+
+
 /**
  * Test that a valid library can be created, loaded, and all symbols are present.
  * This is a baseline test to ensure our test infrastructure works correctly.

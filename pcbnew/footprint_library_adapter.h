@@ -214,8 +214,18 @@ private:
     static PRELOAD_KEY preloadKey( const LIBRARY_TABLE_ROW* aRow ) { return { aRow->Nickname(), aRow->Scope() }; }
 
     /// Storage for preloaded footprints, indexed by the library's nickname and table scope.
-    /// These are cloned during library enumeration so GetFootprints() returns instantly.
-    static LEAK_AT_EXIT<std::map<PRELOAD_KEY, std::vector<std::unique_ptr<FOOTPRINT>>>> PreloadedFootprints;
+    struct PRELOAD
+    {
+        std::vector<std::unique_ptr<FOOTPRINT>> items;
+        std::map<wxString, std::string>          sources;
+        std::mutex                              mutex;
+
+        std::map<wxString, std::unique_ptr<FOOTPRINT>> loaded;
+
+        FOOTPRINT* Materialize( const wxString& aNickname, const wxString* aOnly = nullptr );
+    };
+
+    static LEAK_AT_EXIT<std::map<PRELOAD_KEY, PRELOAD>> PreloadedFootprints;
     static std::shared_mutex PreloadedFootprintsMutex;
 
     /// Filesystem timestamps from when PreloadedFootprints was last populated, guarded by

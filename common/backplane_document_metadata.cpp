@@ -166,6 +166,11 @@ void BACKPLANE_DOCUMENT_METADATA::Save( const wxString& aDocumentPath ) const
 
 void BACKPLANE_DOCUMENT_METADATA::Apply( const wxString& aKey, EDA_ITEM& aItem ) const
 {
+    // Version 2 and documents without a companion have no legacy items.
+    // Avoid converting the UUID to a locale string for every child.
+    if( m_items.empty() )
+        return;
+
     const auto entry = m_items.find( aKey.ToStdString() );
 
     if( entry == m_items.end() )
@@ -213,6 +218,9 @@ void BACKPLANE_DOCUMENT_METADATA::Apply( const wxString& aKey, EDA_ITEM& aItem )
 bool BACKPLANE_DOCUMENT_METADATA::ReadLineEndings( const wxString& aKey, LINE_ENDING& aStart,
                                                   LINE_ENDING& aEnd ) const
 {
+    if( m_items.empty() )
+        return false;
+
     const auto entry = m_items.find( aKey.ToStdString() );
 
     if( entry == m_items.end() || !entry->contains( "start_ending" ) )

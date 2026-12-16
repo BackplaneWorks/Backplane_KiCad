@@ -38,6 +38,7 @@
 #include "../3d_placeholder_utils.h"
 
 #include <board.h>
+#include <thread_pool.h>
 #include <footprint.h>
 #include <pcb_3d_body.h>
 #include <eda_3d_viewer_frame.h>
@@ -319,18 +320,11 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
         return std::pair<float, float>{ zMin, zMax };
     };
 
-    for( const OBJECT_2D* object2d_A : listObject2d )
+    // Only the spatial queries run in parallel. Publish objects and update
+    // ownership and material statistics in their original container order.
+    using CLIPS = std::vector<const OBJECT_2D*>;
+    auto findClips = [&]( const OBJECT_2D* object2d_A, CLIPS& object2d_B )
     {
-        // not yet used / implemented (can be used in future to clip the objects in the
-        // board borders
-        OBJECT_2D* object2d_C = CSGITEM_FULL;
-
-        std::vector<const OBJECT_2D*>* object2d_B = CSGITEM_EMPTY;
-
-        object2d_B = new std::vector<const OBJECT_2D*>();
-
-        // Subtract holes but not in SolderPaste
-        // (can be added as an option in future)
         if( !( aLayer_id == B_Paste || aLayer_id == F_Paste ) )
         {
             // Check if there are any layerhole that intersects this object
@@ -346,7 +340,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                 holes2d->GetIntersectingObjects( object2d_A->GetBBox(), intersecting );
 
                 for( const OBJECT_2D* hole2d : intersecting )
-                    object2d_B->push_back( hole2d );
+                    object2d_B.push_back( hole2d );
             }
 
             // Check if there are any THT that intersects this object. If we're processing a silk
@@ -363,7 +357,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                 throughHoleOuter.GetIntersectingObjects( object2d_A->GetBBox(), intersecting );
 
                 for( const OBJECT_2D* hole2d : intersecting )
-                    object2d_B->push_back( hole2d );
+                    object2d_B.push_back( hole2d );
             }
 
             // Clip counterbore/countersink cutouts from copper layers
@@ -377,7 +371,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                             cutouts.GetIntersectingObjects( object2d_A->GetBBox(), intersecting );
 
                             for( const OBJECT_2D* cutout : intersecting )
-                                object2d_B->push_back( cutout );
+                                object2d_B.push_back( cutout );
                         }
                     };
 
@@ -403,7 +397,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                                                                  intersecting );
 
             for( const OBJECT_2D* obj : intersecting )
-                object2d_B->push_back( obj );
+                object2d_B.push_back( obj );
         }
 
         const MAP_CONTAINER_2D_BASE& mapLayers = m_boardAdapter.GetLayerMap();
@@ -422,14 +416,30 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                 containerMaskLayer2d->GetIntersectingObjects( object2d_A->GetBBox(), intersecting );
 
             for( const OBJECT_2D* obj2d : intersecting )
-                object2d_B->push_back( obj2d );
+                object2d_B.push_back( obj2d );
         }
 
-        if( object2d_B->empty() )
-        {
-            delete object2d_B;
-            object2d_B = CSGITEM_EMPTY;
-        }
+    };
+
+    std::vector<const OBJECT_2D*> objects( listObject2d.begin(), listObject2d.end() );
+    std::vector<CLIPS> clips( objects.size() );
+    constexpr size_t blockSize = 512;
+
+    ParallelForIdle( ( objects.size() + blockSize - 1 ) / blockSize, [&]( int aBlock )
+    {
+        size_t first = aBlock * blockSize;
+
+        for( size_t i = first; i < std::min( first + blockSize, objects.size() ); ++i )
+            findClips( objects[i], clips[i] );
+    } );
+
+    const SFVEC3F color = ConvertSRGBToLinear( aLayerColor );
+
+    for( size_t i = 0; i < objects.size(); ++i )
+    {
+        const OBJECT_2D* object2d_A = objects[i];
+        OBJECT_2D* object2d_C = CSGITEM_FULL;
+        CLIPS* object2d_B = clips[i].empty() ? CSGITEM_EMPTY : new CLIPS( std::move( clips[i] ) );
 
         if( ( object2d_B == CSGITEM_EMPTY ) && ( object2d_C == CSGITEM_FULL ) )
         {
@@ -437,7 +447,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
             LAYER_ITEM* objPtr = new LAYER_ITEM( object2d_A,
                                     regionalMin, regionalMax );
             objPtr->SetMaterial( aMaterialLayer );
-            objPtr->SetColor( ConvertSRGBToLinear( aLayerColor ) );
+            objPtr->SetColor( color );
             m_objectContainer.Add( objPtr );
         }
         else
@@ -451,7 +461,7 @@ void RENDER_3D_RAYTRACE_BASE::createItemsFromContainer( const BVH_CONTAINER_2D* 
                                     regionalMin, regionalMax );
 
             objPtr->SetMaterial( aMaterialLayer );
-            objPtr->SetColor( ConvertSRGBToLinear( aLayerColor ) );
+            objPtr->SetColor( color );
 
             m_objectContainer.Add( objPtr );
         }

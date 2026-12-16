@@ -69,6 +69,7 @@
 #include "accelerator_3d.h"
 #include <cstdint>
 #include <list>
+#include <memory>
 
 // Forward Declarations
 struct BVHBuildNode;
@@ -122,13 +123,14 @@ public:
     bool IntersectP( const RAY& aRay, float aMaxDistance ) const override;
 
 private:
-    BVHBuildNode* recursiveBuild( std::vector<BVHPrimitiveInfo>& primitiveInfo, int start, int end, int* totalNodes,
-                                  std::vector<const OBJECT_3D*>& orderedPrims );
+    void build( const CONTAINER_3D_BASE& aObjects );
+
+    int recursiveBuild( std::vector<BVHPrimitiveInfo>& aInfo, int aStart, int aEnd,
+                        BVHBuildNode* aNode );
 
     BVHBuildNode* HLBVHBuild( const std::vector<BVHPrimitiveInfo>& primitiveInfo, int* totalNodes,
                               std::vector<const OBJECT_3D*>& orderedPrims );
 
-    //!TODO: after implement memory arena, put const back to this functions
     BVHBuildNode* emitLBVH( BVHBuildNode* &buildNodes, const std::vector<BVHPrimitiveInfo>& primitiveInfo,
                             MortonPrimitive* mortonPrims, int nPrimitives, int* totalNodes,
                             std::vector<const OBJECT_3D*>& orderedPrims, int* orderedPrimsOffset, int bit );
@@ -136,6 +138,41 @@ private:
     BVHBuildNode* buildUpperSAH( std::vector<BVHBuildNode*>& treeletRoots, int start, int end, int* totalNodes );
 
     int flattenBVHTree( BVHBuildNode* node, uint32_t* offset );
+
+    bool intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo ) const;
+    std::vector<unsigned> m_original;
+
+    enum class LEAF_TYPE : unsigned char { LAYER, SEGMENT, PLANE, CYLINDER, OTHER };
+    std::vector<LEAF_TYPE> m_types;
+    template<bool Shadow>
+    bool hitLeaf( int aIndex, const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
+    template<int Width>
+    struct alignas( 64 ) WIDE
+    {
+        float bounds[3][2][Width];    // axis, lower/upper, child
+        int   child[Width];           // negative indices encode original leaves
+        int   mask;
+    };
+
+    template<int Width>
+    int collapse( int aNode, int aPending, std::vector<WIDE<Width>>& aTree );
+
+    template<bool Shadow, int Width, typename Mask>
+    bool walk( const RAY& aRay, HITINFO* aInfo, float aLimit,
+               const std::vector<WIDE<Width>>& aTree, const Mask& aMask ) const;
+    template<bool Shadow>
+    bool traverse8( const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
+    template<bool Shadow>
+    bool traverse( const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
+    std::unique_ptr<BVH_PBRT> m_secondary;
+    std::vector<unsigned>     m_packetLeaf;
+    std::vector<WIDE<4>> m_quads;
+    std::vector<WIDE<8>> m_octets;
+    int               m_stackSize = 0;
+    int               m_nodeCount = 0;
 
     // BVH Private Data
     const int                     m_maxPrimsInNode;

@@ -93,6 +93,8 @@ public:
 
     int GetModifyHash() const override;
 
+    void IndexLibrary( const wxString& aPath );
+
     SCH_SHEET* LoadSchematicFile( const wxString& aFileName, SCHEMATIC* aSchematic,
                                   SCH_SHEET*             aAppendToMe = nullptr,
                                   const std::map<std::string, UTF8>* aProperties = nullptr ) override;
@@ -198,6 +200,7 @@ protected:
     SCHEMATIC*              m_schematic = nullptr;  ///< init() reads this before assigning it.
     OUTPUTFORMATTER*        m_out;              ///< The formatter for saving SCH_SCREEN objects.
     SCH_IO_KICAD_SEXPR_LIB_CACHE* m_cache;
+    std::unique_ptr<class NATIVE_LIBRARY_INDEX> m_index;
     bool                    m_leakCacheAtExit = false;
     std::atomic<bool>       m_loadCancelled = false;
 

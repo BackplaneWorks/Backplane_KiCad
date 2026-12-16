@@ -1,0 +1,7 @@
+board,mode,moves,clearance,clearance_errors,bounds,bounds_errors,contacts,contacts_errors,line_classes,line_class_errors
+jetson,shove,400,17448841,0,1727504,0,456559,0,0,0
+jetson,walkaround,400,16254018,0,1219328,0,548094,0,0,0
+hubble,shove,432,1984049,0,34262,0,19352,0,135327,0
+hubble,walkaround,432,2595496,0,82815,0,18244,0,147717,0
+miner,shove,432,2864397,0,290811,0,89964,0,0,0
+miner,walkaround,432,4745429,0,316695,0,272115,0,0,0

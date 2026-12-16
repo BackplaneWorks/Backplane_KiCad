@@ -1,0 +1,14 @@
+group,wave1,wave1_s,wave2,wave2_s
+qa_cli,pass,123.381,pass,125.463
+qa_common,pass,15.9553,pass,15.2636
+qa_eeschema,pass,58.7858,pass,41.7025
+qa_pcbnew_allegro,pass,31.2118,pass,34.15
+qa_pcbnew_constraints,pass,0.527585,pass,0.330244
+qa_pcbnew_creepage,pass,9.86948,pass,7.59828
+qa_pcbnew_drc_regression,pass,1.4939,pass,1.24568
+qa_pcbnew_drc_solder_mask,pass,0.820127,pass,0.674714
+qa_pcbnew_ipc2581,pass,19.0643,pass,11.7757
+qa_pcbnew_multichannel,pass,6.55963,pass,6.30764
+qa_pcbnew_other,pass,47.0019,pass,51.8394
+qa_pcbnew_tracks_cleaner,pass,1.08644,pass,0.989728
+qa_pcbnew_zone,pass,5.71057,pass,4.49542

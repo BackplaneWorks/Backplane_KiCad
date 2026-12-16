@@ -402,6 +402,21 @@ OPT_BOX2I ChangedArea( const LINE& aLineA, const LINE& aLineB )
 }
 
 
+SHAPE_LINE_CHAIN TransitionPath( const SHAPE_LINE_CHAIN& aTail, const SHAPE_LINE_CHAIN& aHead )
+{
+    SHAPE_LINE_CHAIN path;
+
+    if( aTail.PointCount() )
+        path = aTail.Slice( -std::min( 4, aTail.PointCount() ), -1 );
+
+    // Pullback can consume the entire head while leaving a routable tail.
+    if( aHead.PointCount() )
+        path.Append( aHead.Slice( 0, std::min( 2, aHead.PointCount() - 1 ) ) );
+
+    return path;
+}
+
+
 void HullIntersection( const SHAPE_LINE_CHAIN& hull, const SHAPE_LINE_CHAIN& line,
                        std::vector<SHAPE_LINE_CHAIN::INTERSECTION>& ips )
 {

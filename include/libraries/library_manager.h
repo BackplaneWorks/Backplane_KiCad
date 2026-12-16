@@ -315,6 +315,10 @@ public:
     virtual std::optional<LIBRARY_ERROR> LibraryError( const wxString& aNickname ) const;
 
 protected:
+    // Only adapters that actually parse KiCad files opt in. A table's
+    // declared type does not determine which adapter services its rows.
+    bool m_limitBulkFileConcurrency = false;
+
     virtual std::map<wxString, LIB_DATA>& globalLibs() = 0;
     virtual std::map<wxString, LIB_DATA>& globalLibs() const = 0;
     virtual std::shared_mutex&            globalLibsMutex() = 0;

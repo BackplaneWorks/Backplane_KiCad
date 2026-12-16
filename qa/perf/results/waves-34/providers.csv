@@ -1,0 +1,427 @@
+run,project,stage,scope,wall_ms,cpu_ms
+t4pre,hubble,drc_cli,zone_filler.fill_waves,0.0,0.0
+t4pre,hubble,drc_cli,zone_filler.islands_map,0.3,0.3
+t4pre,hubble,drc_cli,zone_filler.fill,3.0,9.3
+t4pre,hubble,drc_cli,drc.cache_generator,4.6,6.4
+t4pre,hubble,drc_cli,drc.provider.annular_width,0.4,0.4
+t4pre,hubble,drc_cli,drc.provider.disallow,0.7,3.7
+t4pre,hubble,drc_cli,drc.provider.creepage,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.connectivity,0.5,0.5
+t4pre,hubble,drc_cli,drc.provider.copper width,2.3,8.0
+t4pre,hubble,drc_cli,drc.provider.clearance,5.0,36.2
+t4pre,hubble,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.courtyard_clearance,25.3,25.3
+t4pre,hubble,drc_cli,drc.provider.edge_clearance,2.0,5.9
+t4pre,hubble,drc_cli,drc.provider.footprint checks,0.9,0.9
+t4pre,hubble,drc_cli,drc.provider.hole_to_hole_clearance,0.2,0.2
+t4pre,hubble,drc_cli,drc.provider.hole_size,0.7,0.7
+t4pre,hubble,drc_cli,drc.provider.library_parity,4.8,4.8
+t4pre,hubble,drc_cli,drc.provider.line_width,0.1,0.1
+t4pre,hubble,drc_cli,drc.provider.schematic_parity,1.3,1.3
+t4pre,hubble,drc_cli,drc.provider.miscellaneous,1.1,1.1
+t4pre,hubble,drc_cli,drc.provider.net chain tuning profiles,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.text_dimensions,0.2,0.2
+t4pre,hubble,drc_cli,drc.provider.track angle,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.width,0.5,0.5
+t4pre,hubble,drc_cli,drc.provider.segment_length,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.board_structure,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.zone connections,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.diameter,0.5,0.5
+t4pre,hubble,drc_cli,drc.provider.microvia_stack,0.1,0.1
+t4pre,hubble,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,hubble,drc_cli,drc.provider.solder_mask_issues,6.7,7.3
+t4pre,hubble,drc_cli,drc.provider.silk_clearance,9.8,34.2
+t4pre,hubble,drc_cli,drc.provider.length,1.5,2.7
+t4pre,hubble,drc_cli,drc.provider.diff_pair_coupling,0.2,0.2
+t4pre,hubble,drc_cli,drc.provider.sliver checker,4.3,7.7
+t4pre,hubble,drc_cli,drc.provider.text_mirroring,0.3,0.3
+t4pre,hubble,drc_cli,drc.total,74.7,150.0
+t4pre,hubble,drc_engine,drc.cache_generator,6.0,9.6
+t4pre,hubble,drc_engine,drc.provider.annular_width,0.4,0.4
+t4pre,hubble,drc_engine,drc.provider.disallow,37.1,58.0
+t4pre,hubble,drc_engine,drc.provider.creepage,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.connectivity,0.9,0.9
+t4pre,hubble,drc_engine,drc.provider.copper width,3.4,17.2
+t4pre,hubble,drc_engine,drc.provider.clearance,4.6,88.3
+t4pre,hubble,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.courtyard_clearance,23.9,23.9
+t4pre,hubble,drc_engine,drc.provider.edge_clearance,3.3,25.7
+t4pre,hubble,drc_engine,drc.provider.footprint checks,1.4,1.4
+t4pre,hubble,drc_engine,drc.provider.hole_to_hole_clearance,0.2,0.2
+t4pre,hubble,drc_engine,drc.provider.hole_size,0.7,0.7
+t4pre,hubble,drc_engine,drc.provider.library_parity,4.2,4.2
+t4pre,hubble,drc_engine,drc.provider.line_width,0.1,0.1
+t4pre,hubble,drc_engine,drc.provider.schematic_parity,1.1,1.1
+t4pre,hubble,drc_engine,drc.provider.miscellaneous,1.0,1.0
+t4pre,hubble,drc_engine,drc.provider.net chain tuning profiles,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.text_dimensions,0.2,0.2
+t4pre,hubble,drc_engine,drc.provider.track angle,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.width,0.5,0.5
+t4pre,hubble,drc_engine,drc.provider.segment_length,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.board_structure,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.zone connections,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.diameter,0.5,0.5
+t4pre,hubble,drc_engine,drc.provider.microvia_stack,0.1,0.1
+t4pre,hubble,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,hubble,drc_engine,drc.provider.solder_mask_issues,8.0,9.3
+t4pre,hubble,drc_engine,drc.provider.silk_clearance,8.6,44.5
+t4pre,hubble,drc_engine,drc.provider.length,1.2,2.1
+t4pre,hubble,drc_engine,drc.provider.diff_pair_coupling,0.7,1.1
+t4pre,hubble,drc_engine,drc.provider.sliver checker,5.4,9.6
+t4pre,hubble,drc_engine,drc.provider.text_mirroring,0.3,0.3
+t4pre,hubble,drc_engine,drc.total,1072.0,302.1
+t4pre,jetson,drc_cli,zone_filler.fill_waves,253.7,1840.0
+t4pre,jetson,drc_cli,zone_filler.islands_map,26.1,118.1
+t4pre,jetson,drc_cli,zone_filler.fill,457.3,2324.0
+t4pre,jetson,drc_cli,drc.cache_generator,310.2,674.6
+t4pre,jetson,drc_cli,drc.provider.annular_width,9.3,9.3
+t4pre,jetson,drc_cli,drc.provider.disallow,86.5,462.5
+t4pre,jetson,drc_cli,drc.provider.creepage,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.connectivity,23.3,23.3
+t4pre,jetson,drc_cli,drc.provider.copper width,128.7,630.8
+t4pre,jetson,drc_cli,drc.provider.clearance,107.0,779.4
+t4pre,jetson,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.courtyard_clearance,73.6,73.6
+t4pre,jetson,drc_cli,drc.provider.edge_clearance,131.2,201.9
+t4pre,jetson,drc_cli,drc.provider.footprint checks,7.4,7.4
+t4pre,jetson,drc_cli,drc.provider.hole_to_hole_clearance,24.3,24.3
+t4pre,jetson,drc_cli,drc.provider.hole_size,4.1,4.1
+t4pre,jetson,drc_cli,drc.provider.library_parity,3.8,3.8
+t4pre,jetson,drc_cli,drc.provider.line_width,34.4,34.3
+t4pre,jetson,drc_cli,drc.provider.schematic_parity,21.7,21.7
+t4pre,jetson,drc_cli,drc.provider.miscellaneous,126.1,125.3
+t4pre,jetson,drc_cli,drc.provider.net chain tuning profiles,0.2,0.2
+t4pre,jetson,drc_cli,drc.provider.text_dimensions,26.8,26.8
+t4pre,jetson,drc_cli,drc.provider.track angle,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.width,27.1,27.1
+t4pre,jetson,drc_cli,drc.provider.segment_length,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.board_structure,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.zone connections,24.2,166.0
+t4pre,jetson,drc_cli,drc.provider.diameter,4.5,4.5
+t4pre,jetson,drc_cli,drc.provider.microvia_stack,0.6,0.6
+t4pre,jetson,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,jetson,drc_cli,drc.provider.solder_mask_issues,129.9,165.8
+t4pre,jetson,drc_cli,drc.provider.silk_clearance,356.1,552.7
+t4pre,jetson,drc_cli,drc.provider.length,31.7,56.5
+t4pre,jetson,drc_cli,drc.provider.diff_pair_coupling,40.8,40.8
+t4pre,jetson,drc_cli,drc.provider.sliver checker,176.1,638.7
+t4pre,jetson,drc_cli,drc.provider.text_mirroring,22.9,23.0
+t4pre,jetson,drc_cli,drc.total,1940.5,4787.1
+t4pre,jetson,drc_engine,drc.cache_generator,225.7,668.4
+t4pre,jetson,drc_engine,drc.provider.annular_width,4.4,4.4
+t4pre,jetson,drc_engine,drc.provider.disallow,193.7,4495.2
+t4pre,jetson,drc_engine,drc.provider.creepage,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.connectivity,16.5,16.5
+t4pre,jetson,drc_engine,drc.provider.copper width,132.9,815.3
+t4pre,jetson,drc_engine,drc.provider.clearance,151.7,3963.6
+t4pre,jetson,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.courtyard_clearance,73.6,73.6
+t4pre,jetson,drc_engine,drc.provider.edge_clearance,159.7,630.8
+t4pre,jetson,drc_engine,drc.provider.footprint checks,9.4,9.4
+t4pre,jetson,drc_engine,drc.provider.hole_to_hole_clearance,39.8,39.8
+t4pre,jetson,drc_engine,drc.provider.hole_size,4.0,4.0
+t4pre,jetson,drc_engine,drc.provider.library_parity,4.1,4.1
+t4pre,jetson,drc_engine,drc.provider.line_width,36.2,36.2
+t4pre,jetson,drc_engine,drc.provider.schematic_parity,18.8,18.8
+t4pre,jetson,drc_engine,drc.provider.miscellaneous,125.9,125.9
+t4pre,jetson,drc_engine,drc.provider.net chain tuning profiles,0.2,0.2
+t4pre,jetson,drc_engine,drc.provider.text_dimensions,41.7,41.7
+t4pre,jetson,drc_engine,drc.provider.track angle,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.width,26.3,26.3
+t4pre,jetson,drc_engine,drc.provider.segment_length,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.board_structure,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.zone connections,52.9,1468.1
+t4pre,jetson,drc_engine,drc.provider.diameter,4.3,4.3
+t4pre,jetson,drc_engine,drc.provider.microvia_stack,0.5,0.5
+t4pre,jetson,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,jetson,drc_engine,drc.provider.solder_mask_issues,153.3,396.3
+t4pre,jetson,drc_engine,drc.provider.silk_clearance,492.5,736.9
+t4pre,jetson,drc_engine,drc.provider.length,49.9,75.7
+t4pre,jetson,drc_engine,drc.provider.diff_pair_coupling,54.9,54.9
+t4pre,jetson,drc_engine,drc.provider.sliver checker,179.1,771.2
+t4pre,jetson,drc_engine,drc.provider.text_mirroring,85.4,85.4
+t4pre,jetson,drc_engine,drc.total,2340.9,14571.8
+t4pre,miner,drc_cli,zone_filler.fill_waves,52.6,352.6
+t4pre,miner,drc_cli,zone_filler.islands_map,7.5,34.1
+t4pre,miner,drc_cli,zone_filler.fill,98.5,520.0
+t4pre,miner,drc_cli,drc.cache_generator,26.2,85.9
+t4pre,miner,drc_cli,drc.provider.annular_width,0.3,0.3
+t4pre,miner,drc_cli,drc.provider.disallow,3.0,14.4
+t4pre,miner,drc_cli,drc.provider.creepage,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.connectivity,0.7,0.7
+t4pre,miner,drc_cli,drc.provider.copper width,21.5,94.9
+t4pre,miner,drc_cli,drc.provider.clearance,15.2,89.8
+t4pre,miner,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.courtyard_clearance,3.5,3.5
+t4pre,miner,drc_cli,drc.provider.edge_clearance,34.2,46.3
+t4pre,miner,drc_cli,drc.provider.footprint checks,0.7,0.7
+t4pre,miner,drc_cli,drc.provider.hole_to_hole_clearance,0.8,0.8
+t4pre,miner,drc_cli,drc.provider.hole_size,0.7,0.7
+t4pre,miner,drc_cli,drc.provider.library_parity,6.2,6.2
+t4pre,miner,drc_cli,drc.provider.line_width,0.8,0.8
+t4pre,miner,drc_cli,drc.provider.schematic_parity,1.9,1.9
+t4pre,miner,drc_cli,drc.provider.miscellaneous,2.0,2.0
+t4pre,miner,drc_cli,drc.provider.net chain tuning profiles,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.text_dimensions,0.3,0.3
+t4pre,miner,drc_cli,drc.provider.track angle,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.width,0.6,0.6
+t4pre,miner,drc_cli,drc.provider.segment_length,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.board_structure,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.zone connections,1.4,9.9
+t4pre,miner,drc_cli,drc.provider.diameter,0.6,0.6
+t4pre,miner,drc_cli,drc.provider.microvia_stack,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,miner,drc_cli,drc.provider.solder_mask_issues,10.1,16.1
+t4pre,miner,drc_cli,drc.provider.silk_clearance,32.4,70.3
+t4pre,miner,drc_cli,drc.provider.length,1.4,3.2
+t4pre,miner,drc_cli,drc.provider.diff_pair_coupling,0.6,1.1
+t4pre,miner,drc_cli,drc.provider.sliver checker,24.7,70.4
+t4pre,miner,drc_cli,drc.provider.text_mirroring,0.8,0.8
+t4pre,miner,drc_cli,drc.total,191.9,523.3
+t4pre,miner,drc_engine,drc.cache_generator,29.8,123.6
+t4pre,miner,drc_engine,drc.provider.annular_width,0.3,0.3
+t4pre,miner,drc_engine,drc.provider.disallow,38.3,73.8
+t4pre,miner,drc_engine,drc.provider.creepage,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.connectivity,1.1,1.1
+t4pre,miner,drc_engine,drc.provider.copper width,18.3,110.2
+t4pre,miner,drc_engine,drc.provider.clearance,11.4,165.7
+t4pre,miner,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.courtyard_clearance,3.5,3.5
+t4pre,miner,drc_engine,drc.provider.edge_clearance,15.2,89.0
+t4pre,miner,drc_engine,drc.provider.footprint checks,0.9,0.9
+t4pre,miner,drc_engine,drc.provider.hole_to_hole_clearance,0.5,0.5
+t4pre,miner,drc_engine,drc.provider.hole_size,0.7,0.7
+t4pre,miner,drc_engine,drc.provider.library_parity,6.3,6.3
+t4pre,miner,drc_engine,drc.provider.line_width,0.8,0.8
+t4pre,miner,drc_engine,drc.provider.schematic_parity,1.1,1.1
+t4pre,miner,drc_engine,drc.provider.miscellaneous,1.6,1.6
+t4pre,miner,drc_engine,drc.provider.net chain tuning profiles,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.text_dimensions,0.3,0.3
+t4pre,miner,drc_engine,drc.provider.track angle,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.width,0.6,0.6
+t4pre,miner,drc_engine,drc.provider.segment_length,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.board_structure,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.zone connections,1.3,26.7
+t4pre,miner,drc_engine,drc.provider.diameter,0.5,0.5
+t4pre,miner,drc_engine,drc.provider.microvia_stack,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4pre,miner,drc_engine,drc.provider.solder_mask_issues,10.5,29.0
+t4pre,miner,drc_engine,drc.provider.silk_clearance,34.4,73.4
+t4pre,miner,drc_engine,drc.provider.length,1.6,3.1
+t4pre,miner,drc_engine,drc.provider.diff_pair_coupling,0.8,1.4
+t4pre,miner,drc_engine,drc.provider.sliver checker,27.2,80.5
+t4pre,miner,drc_engine,drc.provider.text_mirroring,1.6,1.6
+t4pre,miner,drc_engine,drc.total,210.1,798.2
+t4final,hubble,drc_cli,zone_filler.fill_waves,0.0,0.0
+t4final,hubble,drc_cli,zone_filler.islands_map,0.3,0.3
+t4final,hubble,drc_cli,zone_filler.fill,3.4,9.4
+t4final,hubble,drc_cli,drc.cache_generator,5.3,7.0
+t4final,hubble,drc_cli,drc.provider.annular_width,0.4,0.4
+t4final,hubble,drc_cli,drc.provider.disallow,0.5,2.5
+t4final,hubble,drc_cli,drc.provider.creepage,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.connectivity,0.6,0.6
+t4final,hubble,drc_cli,drc.provider.copper width,2.6,10.0
+t4final,hubble,drc_cli,drc.provider.clearance,5.4,39.2
+t4final,hubble,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.courtyard_clearance,25.1,25.1
+t4final,hubble,drc_cli,drc.provider.edge_clearance,2.6,7.8
+t4final,hubble,drc_cli,drc.provider.footprint checks,0.9,0.9
+t4final,hubble,drc_cli,drc.provider.hole_to_hole_clearance,0.2,0.2
+t4final,hubble,drc_cli,drc.provider.hole_size,0.7,0.7
+t4final,hubble,drc_cli,drc.provider.library_parity,4.5,4.5
+t4final,hubble,drc_cli,drc.provider.line_width,0.2,0.2
+t4final,hubble,drc_cli,drc.provider.schematic_parity,1.3,1.3
+t4final,hubble,drc_cli,drc.provider.miscellaneous,1.3,1.3
+t4final,hubble,drc_cli,drc.provider.net chain tuning profiles,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.text_dimensions,0.2,0.2
+t4final,hubble,drc_cli,drc.provider.track angle,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.width,0.6,0.6
+t4final,hubble,drc_cli,drc.provider.segment_length,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.board_structure,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.zone connections,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.diameter,0.5,0.5
+t4final,hubble,drc_cli,drc.provider.microvia_stack,0.1,0.1
+t4final,hubble,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,hubble,drc_cli,drc.provider.solder_mask_issues,8.1,9.0
+t4final,hubble,drc_cli,drc.provider.silk_clearance,10.3,41.5
+t4final,hubble,drc_cli,drc.provider.length,1.1,2.0
+t4final,hubble,drc_cli,drc.provider.diff_pair_coupling,0.3,0.6
+t4final,hubble,drc_cli,drc.provider.sliver checker,5.2,9.1
+t4final,hubble,drc_cli,drc.provider.text_mirroring,0.3,0.3
+t4final,hubble,drc_cli,drc.total,79.3,166.5
+t4final,hubble,drc_engine,drc.cache_generator,6.9,10.3
+t4final,hubble,drc_engine,drc.provider.annular_width,0.5,0.5
+t4final,hubble,drc_engine,drc.provider.disallow,39.1,42.7
+t4final,hubble,drc_engine,drc.provider.creepage,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.connectivity,0.9,0.9
+t4final,hubble,drc_engine,drc.provider.copper width,3.2,14.8
+t4final,hubble,drc_engine,drc.provider.clearance,3.6,52.5
+t4final,hubble,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.courtyard_clearance,25.8,25.8
+t4final,hubble,drc_engine,drc.provider.edge_clearance,3.1,19.7
+t4final,hubble,drc_engine,drc.provider.footprint checks,2.3,2.3
+t4final,hubble,drc_engine,drc.provider.hole_to_hole_clearance,0.3,0.4
+t4final,hubble,drc_engine,drc.provider.hole_size,1.2,1.2
+t4final,hubble,drc_engine,drc.provider.library_parity,5.5,5.5
+t4final,hubble,drc_engine,drc.provider.line_width,0.2,0.2
+t4final,hubble,drc_engine,drc.provider.schematic_parity,1.2,1.2
+t4final,hubble,drc_engine,drc.provider.miscellaneous,1.1,1.1
+t4final,hubble,drc_engine,drc.provider.net chain tuning profiles,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.text_dimensions,0.2,0.2
+t4final,hubble,drc_engine,drc.provider.track angle,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.width,0.6,0.6
+t4final,hubble,drc_engine,drc.provider.segment_length,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.board_structure,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.zone connections,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.diameter,0.5,0.5
+t4final,hubble,drc_engine,drc.provider.microvia_stack,0.1,0.1
+t4final,hubble,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,hubble,drc_engine,drc.provider.solder_mask_issues,8.8,10.3
+t4final,hubble,drc_engine,drc.provider.silk_clearance,9.2,46.6
+t4final,hubble,drc_engine,drc.provider.length,0.9,1.7
+t4final,hubble,drc_engine,drc.provider.diff_pair_coupling,0.4,0.7
+t4final,hubble,drc_engine,drc.provider.sliver checker,5.5,9.1
+t4final,hubble,drc_engine,drc.provider.text_mirroring,0.3,0.3
+t4final,hubble,drc_engine,drc.total,122.5,250.4
+t4final,jetson,drc_cli,zone_filler.fill_waves,222.1,1578.4
+t4final,jetson,drc_cli,zone_filler.islands_map,30.0,125.9
+t4final,jetson,drc_cli,zone_filler.fill,419.3,2047.0
+t4final,jetson,drc_cli,drc.cache_generator,246.3,530.4
+t4final,jetson,drc_cli,drc.provider.annular_width,4.1,4.1
+t4final,jetson,drc_cli,drc.provider.disallow,37.5,205.1
+t4final,jetson,drc_cli,drc.provider.creepage,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.connectivity,20.8,20.8
+t4final,jetson,drc_cli,drc.provider.copper width,134.5,674.9
+t4final,jetson,drc_cli,drc.provider.clearance,107.9,782.8
+t4final,jetson,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.courtyard_clearance,76.1,76.1
+t4final,jetson,drc_cli,drc.provider.edge_clearance,133.6,205.9
+t4final,jetson,drc_cli,drc.provider.footprint checks,8.3,8.3
+t4final,jetson,drc_cli,drc.provider.hole_to_hole_clearance,7.7,7.7
+t4final,jetson,drc_cli,drc.provider.hole_size,4.5,4.5
+t4final,jetson,drc_cli,drc.provider.library_parity,4.7,4.7
+t4final,jetson,drc_cli,drc.provider.line_width,34.0,34.0
+t4final,jetson,drc_cli,drc.provider.schematic_parity,20.3,20.3
+t4final,jetson,drc_cli,drc.provider.miscellaneous,92.1,92.1
+t4final,jetson,drc_cli,drc.provider.net chain tuning profiles,0.2,0.2
+t4final,jetson,drc_cli,drc.provider.text_dimensions,28.1,28.1
+t4final,jetson,drc_cli,drc.provider.track angle,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.width,28.2,28.2
+t4final,jetson,drc_cli,drc.provider.segment_length,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.board_structure,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.zone connections,1.6,8.9
+t4final,jetson,drc_cli,drc.provider.diameter,4.4,4.4
+t4final,jetson,drc_cli,drc.provider.microvia_stack,0.5,0.5
+t4final,jetson,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,jetson,drc_cli,drc.provider.solder_mask_issues,142.4,193.1
+t4final,jetson,drc_cli,drc.provider.silk_clearance,390.7,610.3
+t4final,jetson,drc_cli,drc.provider.length,14.3,26.9
+t4final,jetson,drc_cli,drc.provider.diff_pair_coupling,51.6,78.2
+t4final,jetson,drc_cli,drc.provider.sliver checker,174.6,639.1
+t4final,jetson,drc_cli,drc.provider.text_mirroring,27.0,26.9
+t4final,jetson,drc_cli,drc.total,1799.1,4320.7
+t4final,jetson,drc_engine,drc.cache_generator,210.5,642.6
+t4final,jetson,drc_engine,drc.provider.annular_width,4.5,4.5
+t4final,jetson,drc_engine,drc.provider.disallow,26.3,291.1
+t4final,jetson,drc_engine,drc.provider.creepage,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.connectivity,14.7,14.7
+t4final,jetson,drc_engine,drc.provider.copper width,134.0,865.8
+t4final,jetson,drc_engine,drc.provider.clearance,54.2,1134.1
+t4final,jetson,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.courtyard_clearance,76.0,76.0
+t4final,jetson,drc_engine,drc.provider.edge_clearance,141.1,263.2
+t4final,jetson,drc_engine,drc.provider.footprint checks,9.8,9.8
+t4final,jetson,drc_engine,drc.provider.hole_to_hole_clearance,5.8,5.8
+t4final,jetson,drc_engine,drc.provider.hole_size,3.6,3.6
+t4final,jetson,drc_engine,drc.provider.library_parity,4.5,4.4
+t4final,jetson,drc_engine,drc.provider.line_width,27.1,27.1
+t4final,jetson,drc_engine,drc.provider.schematic_parity,19.4,19.4
+t4final,jetson,drc_engine,drc.provider.miscellaneous,103.0,103.0
+t4final,jetson,drc_engine,drc.provider.net chain tuning profiles,0.2,0.2
+t4final,jetson,drc_engine,drc.provider.text_dimensions,28.8,28.8
+t4final,jetson,drc_engine,drc.provider.track angle,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.width,27.4,27.4
+t4final,jetson,drc_engine,drc.provider.segment_length,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.board_structure,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.zone connections,1.0,18.1
+t4final,jetson,drc_engine,drc.provider.diameter,5.1,5.1
+t4final,jetson,drc_engine,drc.provider.microvia_stack,0.8,0.8
+t4final,jetson,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,jetson,drc_engine,drc.provider.solder_mask_issues,135.7,363.1
+t4final,jetson,drc_engine,drc.provider.silk_clearance,432.1,651.0
+t4final,jetson,drc_engine,drc.provider.length,16.8,31.9
+t4final,jetson,drc_engine,drc.provider.diff_pair_coupling,50.5,68.1
+t4final,jetson,drc_engine,drc.provider.sliver checker,174.0,767.8
+t4final,jetson,drc_engine,drc.provider.text_mirroring,46.3,46.3
+t4final,jetson,drc_engine,drc.total,1756.1,5476.6
+t4final,miner,drc_cli,zone_filler.fill_waves,62.3,418.9
+t4final,miner,drc_cli,zone_filler.islands_map,7.6,34.3
+t4final,miner,drc_cli,zone_filler.fill,113.9,604.8
+t4final,miner,drc_cli,drc.cache_generator,28.2,94.3
+t4final,miner,drc_cli,drc.provider.annular_width,0.3,0.3
+t4final,miner,drc_cli,drc.provider.disallow,2.9,9.4
+t4final,miner,drc_cli,drc.provider.creepage,0.0,0.0
+t4final,miner,drc_cli,drc.provider.connectivity,0.7,0.7
+t4final,miner,drc_cli,drc.provider.copper width,18.9,98.9
+t4final,miner,drc_cli,drc.provider.clearance,17.1,92.3
+t4final,miner,drc_cli,drc.provider.physical_clearance,0.0,0.0
+t4final,miner,drc_cli,drc.provider.courtyard_clearance,4.2,4.2
+t4final,miner,drc_cli,drc.provider.edge_clearance,36.2,45.0
+t4final,miner,drc_cli,drc.provider.footprint checks,0.7,0.7
+t4final,miner,drc_cli,drc.provider.hole_to_hole_clearance,0.6,0.6
+t4final,miner,drc_cli,drc.provider.hole_size,0.7,0.7
+t4final,miner,drc_cli,drc.provider.library_parity,7.4,7.4
+t4final,miner,drc_cli,drc.provider.line_width,1.1,1.1
+t4final,miner,drc_cli,drc.provider.schematic_parity,2.5,2.5
+t4final,miner,drc_cli,drc.provider.miscellaneous,2.4,2.4
+t4final,miner,drc_cli,drc.provider.net chain tuning profiles,0.0,0.0
+t4final,miner,drc_cli,drc.provider.text_dimensions,0.3,0.3
+t4final,miner,drc_cli,drc.provider.track angle,0.0,0.0
+t4final,miner,drc_cli,drc.provider.width,0.6,0.6
+t4final,miner,drc_cli,drc.provider.segment_length,0.0,0.0
+t4final,miner,drc_cli,drc.provider.board_structure,0.0,0.0
+t4final,miner,drc_cli,drc.provider.zone connections,0.3,0.9
+t4final,miner,drc_cli,drc.provider.diameter,0.6,0.6
+t4final,miner,drc_cli,drc.provider.microvia_stack,0.0,0.0
+t4final,miner,drc_cli,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,miner,drc_cli,drc.provider.solder_mask_issues,10.6,16.3
+t4final,miner,drc_cli,drc.provider.silk_clearance,30.9,67.6
+t4final,miner,drc_cli,drc.provider.length,1.6,2.5
+t4final,miner,drc_cli,drc.provider.diff_pair_coupling,0.8,2.0
+t4final,miner,drc_cli,drc.provider.sliver checker,26.9,86.1
+t4final,miner,drc_cli,drc.provider.text_mirroring,0.8,0.8
+t4final,miner,drc_cli,drc.total,198.7,540.2
+t4final,miner,drc_engine,drc.cache_generator,33.2,132.0
+t4final,miner,drc_engine,drc.provider.annular_width,0.3,0.3
+t4final,miner,drc_engine,drc.provider.disallow,42.7,56.9
+t4final,miner,drc_engine,drc.provider.creepage,0.0,0.0
+t4final,miner,drc_engine,drc.provider.connectivity,1.2,1.2
+t4final,miner,drc_engine,drc.provider.copper width,26.6,128.9
+t4final,miner,drc_engine,drc.provider.clearance,11.9,122.2
+t4final,miner,drc_engine,drc.provider.physical_clearance,0.0,0.0
+t4final,miner,drc_engine,drc.provider.courtyard_clearance,3.7,3.7
+t4final,miner,drc_engine,drc.provider.edge_clearance,16.4,66.8
+t4final,miner,drc_engine,drc.provider.footprint checks,0.9,0.9
+t4final,miner,drc_engine,drc.provider.hole_to_hole_clearance,0.5,0.5
+t4final,miner,drc_engine,drc.provider.hole_size,0.7,0.7
+t4final,miner,drc_engine,drc.provider.library_parity,6.4,6.4
+t4final,miner,drc_engine,drc.provider.line_width,0.8,0.8
+t4final,miner,drc_engine,drc.provider.schematic_parity,1.2,1.2
+t4final,miner,drc_engine,drc.provider.miscellaneous,1.5,1.5
+t4final,miner,drc_engine,drc.provider.net chain tuning profiles,0.0,0.0
+t4final,miner,drc_engine,drc.provider.text_dimensions,0.2,0.2
+t4final,miner,drc_engine,drc.provider.track angle,0.0,0.0
+t4final,miner,drc_engine,drc.provider.width,0.6,0.6
+t4final,miner,drc_engine,drc.provider.segment_length,0.0,0.0
+t4final,miner,drc_engine,drc.provider.board_structure,0.0,0.0
+t4final,miner,drc_engine,drc.provider.zone connections,0.3,1.4
+t4final,miner,drc_engine,drc.provider.diameter,0.6,0.6
+t4final,miner,drc_engine,drc.provider.microvia_stack,0.0,0.0
+t4final,miner,drc_engine,drc.provider.via_stitch_overlap,0.0,0.0
+t4final,miner,drc_engine,drc.provider.solder_mask_issues,10.3,26.1
+t4final,miner,drc_engine,drc.provider.silk_clearance,37.4,76.4
+t4final,miner,drc_engine,drc.provider.length,1.6,2.5
+t4final,miner,drc_engine,drc.provider.diff_pair_coupling,0.8,1.9
+t4final,miner,drc_engine,drc.provider.sliver checker,26.8,80.7
+t4final,miner,drc_engine,drc.provider.text_mirroring,0.7,0.7
+t4final,miner,drc_engine,drc.total,228.5,717.1

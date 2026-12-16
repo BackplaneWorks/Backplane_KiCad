@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <boost/container/small_vector.hpp>
 #include <limits>
 #include <optional>
 #include <core/typeinfo.h>
@@ -289,6 +290,34 @@ void LINE::restoreUntouchedArcs( SHAPE_LINE_CHAIN& aPath, const SHAPE_LINE_CHAIN
 }
 
 
+// Both walk directions and successive obstacles often see exactly the
+// same path. SelfIntersecting reads only the vertices and closed flag.
+static std::optional<SHAPE_LINE_CHAIN::INTERSECTION> firstContact( const SHAPE_LINE_CHAIN& aPath )
+{
+    if( aPath.IsClosed() || aPath.PointCount() < 16 || aPath.PointCount() > 1024 )
+        return aPath.SelfIntersecting();
+
+    struct ENTRY
+    {
+        std::vector<VECTOR2I>                         points;
+        std::optional<SHAPE_LINE_CHAIN::INTERSECTION> hit;
+    };
+
+    static thread_local ENTRY entries[16];
+    const auto& points = aPath.CPoints();
+    ENTRY& entry = entries[points.size() % 16];
+
+    if( entry.points != points )
+    {
+        auto hit = aPath.SelfIntersecting();
+        entry.points = points;
+        entry.hit = hit;
+    }
+
+    return entry.hit;
+}
+
+
 bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPath, bool aCw ) const
 {
     const SHAPE_LINE_CHAIN& line( CLine() );
@@ -322,7 +351,7 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
         // position
         VECTOR2I pos;
         // list of neighboring vertices
-        std::vector<VERTEX*> neighbours;
+        boost::container::small_vector<VERTEX*, 3> neighbours;
         // index of this vertex in path (pnew)
         int indexp = -1;
         // index of this vertex in the hull (hnew)
@@ -338,21 +367,23 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     SHAPE_LINE_CHAIN pnew( CLine() ), hnew( aObstacle );
 
     std::vector<VERTEX> vts;
+    boost::container::small_vector<VERTEX*, 24> nearVertices;
 
-    auto findVertex =
-            [&]( const VECTOR2I& pos ) -> VERTEX*
-            {
-                for( VERTEX& v : vts )
-                {
-                    if( v.pos == pos )
-                        return &v;
-                }
+    // A matching hull vertex must lie inside the final hull bounds.
+    // Retain insertion order to preserve the first match at duplicates.
+    auto findVertex = [&]( const VECTOR2I& pos ) -> VERTEX*
+    {
+        for( VERTEX* v : nearVertices )
+        {
+            if( v->pos == pos )
+                return v;
+        }
 
-                return nullptr;
-            };
+        return nullptr;
+    };
 
     // corner case for loopy tracks: insert the end loop point back into the hull
-    if( const std::optional<SHAPE_LINE_CHAIN::INTERSECTION> isect = pnew.SelfIntersecting() )
+    if( const std::optional<SHAPE_LINE_CHAIN::INTERSECTION> isect = firstContact( pnew ) )
     {
         if( isect->p != pnew.CLastPoint() )
             pnew.Split( isect->p );
@@ -368,18 +399,27 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
             hnew.Split(ip.p);
     }
 
+    // Splitting near a hull edge can move its bounds. Extend the rejection
+    // box after every split, leaving all near-edge decisions to PointOnEdge.
+    BOX2I hullBounds = hnew.BBox();
+    hullBounds.Inflate( 2 );
+
     for( int i = 0; i < pnew.PointCount(); i++ )
     {
         const VECTOR2I& p = pnew.CPoint( i );
-        bool            onEdge = hnew.PointOnEdge( p );
+        bool            onEdge = hullBounds.Contains( p ) && hnew.PointOnEdge( p );
 
         if ( !onEdge )
             continue;
 
         int idx = hnew.Find( p );
 
-        if(idx < 0 )
+        if( idx < 0 )
+        {
             hnew.Split( p );
+            hullBounds = hnew.BBox();
+            hullBounds.Inflate( 2 );
+        }
     }
 
     #ifdef TOM_EXTRA_DEBUG
@@ -394,14 +434,15 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     if ( !aCw )
         hnew = hnew.Reverse();
 
-    vts.reserve( 2 * ( hnew.PointCount() + pnew.PointCount() ) );
+    vts.reserve( hnew.PointCount() + pnew.PointCount() );
 
     // create a graph of hull/path vertices and classify them (inside/on edge/outside the hull)
     for( int i = 0; i < pnew.PointCount(); i++ )
     {
         const VECTOR2I& p = pnew.CPoint(i);
-        bool            onEdge = hnew.PointOnEdge( p );
-        bool            inside = hnew.PointInside( p );
+        bool            nearHull = hullBounds.Contains( p );
+        bool            onEdge = nearHull && hnew.PointOnEdge( p );
+        bool            inside = nearHull && hnew.PointInside( p );
 
         #ifdef TOM_EXTRA_DEBUG
         printf("pnew %d inside %d onedge %d\n", i, !!inside, !!onEdge );
@@ -414,6 +455,9 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
         v.pos = p;
         v.type = inside && !onEdge ? INSIDE : onEdge ? ON_EDGE : OUTSIDE;
         vts.push_back( v );
+
+        if( nearHull )
+            nearVertices.push_back( &vts.back() );
     }
 
     #ifdef TOM_EXTRA_DEBUG
@@ -432,6 +476,11 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     {
         vts[i].neighbours.push_back( &vts[ i-1 ] );
     }
+
+    // Remember the first matching vertex for each hull point. The reserve above
+    // keeps these pointers stable while the remaining vertices are appended.
+    boost::container::small_vector<VERTEX*, 16> hullVertices;
+    hullVertices.reserve( hnew.PointCount() );
 
     // insert hull vertices into the graph
     for( int i = 0; i < hnew.PointCount(); i++ )
@@ -454,14 +503,18 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
             v.indexh = i;
             v.isHull = true;
             vts.push_back( v );
+            vn = &vts.back();
+            nearVertices.push_back( vn );
         }
+
+        hullVertices.push_back( vn );
     }
 
     // go around the hull and fix up the neighbour link lists
     for( int i = 0; i < hnew.PointCount(); i++ )
     {
-        VERTEX* vc = findVertex( hnew.CPoint( i ) );
-        VERTEX* vnext = findVertex( hnew.CPoint( i+1 ) );
+        VERTEX* vc = hullVertices[i];
+        VERTEX* vnext = hullVertices[i + 1 == hnew.PointCount() ? 0 : i + 1];
 
         if( vc && vnext )
             vc->neighbours.push_back( vnext );
@@ -489,6 +542,7 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     VERTEX*          v = &vts[0];
     VERTEX*          v_prev = nullptr;
     SHAPE_LINE_CHAIN out;
+    out.ReservePoints( pnew.PointCount() + hnew.PointCount() );
 
     int iterLimit = 1000;
 
@@ -519,7 +573,6 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
         {
             // current vertex is outside? first look for any vertex further down the path
             // that is not inside the hull
-            out.Append( v->pos );
             VERTEX* v_next_fallback = nullptr;
 
             for( VERTEX* vn : v->neighbours )
@@ -651,9 +704,8 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     if( appendV )
         out.Append( v->pos );
 
-    // Vertices outside the hull are emitted twice; the duplicates have to go before the point
-    // runs can be matched against the original
-    out.Simplify2( false );
+    // Append already suppresses consecutive duplicates. There are no arcs
+    // in the emitted chain until the untouched runs are restored below.
     restoreUntouchedArcs( out, pnew );
 
     aPath = std::move( out );

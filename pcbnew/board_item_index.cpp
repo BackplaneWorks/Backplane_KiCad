@@ -25,6 +25,7 @@
 
 #include <board.h>
 #include <board_item.h>
+#include <footprint.h>
 
 
 BOARD_ITEM* BOARD_ITEM_INDEX::Find( const KIID& aId )
@@ -187,6 +188,21 @@ void BOARD_ITEM_INDEX::BindSubtree( BOARD_ITEM& aItem )
 
 void BOARD_ITEM_INDEX::BindChildren( const BOARD_ITEM& aParent )
 {
+    if( aParent.Type() == PCB_FOOTPRINT_T && !m_owner.IsFootprintHolder() )
+    {
+        const auto& fp = static_cast<const FOOTPRINT&>( aParent );
+        size_t count = fp.GraphicalItems().size() + fp.Pads().size();
+
+        // A single footprint can add thousands of IDs. Grow geometrically
+        // so that successive large footprints do not trigger a rehash each.
+        if( count >= 512 && m_itemsById.size() + count > m_itemsById.bucket_count() )
+        {
+            size_t capacity = std::max( m_itemsById.size() + count, 2 * m_itemsById.bucket_count() );
+            m_itemsById.reserve( capacity );
+            m_idsByItem.reserve( capacity );
+        }
+    }
+
     aParent.RunOnChildren(
             [this]( BOARD_ITEM* aChild )
             {

@@ -70,6 +70,15 @@ void RAY::Init( const SFVEC3F& o, const SFVEC3F& d )
     c_zx = m_Origin.x - ibyk * m_Origin.z;
     c_zy = m_Origin.y - jbyk * m_Origin.z;
 
+    // The eight non-parallel octants are encoded by three sign bits.
+    // Retain the explicit cases below for parallel and unordered directions.
+    if( ( std::abs( d.x ) > 0 ) & ( std::abs( d.y ) > 0 ) & ( std::abs( d.z ) > 0 ) )
+    {
+        m_Classification = static_cast<RAY_CLASSIFICATION>(
+                7 - ( m_dirIsNeg[0] * 4 + m_dirIsNeg[1] * 2 + m_dirIsNeg[2] ) );
+        return;
+    }
+
     // ray slope classification
     if( m_Dir.x < 0 )
     {

@@ -244,6 +244,7 @@ set( KICOMMON_SRCS
     kicad_curl/kicad_curl_easy.cpp
 
     libraries/library_manager.cpp
+    libraries/native_library_index.cpp
     libraries/library_table.cpp
     libraries/library_table_parser.cpp
 
@@ -681,6 +682,15 @@ if( APPLE )
 endif()
 
 target_compile_definitions( kicommon PRIVATE KICOMMON_DLL=1 )
+
+if( CMAKE_SYSTEM_NAME STREQUAL "Linux" )
+    find_package( OpenSSL QUIET )
+    if( TARGET OpenSSL::Crypto )
+        target_link_libraries( kicommon OpenSSL::Crypto )
+        set_property( SOURCE libraries/native_library_index.cpp APPEND PROPERTY
+                      COMPILE_DEFINITIONS KICAD_INDEX_SHA256 )
+    endif()
+endif()
 
 # Feed the desktop application identifiers to the Wayland app_id logic in pgm_base.cpp
 # so the compositor matches windows to the installed desktop files (regular, Flatpak,

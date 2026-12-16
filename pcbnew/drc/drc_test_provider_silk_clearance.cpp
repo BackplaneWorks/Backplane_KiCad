@@ -108,12 +108,21 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
     LSET      silkLayers = LSET( { F_SilkS, B_SilkS } );
     LSET      targetLayers = LSET::FrontMask() | LSET::BackMask() | LSET( { Edge_Cuts, Margin } );
 
-    auto countItems =
-            [&]( BOARD_ITEM* item ) -> bool
+    // Keep the exact provider order, including through holes and tables.
+    // Reuse the progress count traversal instead of scanning the board twice.
+    std::vector<BOARD_ITEM*> features;
+
+    auto collect =
+            [&]( BOARD_ITEM* item )
             {
-                ++items;
+                features.push_back( item );
                 return true;
             };
+
+    forEachGeometryItem( s_allBasicItems, silkLayers, collect );
+    const size_t silkCount = features.size();
+    forEachGeometryItem( s_allBasicItems, targetLayers, collect );
+    items = features.size();
 
     // Rule areas are purely logical (no physical copper, mask, or silk) so they must never
     // participate in silk-clearance collisions.  Their effective shape now follows the
@@ -158,14 +167,14 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
                 return true;
             };
 
-    forEachGeometryItem( s_allBasicItems, silkLayers, countItems );
-    forEachGeometryItem( s_allBasicItems, targetLayers, countItems );
+    for( size_t idx = 0; idx < features.size(); ++idx )
+    {
+        if( !( idx < silkCount ? addToSilkTree( features[idx] ) : addToTargetTree( features[idx] ) ) )
+            return false;
+    }
 
-    forEachGeometryItem( s_allBasicItems, silkLayers, addToSilkTree );
-    forEachGeometryItem( s_allBasicItems, targetLayers, addToTargetTree );
-
-    silkTree.Build();
-    targetTree.Build();
+    silkTree.BuildParallel();
+    targetTree.BuildParallel();
 
     REPORT_AUX( wxString::Format( wxT( "Testing %zu silkscreen features against %zu board items." ),
                                   silkTree.size(),
@@ -184,9 +193,6 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
 
     if( boardOutline )
         outlineBBox = boardOutline->GetOutline().BBoxFromCaches();
-
-    std::unordered_map<const SHAPE*, bool> outlineCollisionCache;
-    std::shared_mutex                      outlineCollisionCacheMutex;
 
     const std::vector<DRC_RTREE::LAYER_PAIR> layerPairs =
     {
@@ -287,27 +293,18 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
 
                     if( testShape == aTestItemShape->shape )
                     {
-                        std::optional<bool> cached;
+                        // Concurrent first visits can compute the same pure
+                        // predicate. Only its scalar value needs publishing.
+                        auto& cached = aTestItemShape->outlineCollision;
+                        int value = cached.load( std::memory_order_relaxed );
 
+                        if( value < 0 )
                         {
-                            std::shared_lock lock( outlineCollisionCacheMutex );
-                            auto             it = outlineCollisionCache.find( testShape );
-
-                            if( it != outlineCollisionCache.end() )
-                                cached = it->second;
+                            value = testShape->Collide( &boardOutline->GetOutline() );
+                            cached.store( value, std::memory_order_relaxed );
                         }
 
-                        if( cached )
-                        {
-                            collidesOutline = *cached;
-                        }
-                        else
-                        {
-                            collidesOutline = testShape->Collide( &boardOutline->GetOutline() );
-
-                            std::unique_lock lock( outlineCollisionCacheMutex );
-                            outlineCollisionCache.try_emplace( testShape, collidesOutline );
-                        }
+                        collidesOutline = value != 0;
                     }
                     else
                     {

@@ -38,6 +38,7 @@ struct HITINFO
     unsigned int m_acc_node_info;       ///< ( 4) The acc stores here the node that it hits
 
     SFVEC3F m_HitPoint;                 ///< (12) hit position
+    unsigned m_primitiveIndex = ~0U;
     float m_ShadowFactor;               ///< ( 4) Shadow attenuation (1.0 no shadow, 0.0f darkness)
 
 #ifdef RAYTRACING_RAY_STATISTICS

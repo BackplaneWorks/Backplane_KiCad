@@ -155,9 +155,10 @@ public:
 
 private:
     void start( const LINE& aInitialPath );
-    bool singleStep();
+    struct ROUTE_CACHE;
+    bool singleStep( ROUTE_CACHE& aCache );
 
-    NODE::OPT_OBSTACLE nearestObstacle( const LINE& aPath );
+    NODE::OPT_OBSTACLE nearestObstacle( const LINE& aPath, NODE::SEGMENT_CONTACTS* aCache );
     NODE* m_world;
 
     int m_iteration;

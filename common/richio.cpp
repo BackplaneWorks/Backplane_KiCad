@@ -202,7 +202,10 @@ long int FILE_LINE_READER::CurPos()
 char* FILE_LINE_READER::ReadLine()
 {
     m_length = 0;
+    FILE* file = m_fp;
 
+    // Check capacity only at a buffer boundary. Preserve the exact FILE
+    // position for callers sharing the stream, including embedded NULs.
     for( ;; )
     {
         if( m_length >= m_maxLineLength )
@@ -211,15 +214,24 @@ char* FILE_LINE_READER::ReadLine()
         if( m_length >= m_capacity )
             expandCapacity( m_capacity * 2 );
 
-        // faster, POSIX compatible fgetc(), no locking.
-        int cc = getc_unlocked( m_fp );
+        const unsigned end = std::min( m_capacity, m_maxLineLength );
+        char*          line = m_line;
+        unsigned       pos = m_length;
+        int            cc;
 
-        if( cc == EOF )
-            break;
+        do
+        {
+            cc = getc_unlocked( file );
 
-        m_line[ m_length++ ] = (char) cc;
+            if( cc == EOF )
+                break;
 
-        if( cc == '\n' )
+            line[pos++] = (char) cc;
+        } while( cc != '\n' && pos < end );
+
+        m_length = pos;
+
+        if( cc == EOF || cc == '\n' )
             break;
     }
 

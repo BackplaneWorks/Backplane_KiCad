@@ -33,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <stop_token>
+#include <thread_pool.h>
 
 class PAD;
 class PCB_VIA;
@@ -87,6 +88,9 @@ protected:
     void createItemsFromContainer( const BVH_CONTAINER_2D* aContainer2d, PCB_LAYER_ID aLayer_id,
                                    const MATERIAL* aMaterialLayer, const SFVEC3F& aLayerColor,
                                    float aLayerZOffset );
+
+    // Additional workers belong only to an offscreen render job.
+    std::unique_ptr<thread_pool> m_renderHelpers;
 
     void restartRenderState();
     void renderTracing( uint8_t* ptrPBO );

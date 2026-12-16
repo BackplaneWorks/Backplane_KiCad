@@ -19,6 +19,7 @@
 
 #include "pcb_table.h"
 #include <drc/drc_item.h>
+#include <drc/drc_graphics_index.h>
 #include <drc/drc_test_provider.h>
 #include <pcb_track.h>
 #include <footprint.h>
@@ -170,96 +171,106 @@ int DRC_TEST_PROVIDER::forEachGeometryItem( const std::vector<KICAD_T>& aTypes, 
             typeMask[ aType ] = true;
     }
 
-    for( PCB_TRACK* item : brd->Tracks() )
+    const bool graphics = typeMask[PCB_DIMENSION_T] || typeMask[PCB_SHAPE_T] || typeMask[PCB_TEXT_T]
+                          || typeMask[PCB_TEXTBOX_T] || typeMask[PCB_TABLE_T] || typeMask[PCB_TABLECELL_T]
+                          || typeMask[PCB_BARCODE_T];
+
+    if( typeMask[PCB_TRACE_T] || typeMask[PCB_VIA_T] || typeMask[PCB_ARC_T] )
     {
-        if( (item->GetLayerSet() & aLayers).any() )
+        for( PCB_TRACK* item : brd->Tracks() )
         {
-            if( typeMask[ PCB_TRACE_T ] && item->Type() == PCB_TRACE_T )
+            if( (item->GetLayerSet() & aLayers).any() )
             {
-                aFunc( item );
-                n++;
-            }
-            else if( typeMask[ PCB_VIA_T ] && item->Type() == PCB_VIA_T )
-            {
-                aFunc( item );
-                n++;
-            }
-            else if( typeMask[ PCB_ARC_T ] && item->Type() == PCB_ARC_T )
-            {
-                aFunc( item );
-                n++;
+                if( typeMask[ PCB_TRACE_T ] && item->Type() == PCB_TRACE_T )
+                {
+                    aFunc( item );
+                    n++;
+                }
+                else if( typeMask[ PCB_VIA_T ] && item->Type() == PCB_VIA_T )
+                {
+                    aFunc( item );
+                    n++;
+                }
+                else if( typeMask[ PCB_ARC_T ] && item->Type() == PCB_ARC_T )
+                {
+                    aFunc( item );
+                    n++;
+                }
             }
         }
     }
 
-    for( BOARD_ITEM* item : brd->Drawings() )
+    if( graphics || typeMask[PCB_TARGET_T] )
     {
-        if( (item->GetLayerSet() & aLayers).any() )
+        for( BOARD_ITEM* item : brd->Drawings() )
         {
-            if( typeMask[ PCB_DIMENSION_T ] && BaseType( item->Type() ) == PCB_DIMENSION_T )
+            if( (item->GetLayerSet() & aLayers).any() )
             {
-                if( !aFunc( item ) )
-                    return n;
-
-                n++;
-            }
-            else if( typeMask[ PCB_SHAPE_T ] && item->Type() == PCB_SHAPE_T )
-            {
-                if( !aFunc( item ) )
-                    return n;
-
-                n++;
-            }
-            else if( typeMask[ PCB_TEXT_T ] && item->Type() == PCB_TEXT_T )
-            {
-                if( !aFunc( item ) )
-                    return n;
-
-                n++;
-            }
-            else if( typeMask[ PCB_TEXTBOX_T ] && item->Type() == PCB_TEXTBOX_T )
-            {
-                if( !aFunc( item ) )
-                    return n;
-
-                n++;
-            }
-            else if( typeMask[ PCB_TARGET_T ] && item->Type() == PCB_TARGET_T )
-            {
-                if( !aFunc( item ) )
-                    return n;
-
-                n++;
-            }
-            else if( BaseType( item->Type() ) == PCB_TABLE_T )
-            {
-                // A drill chart is a table for clearance purposes, so a PCB_TABLE_T mask
-                // has to reach one or its artwork escapes DRC entirely
-                if( typeMask[ PCB_TABLE_T ] )
+                if( typeMask[ PCB_DIMENSION_T ] && BaseType( item->Type() ) == PCB_DIMENSION_T )
                 {
                     if( !aFunc( item ) )
                         return n;
 
                     n++;
                 }
-
-                if( typeMask[ PCB_TABLECELL_T ] )
+                else if( typeMask[ PCB_SHAPE_T ] && item->Type() == PCB_SHAPE_T )
                 {
-                    for( PCB_TABLECELL* cell : static_cast<PCB_TABLE*>( item )->GetCells() )
+                    if( !aFunc( item ) )
+                        return n;
+
+                    n++;
+                }
+                else if( typeMask[ PCB_TEXT_T ] && item->Type() == PCB_TEXT_T )
+                {
+                    if( !aFunc( item ) )
+                        return n;
+
+                    n++;
+                }
+                else if( typeMask[ PCB_TEXTBOX_T ] && item->Type() == PCB_TEXTBOX_T )
+                {
+                    if( !aFunc( item ) )
+                        return n;
+
+                    n++;
+                }
+                else if( typeMask[ PCB_TARGET_T ] && item->Type() == PCB_TARGET_T )
+                {
+                    if( !aFunc( item ) )
+                        return n;
+
+                    n++;
+                }
+                else if( BaseType( item->Type() ) == PCB_TABLE_T )
+                {
+                    // A drill chart is a table for clearance purposes, so a PCB_TABLE_T mask
+                    // has to reach one or its artwork escapes DRC entirely
+                    if( typeMask[ PCB_TABLE_T ] )
                     {
-                        if( !aFunc( cell ) )
+                        if( !aFunc( item ) )
                             return n;
 
                         n++;
                     }
-                }
-            }
-            else if( typeMask[ PCB_BARCODE_T ] && item->Type() == PCB_BARCODE_T )
-            {
-                if( !aFunc( item ) )
-                    return n;
 
-                n++;
+                    if( typeMask[ PCB_TABLECELL_T ] )
+                    {
+                        for( PCB_TABLECELL* cell : static_cast<PCB_TABLE*>( item )->GetCells() )
+                        {
+                            if( !aFunc( cell ) )
+                                return n;
+
+                            n++;
+                        }
+                    }
+                }
+                else if( typeMask[ PCB_BARCODE_T ] && item->Type() == PCB_BARCODE_T )
+                {
+                    if( !aFunc( item ) )
+                        return n;
+
+                    n++;
+                }
             }
         }
     }
@@ -277,6 +288,17 @@ int DRC_TEST_PROVIDER::forEachGeometryItem( const std::vector<KICAD_T>& aTypes, 
             }
         }
     }
+
+    if( !graphics && !typeMask[PCB_FIELD_T] && !typeMask[PCB_PAD_T] && !typeMask[PCB_ZONE_T]
+        && !typeMask[PCB_FOOTPRINT_T] )
+    {
+        return n;
+    }
+
+    const auto* index = DRC_GRAPHICS_INDEX::current;
+
+    if( index && ( index->board != brd || index->timestamp != brd->GetTimeStamp() ) )
+        index = nullptr;
 
     for( FOOTPRINT* footprint : brd->Footprints() )
     {
@@ -309,67 +331,109 @@ int DRC_TEST_PROVIDER::forEachGeometryItem( const std::vector<KICAD_T>& aTypes, 
             }
         }
 
-        for( BOARD_ITEM* dwg : footprint->GraphicalItems() )
+        if( graphics )
         {
-            if( (dwg->GetLayerSet() & aLayers).any() )
+            const DRC_GRAPHICS_INDEX::RUN* run = nullptr;
+
+            if( index && footprint->GraphicalItems().size() >= 64 )
             {
-                if( typeMask[ PCB_DIMENSION_T ] && BaseType( dwg->Type() ) == PCB_DIMENSION_T )
-                {
-                    if( !aFunc( dwg ) )
-                        return n;
+                auto found = index->groups.find( footprint );
 
-                    n++;
-                }
-                else if( typeMask[ PCB_TEXT_T ] && dwg->Type() == PCB_TEXT_T )
-                {
-                    if( !aFunc( dwg ) )
-                        return n;
+                if( found != index->groups.end() )
+                    run = found->second.data();
+            }
 
-                    n++;
-                }
-                else if( typeMask[ PCB_TEXTBOX_T ] && dwg->Type() == PCB_TEXTBOX_T )
-                {
-                    if( !aFunc( dwg ) )
-                        return n;
+            const auto& drawings = footprint->GraphicalItems();
 
-                    n++;
-                }
-                else if( typeMask[ PCB_SHAPE_T ] && dwg->Type() == PCB_SHAPE_T )
+            for( auto it = drawings.begin(); it != drawings.end(); )
+            {
+                if( run )
                 {
-                    if( !aFunc( dwg ) )
-                        return n;
+                    const auto& group = *run++;
 
-                    n++;
+                    if( group.count )
+                    {
+                        if( typeMask[PCB_SHAPE_T] && ( group.layers & aLayers ).any() )
+                        {
+                            for( size_t j = 0; j < group.count; ++j )
+                            {
+                                if( !aFunc( *it++ ) )
+                                    return n;
+
+                                ++n;
+                            }
+                        }
+                        else
+                        {
+                            it += group.count;
+                        }
+
+                        continue;
+                    }
                 }
-                else if( BaseType( dwg->Type() ) == PCB_TABLE_T )
+
+                BOARD_ITEM* dwg = *it++;
+
+                if( (dwg->GetLayerSet() & aLayers).any() )
                 {
-                    // A drill chart is a table for clearance purposes, so a PCB_TABLE_T mask
-                    // has to reach one or its artwork escapes DRC entirely
-                    if( typeMask[ PCB_TABLE_T ] )
+                    if( typeMask[ PCB_DIMENSION_T ] && BaseType( dwg->Type() ) == PCB_DIMENSION_T )
                     {
                         if( !aFunc( dwg ) )
                             return n;
 
                         n++;
                     }
-
-                    if( typeMask[ PCB_TABLECELL_T ] )
+                    else if( typeMask[ PCB_TEXT_T ] && dwg->Type() == PCB_TEXT_T )
                     {
-                        for( PCB_TABLECELL* cell : static_cast<PCB_TABLE*>( dwg )->GetCells() )
+                        if( !aFunc( dwg ) )
+                            return n;
+
+                        n++;
+                    }
+                    else if( typeMask[ PCB_TEXTBOX_T ] && dwg->Type() == PCB_TEXTBOX_T )
+                    {
+                        if( !aFunc( dwg ) )
+                            return n;
+
+                        n++;
+                    }
+                    else if( typeMask[ PCB_SHAPE_T ] && dwg->Type() == PCB_SHAPE_T )
+                    {
+                        if( !aFunc( dwg ) )
+                            return n;
+
+                        n++;
+                    }
+                    else if( BaseType( dwg->Type() ) == PCB_TABLE_T )
+                    {
+                        // A drill chart is a table for clearance purposes, so a PCB_TABLE_T mask
+                        // has to reach one or its artwork escapes DRC entirely
+                        if( typeMask[ PCB_TABLE_T ] )
                         {
-                            if( !aFunc( cell ) )
+                            if( !aFunc( dwg ) )
                                 return n;
 
                             n++;
                         }
-                    }
-                }
-                else if( typeMask[ PCB_BARCODE_T ] && dwg->Type() == PCB_BARCODE_T )
-                {
-                    if( !aFunc( dwg ) )
-                        return n;
 
-                    n++;
+                        if( typeMask[ PCB_TABLECELL_T ] )
+                        {
+                            for( PCB_TABLECELL* cell : static_cast<PCB_TABLE*>( dwg )->GetCells() )
+                            {
+                                if( !aFunc( cell ) )
+                                    return n;
+
+                                n++;
+                            }
+                        }
+                    }
+                    else if( typeMask[ PCB_BARCODE_T ] && dwg->Type() == PCB_BARCODE_T )
+                    {
+                        if( !aFunc( dwg ) )
+                            return n;
+
+                        n++;
+                    }
                 }
             }
         }

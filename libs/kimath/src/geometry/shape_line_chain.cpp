@@ -35,6 +35,7 @@
 #include <math/util.h>       // for rescale
 #include <math/vector2d.h>   // for VECTOR2, VECTOR2I
 #include <math/box2_minmax.h>
+#include <set>
 #include <trigo.h>           // for RotatePoint
 
 class SHAPE;
@@ -871,13 +872,29 @@ bool SHAPE_LINE_CHAIN::Collide( const SEG& aSeg, int aClearance, int* aActual, V
     SEG::ecoord clearance_sq = SEG::Square( aClearance );
     VECTOR2I    nearest;
 
-    // Collide line segments
+    // Exact nearest distances for arcs still need all linear candidates.
+    const bool prune = !ArcCount() && aClearance >= 0 && aClearance < INT_MAX - 2;
+    BOX2I_MINMAX probe( aSeg.A, aSeg.B );
+
+    if( prune )
+    {
+        const int margin = aClearance + 2;
+        probe.m_Left = std::max( probe.m_Left, INT_MIN + margin ) - margin;
+        probe.m_Top = std::max( probe.m_Top, INT_MIN + margin ) - margin;
+        probe.m_Right = std::min( probe.m_Right, INT_MAX - margin ) + margin;
+        probe.m_Bottom = std::min( probe.m_Bottom, INT_MAX - margin ) + margin;
+    }
+
     for( int i = 0; i < (int) GetSegmentCount(); i++ )
     {
         if( IsArcSegment( i ) )
             continue;
 
-        const SEG&  s = GetSegment( i );
+        const SEG& s = GetSegment( i );
+
+        if( prune && !probe.Intersects( BOX2I_MINMAX( s.A, s.B ) ) )
+            continue;
+
         SEG::ecoord dist_sq = s.SquaredDistance( aSeg );
 
         if( dist_sq < closest_dist_sq )
@@ -1232,9 +1249,22 @@ int SHAPE_LINE_CHAIN::Split( const VECTOR2I& aP, bool aExact )
     if( found_index >= 0 && aExact )
         return found_index;
 
-    for( int s = 0; s < SegmentCount(); s++ )
+    // A later edge cannot replace an existing vertex. A distance
+    // of zero cannot be beaten, including by another exact hit.
+    const int end = found_index >= 0 ? found_index : SegmentCount();
+
+    for( int s = 0; s < end && min_dist; ++s )
     {
         const SEG seg = CSegment( s );
+
+        if( std::min( seg.A.x, seg.B.x ) > int64_t( aP.x ) + 2
+            || std::max( seg.A.x, seg.B.x ) < int64_t( aP.x ) - 2
+            || std::min( seg.A.y, seg.B.y ) > int64_t( aP.y ) + 2
+            || std::max( seg.A.y, seg.B.y ) < int64_t( aP.y ) - 2 )
+        {
+            continue;
+        }
+
         int dist = seg.Distance( aP );
 
         // make sure we are not producing a 'slightly concave' primitive. This might happen
@@ -1242,10 +1272,7 @@ int SHAPE_LINE_CHAIN::Split( const VECTOR2I& aP, bool aExact )
         if( dist < min_dist && seg.A != aP && seg.B != aP )
         {
             min_dist = dist;
-            if( found_index < 0 )
-                ii = s;
-            else if( s < found_index )
-                ii = s;
+            ii = s;
         }
     }
 
@@ -1280,18 +1307,16 @@ int SHAPE_LINE_CHAIN::Split( const VECTOR2I& aP, bool aExact )
 
 int SHAPE_LINE_CHAIN::Find( const VECTOR2I& aP, int aThreshold ) const
 {
+    if( aThreshold == 0 )
+    {
+        auto it = std::find( m_points.begin(), m_points.end(), aP );
+        return it == m_points.end() ? -1 : int( it - m_points.begin() );
+    }
+
     for( int s = 0; s < PointCount(); s++ )
     {
-        if( aThreshold == 0 )
-        {
-            if( CPoint( s ) == aP )
-                return s;
-        }
-        else
-        {
-            if( (CPoint( s ) - aP).EuclideanNorm() <= aThreshold )
-                return s;
-        }
+        if( ( CPoint( s ) - aP ).EuclideanNorm() <= aThreshold )
+            return s;
     }
 
     return -1;
@@ -2196,73 +2221,273 @@ const std::optional<SHAPE_LINE_CHAIN::INTERSECTION> SHAPE_LINE_CHAIN::SelfInters
                 return next < ptCount ? next : 0;
             };
 
-    for( int s1 = 0; s1 < segCount; s1++ )
+    auto contact = [&]( int s1, int s2 ) -> std::optional<INTERSECTION>
     {
-        const VECTOR2I& a1 = m_points[s1];
-        const VECTOR2I& b1 = m_points[endIdx( s1 )];
+        const SEG seg( m_points[s1], m_points[endIdx( s1 )], s1 );
+        const VECTOR2I& a = m_points[s2];
+        const VECTOR2I& b = m_points[endIdx( s2 )];
+        INTERSECTION hit{};
+        hit.index_our = s1;
+        hit.index_their = s2;
 
-        // Expand by 2 to account for Contains() tolerance (SquaredDistance <= 3)
-        const int s1MinX = std::min( a1.x, b1.x ) - 2;
-        const int s1MaxX = std::max( a1.x, b1.x ) + 2;
-        const int s1MinY = std::min( a1.y, b1.y ) - 2;
-        const int s1MaxY = std::max( a1.y, b1.y ) + 2;
+        if( s2 != s1 + 1 && seg.Contains( a ) )
+            hit.p = a;
+        else if( !( closed && s1 == 0 && s2 == segCount - 1 ) && seg.Contains( b ) )
+            hit.p = b;
+        else if( auto pt = seg.Intersect( SEG( a, b, s2 ), true ) )
+            hit.p = *pt;
+        else
+            return std::nullopt;
 
-        for( int s2 = s1 + 1; s2 < segCount; s2++ )
+        return hit;
+    };
+
+    // Small router paths often have just two or three edges. Scan in
+    // result order without allocating or sorting anything in that case.
+    if( segCount < 64 )
+    {
+        for( int i = 0; i + 1 < segCount; ++i )
         {
-            const VECTOR2I& a2 = m_points[s2];
-            const VECTOR2I& b2 = m_points[endIdx( s2 )];
+            BOX2I_MINMAX query( m_points[i], m_points[i + 1] );
+            query.m_Left = std::max( query.m_Left, INT_MIN + 2 ) - 2;
+            query.m_Top = std::max( query.m_Top, INT_MIN + 2 ) - 2;
+            query.m_Right = std::min( query.m_Right, INT_MAX - 2 ) + 2;
+            query.m_Bottom = std::min( query.m_Bottom, INT_MAX - 2 ) + 2;
 
-            const int s2MinX = std::min( a2.x, b2.x );
-            const int s2MaxX = std::max( a2.x, b2.x );
-
-            if( s1MaxX < s2MinX || s2MaxX < s1MinX )
-                continue;
-
-            const int s2MinY = std::min( a2.y, b2.y );
-            const int s2MaxY = std::max( a2.y, b2.y );
-
-            if( s1MaxY < s2MinY || s2MaxY < s1MinY )
-                continue;
-
-            const SEG seg1( a1, b1, s1 );
-
-            if( s1 + 1 != s2 && seg1.Contains( a2 ) )
+            for( int k = i + 1; k < segCount; ++k )
             {
-                INTERSECTION is;
-                is.index_our = s1;
-                is.index_their = s2;
-                is.p = a2;
-                return is;
-            }
-            else if( seg1.Contains( b2 )
-                     // for closed polylines, the ending point of the
-                     // last segment == starting point of the first segment
-                     // this is a normal case, not self intersecting case
-                     && !( closed && s1 == 0 && s2 == segCount - 1 ) )
-            {
-                INTERSECTION is;
-                is.index_our = s1;
-                is.index_their = s2;
-                is.p = b2;
-                return is;
-            }
-            else
-            {
-                OPT_VECTOR2I p = seg1.Intersect( SEG( a2, b2, s2 ), true );
-
-                if( p )
+                if( query.Intersects( BOX2I_MINMAX( m_points[k], m_points[endIdx( k )] ) ) )
                 {
-                    INTERSECTION is;
-                    is.index_our = s1;
-                    is.index_their = s2;
-                    is.p = *p;
-                    return is;
+                    if( auto hit = contact( i, k ) )
+                        return hit;
                 }
             }
         }
+
+        return std::nullopt;
     }
 
-    return std::optional<INTERSECTION>();
+    std::optional<INTERSECTION> best;
+
+    auto check = [&]( int i, int j )
+    {
+        int a = std::min( i, j );
+        int b = std::max( i, j );
+
+        if( best && ( best->index_our < a || ( best->index_our == a && best->index_their <= b ) ) )
+            return;
+
+        if( auto hit = contact( a, b ) )
+            best = hit;
+    };
+
+    // Consecutive walkaround hulls usually splice a few vertices into a
+    // long open chain. The untouched prefix and suffix retain their order.
+    // Never overlap the two ranges, even when duplicate vertices occur.
+    // That keeps adjacent-segment exclusions unchanged in both ranges.
+    struct PREVIOUS
+    {
+        std::vector<VECTOR2I> points;
+        std::optional<INTERSECTION> first;
+    };
+
+    static thread_local PREVIOUS previous;
+    const bool remember = !closed && ptCount <= 2048;
+
+    auto finish = [&]()
+    {
+        if( remember )
+        {
+            previous.points = m_points;
+            previous.first = best;
+        }
+
+        return best;
+    };
+
+    if( remember && !previous.points.empty() )
+    {
+        const auto& old = previous.points;
+        const int oldSize = int( old.size() );
+        int prefix = 0;
+        int suffix = 0;
+
+        while( prefix < std::min( oldSize, ptCount ) && old[prefix] == m_points[prefix] )
+            ++prefix;
+
+        if( prefix == ptCount && prefix == oldSize )
+            return previous.first;
+
+        while( prefix + suffix < std::min( oldSize, ptCount )
+               && old[oldSize - 1 - suffix] == m_points[ptCount - 1 - suffix] )
+            ++suffix;
+
+        // [begin, end) includes the two edges connecting the changed span.
+        const int begin = std::max( 0, prefix - 1 );
+        const int end = std::min( segCount, ptCount - suffix );
+
+        auto remap = [&]( int i )
+        {
+            if( i < begin )
+                return i;
+
+            return i >= oldSize - suffix ? i + ptCount - oldSize : -1;
+        };
+
+        // If the previous winner was removed, the first remaining contact
+        // is unknown. Fall back to the complete sweep in that case.
+        if( end - begin <= 12 && ( !previous.first
+            || ( remap( previous.first->index_our ) >= 0 && remap( previous.first->index_their ) >= 0 ) ) )
+        {
+            if( previous.first )
+                check( remap( previous.first->index_our ), remap( previous.first->index_their ) );
+
+            for( int i = begin; i < end; ++i )
+            {
+                BOX2I_MINMAX box( m_points[i], m_points[i+1] );
+                box.m_Left = std::max( box.m_Left, INT_MIN + 2 ) - 2;
+                box.m_Top = std::max( box.m_Top, INT_MIN + 2 ) - 2;
+                box.m_Right = std::min( box.m_Right, INT_MAX - 2 ) + 2;
+                box.m_Bottom = std::min( box.m_Bottom, INT_MAX - 2 ) + 2;
+
+                for( int j = 0; j < segCount; ++j )
+                {
+                    if( j >= begin && j <= i )
+                        continue;
+
+                    if( box.Intersects( BOX2I_MINMAX( m_points[j], m_points[j+1] ) ) )
+                        check( i, j );
+                }
+            }
+
+            return finish();
+        }
+    }
+
+    // Sweep by minimum X. The Y intervals overlapping [lo,hi] either contain
+    // lo or start in (lo,hi]. A canonical segment tree reports the former,
+    // and an ordered set of active starts reports the latter. Expired tree
+    // entries are discarded on access, at most once per insertion. This is
+    // O(n log n + k) for k overlapping expanded boxes, including verticals.
+    std::vector<SEG_EXTENT> edges;
+    std::vector<int64_t> lows;
+    edges.reserve( segCount );
+    lows.reserve( segCount );
+
+    for( int i = 0; i < segCount; ++i )
+    {
+        BOX2I_MINMAX box( m_points[i], m_points[endIdx( i )] );
+        edges.push_back( { box.m_Left, box.m_Right, box.m_Top, box.m_Bottom, i } );
+        lows.push_back( int64_t( box.m_Top ) - 2 );
+    }
+
+    std::sort( edges.begin(), edges.end(),
+               []( const auto& a, const auto& b ) { return a.minX < b.minX; } );
+    // Router paths usually have a narrow active frontier. Bound the
+    // linear work per edge, switching to the indexed sweep if it fills.
+    const SEG_EXTENT* active[32];
+    int count = 0;
+    bool indexed = false;
+
+    for( const auto& cur : edges )
+    {
+        int kept = 0;
+
+        for( int j = 0; j < count; ++j )
+        {
+            const auto* other = active[j];
+
+            if( other->maxX < int64_t( cur.minX ) - 2 )
+                continue;
+
+            active[kept++] = other;
+
+            if( other->maxY >= int64_t( cur.minY ) - 2 && other->minY <= int64_t( cur.maxY ) + 2 )
+                check( cur.segIdx, other->segIdx );
+        }
+
+        if( kept == 32 )
+        {
+            indexed = true;
+            break;
+        }
+
+        active[kept] = &cur;
+        count = kept + 1;
+    }
+
+    if( !indexed )
+        return finish();
+
+    std::sort( lows.begin(), lows.end() );
+    lows.erase( std::unique( lows.begin(), lows.end() ), lows.end() );
+
+    const size_t base = lows.size();
+    std::vector<std::vector<int>> cover( 2 * base );
+    std::set<std::pair<int64_t, int>> starts;
+    std::set<std::pair<int, int>> ends;
+
+    for( int i = 0; i < segCount; ++i )
+    {
+        const auto& cur = edges[i];
+        const int64_t x = int64_t( cur.minX ) - 2;
+        const int64_t lo = int64_t( cur.minY ) - 2;
+        const int64_t hi = int64_t( cur.maxY ) + 2;
+
+        while( !ends.empty() && ends.begin()->first < x )
+        {
+            int idx = ends.begin()->second;
+            starts.erase( { edges[idx].minY, idx } );
+            ends.erase( ends.begin() );
+        }
+
+        auto lower = [&]( int64_t y )
+        {
+            return base + ( std::lower_bound( lows.begin(), lows.end(), y ) - lows.begin() );
+        };
+
+        for( size_t n = lower( lo ); n; n /= 2 )
+        {
+            auto& bucket = cover[n];
+            size_t kept = 0;
+
+            for( int idx : bucket )
+            {
+                if( edges[idx].maxX >= x )
+                {
+                    check( cur.segIdx, edges[idx].segIdx );
+                    bucket[kept++] = idx;
+                }
+            }
+
+            bucket.resize( kept );
+        }
+
+        auto it = starts.upper_bound( { lo, INT_MAX } );
+
+        for( ; it != starts.end() && it->first <= hi; ++it )
+            check( cur.segIdx, edges[it->second].segIdx );
+
+        starts.emplace( cur.minY, i );
+        ends.emplace( cur.maxX, i );
+
+        size_t left = lower( cur.minY );
+        size_t right = lower( int64_t( cur.maxY ) + 1 );
+
+        while( left < right )
+        {
+            if( left & 1 )
+                cover[left++].push_back( i );
+
+            if( right & 1 )
+                cover[--right].push_back( i );
+
+            left /= 2;
+            right /= 2;
+        }
+    }
+
+    return finish();
 }
 
 
@@ -2972,6 +3197,55 @@ SHAPE_LINE_CHAIN& SHAPE_LINE_CHAIN::Simplify2( bool aRemoveColinear )
 
         return *this;
     }
+
+    // Plain polylines have no arc ownership to reconcile. Compact in
+    // place, retaining the same anchored collinearity tests and last edge.
+    if( m_arcs.empty() )
+    {
+        auto end = std::unique( m_points.begin(), m_points.end() );
+        int count = end - m_points.begin();
+
+        if( aRemoveColinear && count > 2 )
+        {
+            int write = 0;
+            int first = 0;
+
+            while( first < count - 2 )
+            {
+                const VECTOR2I anchor = m_points[first];
+                int last = first;
+
+                while( last < count - 2 )
+                {
+                    SEG span( anchor, m_points[last + 2] );
+
+                    if( span.LineDistance( m_points[last + 1] ) > 1
+                        && !span.Collinear( SEG( anchor, m_points[last + 1] ) ) )
+                    {
+                        break;
+                    }
+
+                    ++last;
+                }
+
+                m_points[write++] = anchor;
+                first = last + 1;
+            }
+
+            if( first == count - 2 )
+                m_points[write++] = m_points[count - 2];
+
+            m_points[write++] = m_points[count - 1];
+            count = write;
+        }
+
+        m_points.resize( count );
+        m_shapes.resize( count );
+        return *this;
+    }
+
+    pts_unique.reserve( m_points.size() );
+    shapes_unique.reserve( m_shapes.size() );
 
     int i = 0;
     int np = PointCount();

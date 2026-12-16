@@ -34,20 +34,38 @@
 
 #include <cctype>
 #include <cstdint>
-#include <mutex>
+#include <optional>
 #include <utility>
 #include <stdlib.h>
 
 #include <wx/log.h>
 #include <wx/string.h>
 
-// Use thread_local because boost:mt19937 is not thread-safe
-// Static rng and generators are used because the overhead of constant seeding is expensive
-// We rely on the default non-arg constructor of basic_random_generator to provide a random seed.
-// We use a separate rng object for cases where we want to control the basic_random_generator
-// initial seed by calling SeedGenerator from unit tests and other special cases.
-static thread_local boost::mt19937                                       rng;
-static thread_local boost::uuids::basic_random_generator<boost::mt19937> randomGenerator;
+// Preserve the historical MT sequence for explicit seeds only. Default
+// construction of a basic_random_generator<mt19937> obtains 624 entropy
+// words on each worker, even on paths that only construct nil IDs.
+struct SEEDED_UUID_GENERATOR
+{
+    explicit SEEDED_UUID_GENERATOR( unsigned aSeed ) : engine( aSeed ), generate( engine ) {}
+
+    boost::mt19937                                        engine;
+    boost::uuids::basic_random_generator<boost::mt19937> generate;
+};
+
+static thread_local std::optional<SEEDED_UUID_GENERATOR> s_seeded;
+
+
+static boost::uuids::uuid randomGenerator()
+{
+    if( s_seeded )
+        return s_seeded->generate();
+
+    // Boost's v4 generator seeds its thread-private state on first use.
+    // Boost 1.86 and later use ChaCha12 with a 256-bit key.
+    static thread_local boost::uuids::random_generator generator;
+    return generator();
+}
+
 
 // These don't have the same performance penalty, but we might as well be consistent
 static boost::uuids::string_generator                       stringGenerator;
@@ -360,8 +378,7 @@ void KIID::CreateNilUuids( bool aNil )
 
 void KIID::SeedGenerator( unsigned int aSeed )
 {
-    rng.seed( aSeed );
-    randomGenerator = boost::uuids::basic_random_generator<boost::mt19937>( rng );
+    s_seeded.emplace( aSeed );
 }
 
 

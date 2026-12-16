@@ -75,6 +75,9 @@ public:
 
         /// Never null; Insert() only builds these from a shape wxCHECK2_MSG has already validated
         std::shared_ptr<SHAPE> parentShape;
+
+        // Only used by the silk provider on its private, single-run tree.
+        std::atomic<int8_t> outlineCollision{ -1 };
     };
 
 private:
@@ -216,6 +219,31 @@ public:
         for( auto& [layer, builder] : m_builders )
             m_tree[layer] = builder.Build();
 
+        m_builders.clear();
+    }
+
+    // Call only from the coordinating thread. Publish the map before
+    // submitting work so workers touch distinct builder and result objects.
+    void BuildParallel()
+    {
+        if( m_builders.size() < 2 || m_count < 2048 )
+        {
+            Build();
+            return;
+        }
+
+        std::vector<std::pair<drc_rtree_builder*, drc_rtree*>> jobs;
+
+        for( auto& [layer, builder] : m_builders )
+            jobs.emplace_back( &builder, &m_tree[layer] );
+
+        auto futures = DrcParallelFor( jobs.size(),
+                [&]( size_t i )
+                {
+                    *jobs[i].second = jobs[i].first->Build();
+                }, 1 );
+        futures.wait();
+        futures.get();
         m_builders.clear();
     }
 
@@ -723,8 +751,29 @@ public:
                                       const std::function<bool( int, int )>& aProgressReporter,
                                       const std::function<bool()>& aCancelled ) const
     {
-        std::vector<PAIR_INFO> pairsToVisit = collectCollidingPairs( aRefTree, aLayerPairs, aMaxClearance );
-        size_t                 count = pairsToVisit.size();
+        // The trees are immutable after Build(). Concatenate in the same
+        // order as the serial sweep to preserve hit selection and limits.
+        std::vector<std::vector<PAIR_INFO>> byLayer( aLayerPairs.size() );
+        auto collect = DrcParallelFor( aLayerPairs.size(),
+                [&]( size_t i )
+                {
+                    byLayer[i] = collectCollidingPairs( aRefTree, { aLayerPairs[i] }, aMaxClearance );
+                }, 1 );
+        collect.wait();
+        collect.get();
+
+        size_t count = 0;
+
+        for( const auto& layer : byLayer )
+            count += layer.size();
+
+        std::vector<PAIR_INFO> pairsToVisit;
+        pairsToVisit.reserve( count );
+
+        for( auto& layer : byLayer )
+            pairsToVisit.insert( pairsToVisit.end(), layer.begin(), layer.end() );
+
+        byLayer.clear();
 
         std::vector<std::unique_ptr<RESULT>> results( count );
         std::atomic<size_t>                  done( 0 );
@@ -735,10 +784,10 @@ public:
                     if( !aCancelled() )
                     {
                         const PAIR_INFO& pair = pairsToVisit[ii];
-                        auto             result = std::make_unique<RESULT>();
+                        RESULT           result{};
 
-                        if( aTest( pair.layerPair, pair.refItem, pair.testItem, *result ) )
-                            results[ii] = std::move( result );
+                        if( aTest( pair.layerPair, pair.refItem, pair.testItem, result ) )
+                            results[ii] = std::make_unique<RESULT>( std::move( result ) );
                     }
 
                     done.fetch_add( 1, std::memory_order_relaxed );

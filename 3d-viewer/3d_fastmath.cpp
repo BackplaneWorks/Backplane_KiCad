@@ -33,8 +33,28 @@
 // http://www.musicdsp.org/showone.php?id=273
 
 
-// set the initial seed to whatever you like
-static int s_randSeed = 1;
+// Keep the original recurrences, but give each work item a reproducible
+// stream, independent of the scheduling order. Unsigned multiplication
+// defines the wraparound used by the original signed generator.
+static thread_local uint32_t s_randSeed = 1;
+static thread_local unsigned long s_nextRandSeed = 1;
+
+
+void SeedRaytracingSamples( uint32_t aX, uint32_t aY )
+{
+    // Mix adjacent tile positions before using them as multiplicative seeds.
+    uint32_t seed = aX * 0x9e3779b9u + aY * 0x85ebca6bu + 1;
+    seed ^= seed >> 16;
+    seed *= 0x7feb352du;
+    seed ^= seed >> 15;
+    seed *= 0x846ca68bu;
+    seed ^= seed >> 16;
+
+    s_randSeed = seed | 1u;
+    s_nextRandSeed = seed;
+}
+
+
 
 // fast rand float, using full 32bit precision
 // returns in the range [-1, 1] (not confirmed)
@@ -42,14 +62,13 @@ float Fast_RandFloat()
 {
     s_randSeed *= 16807;
 
-    return (float)s_randSeed * 4.6566129e-010f;
+    return static_cast<float>( static_cast<int32_t>( s_randSeed ) ) * 4.6566129e-010f;
 }
 
 
 // Fast rand, as described here:
 // http://wiki.osdev.org/Random_Number_Generator
 
-static unsigned long int s_nextRandSeed = 1;
 
 int Fast_rand( void ) // RAND_MAX assumed to be 32767
 {

@@ -32,6 +32,7 @@
 #include <display_footprints_frame.h>
 #include <kiface_services.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <set>
@@ -89,6 +90,8 @@ void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std:
     if( !adapter )
         return;
 
+    std::unique_ptr<FOOTPRINT> footprint;
+
     if( fpID.GetLibNickname().empty() )
     {
         for( const LIBRARY_TABLE_ROW* row : adapter->Rows() )
@@ -99,15 +102,38 @@ void getFootprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std:
     }
     else
     {
-        adapter->LoadOne( fpID.GetLibNickname() );
-    }
+        const wxString nickname = fpID.GetLibNickname();
+        const wxString name = fpID.GetLibItemName();
+        auto           row = adapter->GetRow( nickname );
 
-    std::unique_ptr<FOOTPRINT> footprint;
+        // LoadOne forcibly rebuilds even a library just parsed for another
+        // pad map. In CLI jobs, validate the native library and read the
+        // matching file directly. Never use an unchecked name as a path.
+        if( !Pgm().IsGUI() && row && ( *row )->Type() == wxS( "KiCad" )
+            && adapter->HasLibrary( nickname, true ) )
+        {
+            try
+            {
+                auto names = adapter->GetFootprintNames( nickname, false );
+
+                if( std::find( names.begin(), names.end(), name ) != names.end() )
+                    footprint = adapter->FootprintOnDisk( nickname, name );
+            }
+            catch( const IO_ERROR& )
+            {
+                // Preserve the original reload and error handling on failure.
+            }
+        }
+
+        if( !footprint )
+            adapter->LoadOne( nickname );
+    }
 
     // This runs across the kiface boundary, so let nothing escape into the caller's ERC loop.
     try
     {
-        footprint.reset( adapter->LoadFootprintWithOptionalNickname( fpID, false ) );
+        if( !footprint )
+            footprint.reset( adapter->LoadFootprintWithOptionalNickname( fpID, false ) );
     }
     catch( ... )
     {

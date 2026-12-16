@@ -20,6 +20,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <settings/settings_manager.h>
 #include <optional>
+#include <random>
 
 #include <pcbnew/board.h>
 #include <board_design_settings.h>
@@ -54,6 +55,7 @@
 #include <router/pns_solid.h>
 #include <router/pns_topology.h>
 #include <router/pns_via.h>
+#include <router/pns_utils.h>
 
 static bool isCopper( const PNS::ITEM* aItem )
 {
@@ -385,6 +387,182 @@ struct PNS_TEST_FIXTURE
 PNS::RULE_RESOLVER* MOCK_PNS_KICAD_IFACE::GetRuleResolver()
 {
     return &m_testFixture->m_ruleResolver;
+}
+
+
+BOOST_AUTO_TEST_CASE( PNSPlainLineSimplify )
+{
+    std::mt19937 gen( 1066 );
+
+    for( int sample = 0; sample < 512; ++sample )
+    {
+        SHAPE_LINE_CHAIN path;
+        VECTOR2I p( 0, 0 );
+
+        for( int j = 0; j < 4 + sample % 91; ++j )
+        {
+            if( sample && gen() % 4 )
+                p += VECTOR2I( gen() % 20, int( gen() % 5 ) - 2 );
+
+            path.Append( p, true );
+        }
+
+        auto unique = path.CPoints();
+        unique.erase( std::unique( unique.begin(), unique.end() ), unique.end() );
+
+        SHAPE_LINE_CHAIN duplicatesOnly( path );
+        duplicatesOnly.Simplify2( false );
+        BOOST_CHECK( duplicatesOnly.CPoints() == unique );
+
+        // Reference using the unmodified input for all look-ahead reads.
+        std::vector<VECTOR2I> expected;
+        for( size_t i = 0; i < unique.size(); ++i )
+        {
+            const VECTOR2I origin = unique[i];
+            expected.push_back( origin );
+
+            while( i + 2 < unique.size() )
+            {
+                SEG span( origin, unique[i + 2] );
+
+                if( span.LineDistance( unique[i + 1] ) > 1
+                    && !span.Collinear( SEG( origin, unique[i + 1] ) ) )
+                    break;
+
+                ++i;
+            }
+        }
+
+        path.Simplify2( true );
+        BOOST_CHECK( path.CPoints() == expected );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( PNSFirstSelfIntersection )
+{
+    using HIT = std::tuple<int, int, VECTOR2I>;
+
+    auto exhaustive = []( const SHAPE_LINE_CHAIN& path ) -> std::optional<HIT>
+    {
+        for( int i = 0; i < path.SegmentCount(); ++i )
+        {
+            const SEG a = path.CSegment( i );
+
+            for( int j = i + 1; j < path.SegmentCount(); ++j )
+            {
+                const SEG b = path.CSegment( j );
+
+                if( j != i + 1 && a.Contains( b.A ) )
+                    return HIT( i, j, b.A );
+
+                if( !( path.IsClosed() && i == 0 && j == path.SegmentCount() - 1 )
+                    && a.Contains( b.B ) )
+                    return HIT( i, j, b.B );
+
+                if( auto p = a.Intersect( b, true ) )
+                    return HIT( i, j, *p );
+            }
+        }
+
+        return std::nullopt;
+    };
+
+    std::mt19937 gen( 13579 );
+
+    for( int n : { 2, 7, 62, 63, 64, 65, 127, 249, 512 } )
+    {
+        for( int sample = 0; sample < 40; ++sample )
+        {
+            SHAPE_LINE_CHAIN path;
+
+            for( int i = 0; i <= n; ++i )
+            {
+                if( sample >= 36 )
+                    path.Append( int( gen() % 1000 ), int( gen() % 1000 ) );
+                else if( sample >= 32 )
+                    path.Append( int( gen() % 3 ), ( n - i ) * 1000 );
+                else
+                    path.Append( i * 1000, int( gen() % 2000 ) );
+            }
+
+            // Exercise the tolerance, multiple loops, sweep boundaries and the closing edge.
+            if( sample % 4 == 1 )
+                path.Append( path.CPoint( 1 ) + VECTOR2I( 1, 1 ) );
+            else if( sample % 4 == 2 )
+                path.Append( path.CPoint( n / 2 ) + VECTOR2I( 0, 2 ) );
+            else if( sample % 4 == 3 )
+                path.Append( 0, 1000 );
+
+            path.SetClosed( sample % 8 >= 4 );
+            const auto ref = exhaustive( path );
+            const auto hit = path.SelfIntersecting();
+
+            BOOST_REQUIRE_EQUAL( bool( hit ), bool( ref ) );
+
+            if( hit )
+                BOOST_CHECK( HIT( hit->index_our, hit->index_their, hit->p ) == *ref );
+        }
+    }
+
+    // Replay a sequence of local edits, including removal of the previous
+    // first crossing and insertions on either side of an unchanged crossing.
+    std::vector<VECTOR2I> points;
+
+    for( int i = 0; i < 150; ++i )
+        points.emplace_back( 1000 * i, 0 );
+
+    for( int step = 0; step < 240; ++step )
+    {
+        int pos = gen() % ( points.size() - 10 );
+        int length = gen() % 10;
+        points.erase( points.begin() + pos, points.begin() + pos + length );
+
+        for( int j = 0; j < length + step % 3 - 1; ++j )
+            points.emplace( points.begin() + pos, pos * 1000 + int( gen() % 4000 ), int( gen() % 7 ) );
+
+        SHAPE_LINE_CHAIN path;
+
+        for( auto p : points )
+            path.Append( p );
+
+        const auto ref = exhaustive( path );
+
+        for( int repeat = 0; repeat < 2; ++repeat )
+        {
+            const auto hit = path.SelfIntersecting();
+            BOOST_REQUIRE_EQUAL( bool( hit ), bool( ref ) );
+
+            if( hit )
+                BOOST_CHECK( HIT( hit->index_our, hit->index_their, hit->p ) == *ref );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( PNSTransitionWithEmptyHead )
+{
+    SHAPE_LINE_CHAIN tail;
+    tail.Append( 0, 0 );
+    tail.Append( 100, 0 );
+    tail.Append( 200, 100 );
+    tail.Append( 200, 200 );
+    tail.Append( 300, 300 );
+    SHAPE_LINE_CHAIN head;
+
+    SHAPE_LINE_CHAIN path = PNS::TransitionPath( tail, head );
+    BOOST_REQUIRE_EQUAL( path.PointCount(), 4 );
+
+    for( int i = 0; i < path.PointCount(); ++i )
+        BOOST_CHECK( path.CPoint( i ) == tail.CPoint( i + 1 ) );
+
+    head.Append( 300, 300 );
+    head.Append( 400, 300 );
+    head.Append( 500, 400 );
+    head.Append( 600, 400 );
+    path = PNS::TransitionPath( tail, head );
+    BOOST_REQUIRE_EQUAL( path.PointCount(), 6 );
+    BOOST_CHECK( path.CLastPoint() == head.CPoint( 2 ) );
 }
 
 
@@ -892,6 +1070,70 @@ BOOST_AUTO_TEST_CASE( DRCGeometryDependentRulesArePerConstraint )
     BOOST_CHECK( engine->HasGeometryDependentRules( ASSERTION_CONSTRAINT ) );
     BOOST_CHECK( !engine->HasGeometryDependentRules( CLEARANCE_CONSTRAINT ) );
     BOOST_CHECK( !engine->HasGeometryDependentRules( DIFF_PAIR_GAP_CONSTRAINT ) );
+    BOOST_CHECK( !engine->ClearanceDependsOnPosition() );
+    DRC_ENGINE::CLEARANCE_TESTS tests;
+    BOOST_CHECK( engine->GetUnaryClearanceTests( tests ) );
+    BOOST_CHECK( tests.empty() );
+}
+
+
+// An owned obstacle can change its net or free-pad state without changing
+// address. A temporary probe must see the current rule inputs immediately.
+BOOST_AUTO_TEST_CASE( PNSClearanceMutableObstacle )
+{
+    SETTINGS_MANAGER       settings;
+    std::unique_ptr<BOARD> board;
+    KI_TEST::LoadBoard( settings, "component_classes_drc", board );
+    PNS_KICAD_IFACE_BASE iface;
+    PNS::ROUTER router;
+    PNS::ROUTING_SETTINGS config( nullptr, "" );
+    iface.SetBoard( board.get() );
+    router.SetInterface( &iface );
+    router.LoadSettings( &config );
+    router.SyncWorld();
+
+    PNS::RULE_RESOLVER* rules = iface.GetRuleResolver();
+    BOOST_REQUIRE( rules );
+    BOOST_REQUIRE( board->FindNet( 1 ) );
+    BOOST_REQUIRE( board->FindNet( 2 ) );
+
+    PCB_TRACK parent( board.get() );
+    parent.SetLayer( F_Cu );
+    parent.SetNet( board->FindNet( 2 ) );
+    PNS::ITEM_OWNER owner;
+    PNS::SEGMENT other( SEG( 0, 0, 1000, 0 ), board->FindNet( 2 ) );
+    PNS::SEGMENT head( SEG( 0, 0, 0, 1000 ), board->FindNet( 1 ) );
+    head.SetLayer( iface.GetPNSLayerFromBoardLayer( F_Cu ) );
+    other.SetLayer( head.Layer() );
+    head.SetWidth( 100000 );
+    other.SetWidth( 100000 );
+    other.SetOwner( &owner );
+
+    for( bool boardItem : { false, true } )
+    {
+        other.SetParent( boardItem ? &parent : nullptr );
+        other.SetNet( board->FindNet( 2 ) );
+        int clearance = rules->Clearance( &other, &head );
+        BOOST_REQUIRE_GE( clearance, 0 );
+        other.SetIsFreePad();
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), -1 );
+        other.SetIsFreePad( false );
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), clearance );
+        other.SetNet( head.Net() );
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), -1 );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( PNSClearanceInsideCourtyard )
+{
+    SETTINGS_MANAGER       settingsManager;
+    std::unique_ptr<BOARD> board;
+    KI_TEST::LoadBoard( settingsManager, "courtyard_via_layers/courtyard_via_layers", board );
+    BOOST_REQUIRE( board->GetDesignSettings().m_DRCEngine );
+    BOOST_CHECK( board->GetDesignSettings().m_DRCEngine->ClearanceDependsOnPosition() );
+    DRC_ENGINE::CLEARANCE_TESTS tests;
+    BOOST_CHECK( !board->GetDesignSettings().m_DRCEngine->GetUnaryClearanceTests( tests ) );
 }
 
 
@@ -2199,6 +2441,60 @@ PNS::SOLID* makePad( const VECTOR2I& aPos, PNS::NET_HANDLE aNet, bool aFreePad =
     return s;
 }
 } // namespace
+
+
+BOOST_FIXTURE_TEST_CASE( PNSDiagonalObstacleSearch, PNS_TEST_FIXTURE )
+{
+    PNS::NODE world;
+    world.SetMaxClearance( 300000 );
+    world.SetRuleResolver( &m_ruleResolver );
+    std::mt19937 gen( 98765 );
+
+    for( int i = 0; i < 300; ++i )
+    {
+        VECTOR2I pos( int( gen() % 10000000 ), int( gen() % 10000000 ) );
+        auto* pad = makePad( pos, (PNS::NET_HANDLE) 1 );
+
+        if( i % 3 == 0 )
+            pad->SetHole( new PNS::HOLE( new SHAPE_CIRCLE( pos + VECTOR2I( 900000, 0 ), 100000 ) ) );
+
+        world.AddRaw( pad );
+    }
+
+    // A negative fixed override keeps the resolver's exact clearance and
+    // forces the ordinary rectangular query, including full hole recursion.
+    PNS::COLLISION_SEARCH_OPTIONS reference;
+    reference.SetFixedClearanceOverride( -1 );
+
+    for( int i = 0; i < 100; ++i )
+    {
+        const int offset = int( gen() % 8000000 ) - 4000000;
+        VECTOR2I a( 0, offset );
+        VECTOR2I b( 10000000, offset + 10000000 );
+
+        if( i % 2 )
+            std::swap( a.y, b.y );
+
+        if( i % 4 >= 2 )
+            std::swap( a, b );
+
+        PNS::SEGMENT probe( SEG( a, b ), (PNS::NET_HANDLE) 2 );
+        probe.SetLayers( PNS_LAYER_RANGE( F_Cu ) );
+        probe.SetWidth( 99999 + i * 1000 );
+        PNS::NODE::OBSTACLES full, filtered;
+        world.QueryColliding( &probe, full, reference );
+        world.QueryColliding( &probe, filtered );
+        BOOST_REQUIRE( full == filtered );
+
+        auto other = filtered.begin();
+
+        for( const auto& obstacle : full )
+        {
+            BOOST_CHECK_EQUAL( obstacle.m_clearance, other->m_clearance );
+            ++other;
+        }
+    }
+}
 
 
 // Cross-net via vs via with no physical rules: ordinary CT_CLEARANCE applies.

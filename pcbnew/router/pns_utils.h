@@ -65,6 +65,9 @@ SHAPE_RECT ApproximateSegmentAsRect( const SHAPE_SEGMENT& aSeg );
 OPT_BOX2I ChangedArea( const ITEM* aItemA, const ITEM* aItemB );
 OPT_BOX2I ChangedArea( const LINE& aLineA, const LINE& aLineB );
 
+/// Join the last three tail segments to the first two available head segments.
+SHAPE_LINE_CHAIN TransitionPath( const SHAPE_LINE_CHAIN& aTail, const SHAPE_LINE_CHAIN& aHead );
+
 void HullIntersection( const SHAPE_LINE_CHAIN& hull, const SHAPE_LINE_CHAIN& line,
                        std::vector<SHAPE_LINE_CHAIN::INTERSECTION>& ips );
 

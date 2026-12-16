@@ -243,14 +243,17 @@ void DRC_TEST_PROVIDER_SOLDER_MASK::buildRTrees()
     m_fullSolderMaskRTree = std::make_unique<DRC_RTREE>();
     m_itemTree = std::make_unique<DRC_RTREE>();
 
+    std::vector<BOARD_ITEM*> features;
     forEachGeometryItem( s_allBasicItems, layers,
             [&]( BOARD_ITEM* item ) -> bool
             {
-                ++count;
+                features.push_back( item );
                 return true;
             } );
 
-    forEachGeometryItem( s_allBasicItems, layers,
+    count = features.size();
+
+    auto process =
             [&]( BOARD_ITEM* item ) -> bool
             {
                 if( !reportProgress( ii++, count, progressDelta ) )
@@ -258,16 +261,28 @@ void DRC_TEST_PROVIDER_SOLDER_MASK::buildRTrees()
 
                 addItemToRTrees( item );
                 return true;
-            } );
+            };
 
-    solderMask->GetFill( F_Mask )->Simplify();
-    solderMask->GetFill( B_Mask )->Simplify();
-
-    if( m_webWidth > 0 )
+    for( BOARD_ITEM* item : features )
     {
-        solderMask->GetFill( F_Mask )->Deflate( m_webWidth / 2, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, m_maxError );
-        solderMask->GetFill( B_Mask )->Deflate( m_webWidth / 2, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, m_maxError );
+        if( !process( item ) )
+            break;
     }
+
+    // Each side owns a separate polygon set. Complete both operations
+    // on it before triangulation and serial insertion into the mask tree.
+    auto front = solderMask->GetFill( F_Mask );
+    auto back = solderMask->GetFill( B_Mask );
+    auto buildMasks = DrcParallelFor( 2, [&]( size_t i )
+    {
+        auto fill = i ? back : front;
+        fill->Simplify();
+
+        if( m_webWidth > 0 )
+            fill->Deflate( m_webWidth / 2, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, m_maxError );
+    }, 1 );
+    buildMasks.wait();
+    buildMasks.get();
 
     solderMask->SetFillFlag( F_Mask, true );
     solderMask->SetFillFlag( B_Mask, true );
@@ -298,14 +313,17 @@ void DRC_TEST_PROVIDER_SOLDER_MASK::testSilkToMaskClearance()
     int          count = 0;
     int          ii = 0;
 
+    std::vector<BOARD_ITEM*> features;
     forEachGeometryItem( s_allBasicItems, silkLayers,
             [&]( BOARD_ITEM* item ) -> bool
             {
-                ++count;
+                features.push_back( item );
                 return true;
             } );
 
-    forEachGeometryItem( s_allBasicItems, silkLayers,
+    count = features.size();
+
+    auto process =
             [&]( BOARD_ITEM* item ) -> bool
             {
                 if( m_drcEngine->IsErrorLimitExceeded( DRCE_SILK_MASK_CLEARANCE ) )
@@ -356,7 +374,13 @@ void DRC_TEST_PROVIDER_SOLDER_MASK::testSilkToMaskClearance()
                 }
 
                 return true;
-            } );
+            };
+
+    for( BOARD_ITEM* item : features )
+    {
+        if( !process( item ) )
+            break;
+    }
 }
 
 
