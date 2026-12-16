@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Native multi-board editor files. Legacy assembly.proto retains its original wire names.
+syntax = "proto3";
+package kiapi.backplane.assembly;
+import "common/types/base_types.proto";
+
+message GetMultiBoard {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  string path = 2;
+}
+message OpenMultiBoardEditor {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  string path = 2;
+}
+// Use native records as serialized by MB_SCHEMATIC / MB_ASSEMBLY.
+// Changes run in order on a private copy. Save is explicit.
+message EditMultiBoard {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  string path = 2;
+  string source = 3; // optional complete .kicad_mbsch or .kicad_mbasm text
+  repeated Edit edits = 4;
+  bool save = 5;
+  string expected_source = 6; // optional optimistic concurrency check
+}
+message Edit {
+  string action = 1; // create, update, delete, discover, auto_map, reverse, swap, resolve
+  string kind = 2; // module, entry, pin, connection, instance, mate
+  string id = 3;
+  string module_id = 4; // entry/pin parent
+  string entry = 5; // pin parent
+  string record = 6; // one native record, or child path for discover
+  uint32 row_a = 7;
+  uint32 row_b = 8;
+}
+message ValidateMultiBoard {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  string path = 2;
+  string source = 3;
+  double min_clearance_mm = 4;
+}
+// Apply only actions from the exact validation preview. Import returns staged
+// source. Push changes the open child PCB in one commit. Neither writes files.
+message ApplyMultiBoardEco {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  string path = 2;
+  string source = 3;
+  bool push_to_board = 4;
+  string expected_diff_json = 5;
+  repeated string action_ids = 6;
+}
+message MultiBoardResponse {
+  string source = 1;
+  string erc_json = 2;
+  string import_diff_json = 3;
+  string push_diff_json = 4;
+  string netlist_json = 5;
+  string bom_json = 6;
+  string manifest_json = 7;
+  repeated Collision collisions = 8;
+  repeated Alignment alignment = 9;
+}
+message Collision {
+  string first_instance = 1;
+  string first_component = 2;
+  string second_instance = 3;
+  string second_component = 4;
+  double clearance_mm = 5;
+}
+message Alignment {
+  string mate_id = 1;
+  string from_pin = 2;
+  string to_pin = 3;
+  double lateral_error_mm = 4;
+  double z_gap_mm = 5;
+  bool aligned = 6;
+}

@@ -57,6 +57,7 @@ set( KICAD_SRCS
     multiboard/mb_frame.cpp
     multiboard/mb_sch_frame.cpp
     multiboard/mb_asm_frame.cpp
+    ${CMAKE_SOURCE_DIR}/common/multiboard/mb_occt.cpp
     )
 
 set( KICAD_CLI_SRCS

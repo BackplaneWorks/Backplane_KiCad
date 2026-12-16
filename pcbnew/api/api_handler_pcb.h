@@ -58,6 +58,9 @@ void ApplyOdbJobRequest( const kiapi::board::jobs::RunBoardJobExportODB& aReques
                          JOB_EXPORT_PCB_ODB& aJob );
 
 
+namespace kiapi::backplane::openems { class OpenEmsResponse; }
+namespace kiapi::backplane::rigid_flex { class RigidFlexResponse; }
+namespace kiapi::backplane::assembly { class MultiBoardResponse; }
 class BOARD_PLAN;
 class DRC_RULE;
 class HOST_MARKERS_ITEM;
@@ -430,6 +433,22 @@ protected:
     handleGetDocumentModifiedState( const HANDLER_CONTEXT<commands::GetDocumentModifiedState>& aCtx ) override;
 
 private:
+    void registerOpenEmsHandlers();
+    template<typename T>
+    HANDLER_RESULT<kiapi::backplane::openems::OpenEmsResponse> handleOpenEms( const HANDLER_CONTEXT<T>& aCtx );
+
+    kiapi::backplane::rigid_flex::RigidFlexResponse rigidFlexState();
+    bool m_folded = false;
+    double m_foldFraction = 1.0;
+    std::map<std::string, double> m_bendFractions;
+    void registerRigidFlexHandlers();
+    template<typename T>
+    HANDLER_RESULT<kiapi::backplane::rigid_flex::RigidFlexResponse> handleRigidFlex( const HANDLER_CONTEXT<T>& aCtx );
+
+    void registerMultiBoardHandlers();
+    template<typename T>
+    HANDLER_RESULT<kiapi::backplane::assembly::MultiBoardResponse> handleMultiBoard( const HANDLER_CONTEXT<T>& aCtx );
+
     PCB_CONTEXT* pcbContext() const { return static_cast<PCB_CONTEXT*>( context() ); }
 
     PCB_EDIT_FRAME* frame() const;

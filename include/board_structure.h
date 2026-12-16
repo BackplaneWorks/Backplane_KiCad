@@ -237,7 +237,8 @@ public:
     // radius rather than a shorter strip.
     static VECTOR3D FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& aBends,
                                  const VECTOR3D& aFlatPoint, double aThicknessMm = 0.0,
-                                 double aBendDatumZ = 0.0, double aFoldFraction = 1.0 );
+                                 double aBendDatumZ = 0.0, double aFoldFraction = 1.0,
+                                 const std::map<std::string, double>* aOverrides = nullptr );
 
     // Test the complete base/adhesive/reinforcement tolerance interval against
     // a connector's required mating interval.

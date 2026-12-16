@@ -86,6 +86,13 @@ public:
      */
     void ShowSettingsDialog();
 
+    const PROJECT_SETUP& ProjectSetup() const { return m_setup; }
+    void ApplyProjectSetup( const PROJECT_SETUP& aSetup )
+    {
+        m_setup = aSetup;
+        SyncFromBoard( false );
+    }
+
     bool IsSimulationRunning() const { return m_running.load(); }
 
     const SIMULATION_RESULT& GetLastResult() const { return m_lastResult; }

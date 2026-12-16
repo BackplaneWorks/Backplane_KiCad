@@ -324,9 +324,10 @@ void PCB_IO_KICAD_SEXPR::SaveBoard( const wxString& aFileName, BOARD& aBoard,
     FormatBoardToFormatter( &formatter, &aBoard, aProperties );
     formatter.Finish();
     auto& metadata = aBoard.BackplaneMetadata();
+    const auto& structure = aBoard.GetBoardStructure();
     metadata.CaptureExtension( wxS( "root" ), "board_structure",
-                               aBoard.GetBoardStructure().Empty() ? nlohmann::json()
-                                                                 : aBoard.GetBoardStructure().ToJson() );
+                               structure.Empty() && structure.unknown.empty()
+                                       ? nlohmann::json() : structure.ToJson() );
     metadata.Save( aFileName );
 
     // The routing plan travels with the board (docs/backplane/floorplanner.md).

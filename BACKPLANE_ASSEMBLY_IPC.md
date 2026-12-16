@@ -101,3 +101,32 @@ separate viewer concern.
 The assembly port is based on upstream master `fe761fb867`; its headless
 regression is `scripts/backplane-assembly-regression.py`. Folded rigid-flex
 presentation is intentionally left to the separate structure/3D-viewer port.
+
+## Native multi-board editors
+
+The `assembly` capability and existing wire names remain available for
+manifest clients. Native operations use the `multiboard` capability and
+the `kiapi.backplane.assembly` namespace in
+[multiboard.proto](api/proto/backplane/multiboard.proto). Supply `board`
+and an absolute `.kicad_mbsch` or `.kicad_mbasm` path.
+
+* `OpenMultiBoardEditor` opens the appropriate frame through the project
+  manager. `GetMultiBoard` reads the current editor or the saved model.
+* `EditMultiBoard` stages a batch against canonical source. Supply a single
+  native record for each create or update. Use `save` to persist, with
+  `expected_source` from the previous read to detect concurrent edits.
+  Saving refuses a dirty editor. Schematic batches also support discovery,
+  automatic pin mapping, pin swapping and reversal. Assembly batches can
+  resolve connector mates.
+* `ValidateMultiBoard` previews import and push ECO actions, cross-board
+  ERC, netlist and BOM. For assemblies it returns alignment and collisions
+  using the viewer's OpenCascade routine. Positive clearance uses envelopes.
+* `ApplyMultiBoardEco` accepts selected `action_ids` and the corresponding
+  `expected_diff_json` from validation. Import returns a staged schematic.
+  With `push_to_board` the target must be the open child PCB for all selected
+  actions. The command checks pad nets before making one board commit.
+  Use `SaveDocument` for that child and refresh the import preview afterwards.
+
+The legacy manifest loader can project a saved native assembly with resolved
+connector mates for component and STEP operations. Keep JSON output and
+native editor files separate.

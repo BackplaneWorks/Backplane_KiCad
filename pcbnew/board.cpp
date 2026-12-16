@@ -4518,9 +4518,10 @@ void BOARD::SaveToHistory( const wxString& aProjectPath, std::vector<HISTORY_FIL
         // Master history/autosave serializes through a formatter, bypassing
         // SaveBoard.  Capture live construction alongside that native stage.
         auto& metadata = BackplaneMetadata();
+        const auto& structure = GetBoardStructure();
         metadata.CaptureExtension( wxS( "root" ), "board_structure",
-                                   GetBoardStructure().Empty() ? nlohmann::json()
-                                                               : GetBoardStructure().ToJson() );
+                                   structure.Empty() && structure.unknown.empty()
+                                           ? nlohmann::json() : structure.ToJson() );
         if( metadata.HasExtensionHistory() )
         {
             HISTORY_FILE_DATA companion;

@@ -775,9 +775,8 @@ void OPENEMS_SIMULATOR_FRAME::refreshModelAndUi()
 
     if( ExtractBoardEmModel( board, m_setup, settings, m_capturedSelection, m_model, &err ) )
     {
-        if( m_setup.ports.empty() && !m_model.ports.empty() )
-            m_setup.ports = m_model.ports;
-
+        // Automatic ports belong to the current extraction. Only materialize
+        // them in the project setup when the user edits the port list.
         m_lblScopeSummary->SetLabel( wxString::Format(
                 _( "%zu tracks, %zu vias, %zu pads, %zu zones\nMesh: %dx%dx%d (%zu cells)" ),
                 m_model.segments.size(), m_model.vias.size(), m_model.pads.size(),
@@ -1490,16 +1489,17 @@ void OPENEMS_SIMULATOR_FRAME::onAutoPorts( wxCommandEvent& )
 void OPENEMS_SIMULATOR_FRAME::onAddPort( wxCommandEvent& )
 {
     PORT_CONFIG p;
-    p.id           = static_cast<int>( m_setup.ports.size() ) + 1;
+    p.id           = static_cast<int>( m_model.ports.size() ) + 1;
     p.name         = "Port " + std::to_string( p.id );
     p.xMm          = 0.5 * ( m_model.xMinMm + m_model.xMaxMm );
     p.yMm          = 0.5 * ( m_model.yMinMm + m_model.yMaxMm );
-    p.active       = m_setup.ports.empty();
+    p.active       = m_model.ports.empty();
     p.impedanceOhm = 50.0;
 
     DIALOG_OPENEMS_PORT dlg( this, p, m_model );
     if( dlg.ShowModal() == wxID_OK )
     {
+        m_setup.ports = m_model.ports;
         m_setup.ports.push_back( p );
         refreshModelAndUi();
         saveProjectSetup();
@@ -1510,13 +1510,14 @@ void OPENEMS_SIMULATOR_FRAME::onAddPort( wxCommandEvent& )
 void OPENEMS_SIMULATOR_FRAME::onEditPort( wxCommandEvent& )
 {
     long sel = m_listPorts->GetNextItem( -1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED );
-    if( sel < 0 || sel >= static_cast<long>( m_setup.ports.size() ) )
+    if( sel < 0 || sel >= static_cast<long>( m_model.ports.size() ) )
         return;
 
-    PORT_CONFIG p = m_setup.ports[sel];
+    PORT_CONFIG p = m_model.ports[sel];
     DIALOG_OPENEMS_PORT dlg( this, p, m_model );
     if( dlg.ShowModal() == wxID_OK )
     {
+        m_setup.ports = m_model.ports;
         m_setup.ports[sel] = p;
         refreshModelAndUi();
         saveProjectSetup();
@@ -1527,9 +1528,10 @@ void OPENEMS_SIMULATOR_FRAME::onEditPort( wxCommandEvent& )
 void OPENEMS_SIMULATOR_FRAME::onRemovePort( wxCommandEvent& )
 {
     long sel = m_listPorts->GetNextItem( -1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED );
-    if( sel < 0 || sel >= static_cast<long>( m_setup.ports.size() ) )
+    if( sel < 0 || sel >= static_cast<long>( m_model.ports.size() ) )
         return;
 
+    m_setup.ports = m_model.ports;
     m_setup.ports.erase( m_setup.ports.begin() + sel );
     for( size_t i = 0; i < m_setup.ports.size(); ++i )
         m_setup.ports[i].id = static_cast<int>( i + 1 );

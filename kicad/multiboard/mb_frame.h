@@ -21,6 +21,7 @@
 #pragma once
 
 #include <kiway_player.h>
+#include <multiboard/mb_editor.h>
 #include <filesystem>
 
 class KICAD_MANAGER_FRAME;
@@ -30,7 +31,7 @@ namespace MULTIBOARD
 {
 class MB_CONTROL;
 
-class MB_FRAME : public KIWAY_PLAYER
+class MB_FRAME : public KIWAY_PLAYER, public MB_EDITOR
 {
 public:
     MB_FRAME( KICAD_MANAGER_FRAME* aParent, FRAME_T aType, const wxString& aTitle );
@@ -41,6 +42,8 @@ public:
     wxWindow* GetToolCanvas() const override { return m_canvasWindow; }
     void SetModified( bool aModified = true );
     bool IsModified() const { return m_modified; }
+    bool HasUnsavedChanges() const override { return IsModified(); }
+    bool ReloadSavedSource() override { return !IsModified() && LoadFile( m_filePath ); }
 
 protected:
     virtual bool LoadFile( const std::filesystem::path& aPath ) = 0;
