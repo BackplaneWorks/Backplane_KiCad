@@ -61,7 +61,7 @@ void WALKAROUND::start( const LINE& aInitialPath )
 }
 
 
-NODE::OPT_OBSTACLE WALKAROUND::nearestObstacle( const LINE& aPath )
+NODE::OPT_OBSTACLE WALKAROUND::nearestObstacle( const LINE& aPath, NODE::SEGMENT_CONTACTS* aCache )
 {
     COLLISION_SEARCH_OPTIONS opts;
 
@@ -86,7 +86,7 @@ NODE::OPT_OBSTACLE WALKAROUND::nearestObstacle( const LINE& aPath )
     // Allow for integer rounding in walkaround hulls
     opts.m_hullRoundingTolerance = HULL_ROUNDING_TOLERANCE_IU;
     
-    return m_world->NearestObstacle( &aPath, opts );
+    return m_world->NearestObstacle( &aPath, opts, aCache );
 }
 
 
@@ -174,6 +174,7 @@ struct WALKAROUND::ROUTE_CACHE
         int                   clearance;
     };
 
+    NODE::SEGMENT_CONTACTS contacts;
     std::vector<NEAREST> nearest;
     std::vector<WALK>    walks;
 };
@@ -223,7 +224,7 @@ bool WALKAROUND::singleStep( ROUTE_CACHE& aCache )
 
         if( !obstacle )
         {
-            obstacle = nearestObstacle( line );
+            obstacle = nearestObstacle( line, canReuse ? &aCache.contacts : nullptr );
 
             if( canReuse && obstacle && aCache.nearest.size() < 32 )
             {
@@ -441,11 +442,23 @@ bool WALKAROUND::singleStep( ROUTE_CACHE& aCache )
                 if( simple )
                     continue;
 
-                if( std::adjacent_find( points.begin(), points.end() ) == points.end()
-                    && !path.SelfIntersecting() )
+                if( std::adjacent_find( points.begin(), points.end() ) == points.end() )
                 {
-                    simple = true;
-                    continue;
+                    // The graph only inserts the first self-contact when it
+                    // differs from the endpoint. If the split is a no-op,
+                    // every vertex still has just its path neighbours.
+                    auto contact = path.SelfIntersecting();
+                    simple = !contact || contact->p == path.CLastPoint();
+
+                    if( !simple )
+                    {
+                        SHAPE_LINE_CHAIN split( path );
+                        split.Split( contact->p );
+                        simple = split.CPoints() == points;
+                    }
+
+                    if( simple )
+                        continue;
                 }
             }
 

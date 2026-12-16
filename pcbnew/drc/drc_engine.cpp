@@ -2680,6 +2680,14 @@ bool DRC_ENGINE::HasGeometryDependentRules( DRC_CONSTRAINT_T aConstraintType ) c
 
 bool DRC_ENGINE::ClearanceDependsOnPosition() const
 {
+    CLEARANCE_TESTS tests;
+    return !GetUnaryClearanceTests( tests ) || !tests.empty();
+}
+
+
+bool DRC_ENGINE::GetUnaryClearanceTests( CLEARANCE_TESTS& aTests ) const
+{
+    aTests.clear();
     for( auto type : { CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT, HOLE_TO_HOLE_CONSTRAINT,
                        EDGE_CLEARANCE_CONSTRAINT, PHYSICAL_CLEARANCE_CONSTRAINT,
                        PHYSICAL_HOLE_CLEARANCE_CONSTRAINT } )
@@ -2691,12 +2699,17 @@ bool DRC_ENGINE::ClearanceDependsOnPosition() const
 
         for( const DRC_ENGINE_CONSTRAINT* rule : *it->second )
         {
-            if( rule->condition && rule->condition->DependsOnItemGeometry() )
-                return true;
+            if( !rule->condition || !rule->condition->DependsOnItemGeometry() )
+                continue;
+
+            if( rule->condition->RequiresPairItems() )
+                return false;
+
+            aTests.emplace_back( rule->condition, type );
         }
     }
 
-    return false;
+    return true;
 }
 
 

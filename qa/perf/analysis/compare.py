@@ -117,6 +117,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("name")
     parser.add_argument("dest", type=Path)
+    parser.add_argument("--plot-control", default="plot-control")
     args = parser.parse_args()
     base, run = args.root / "baseline", args.root / args.name
     args.dest.mkdir(exist_ok=True, parents=True)
@@ -131,7 +132,7 @@ def main():
     for board in ("jetson", "hubble", "miner"):
         if load(base / (board + ".models.json")) != load(run / (board + ".models.json")):
             raise ValueError(f"different model inventory for {board}")
-    controls = load(args.root / "plot-control/plots.json")
+    controls = load(args.root / args.plot_control / "plots.json")
     if controls["pcbnew"] != m1["binaries"]["_pcbnew.kiface"]:
         raise ValueError("control was run against different pcbnew code")
     images = load(run / "images.json")

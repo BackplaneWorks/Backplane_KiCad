@@ -13,9 +13,12 @@ ap = argparse.ArgumentParser()
 ap.add_argument("build", type=Path)
 ap.add_argument("tracks", nargs="+", choices=("render", "router"))
 ap.add_argument("--radiance", choices=("reference", "scalar", "current", "binary", "quad"))
+ap.add_argument("--verify-pns", action="store_true")
 args = ap.parse_args()
+if args.verify_pns and (args.tracks != ["router"] or args.radiance):
+    ap.error("--verify-pns requires the router track only")
 build = args.build.resolve()
-out = build / (args.radiance or "timers")
+out = build / ("verify-pns" if args.verify_pns else args.radiance or "timers")
 for subdir in ("kicad", "perf"):
     (out / subdir).mkdir(parents=True, exist_ok=True)
 for name in ("kicad-cli", "_eeschema.kiface", "_cvpcb.kiface", "_gerbview.kiface"):
@@ -39,6 +42,9 @@ router = {
     "pns_optimizer.cpp": [("bool OPTIMIZER::Optimize( const LINE", "OPTIMIZE")],
     "time_limit.cpp": [],
 }
+if args.verify_pns:
+    import check_router
+    router.update({"pns_node.cpp": [], "pns_kicad_iface.cpp": []})
 if args.radiance == "binary":
     render["bvh_pbrt.cpp"] = []
 if args.radiance in ("reference", "scalar"):
@@ -100,6 +106,8 @@ def compile_one(spec):
         end = text.index(";", begin) + 1
         text = (text[:begin] + "bool hit = " + text[begin+7:end] +
                 "\n    ++kperf::counters.calls[kperf::LIMIT]; kperf::counters.expired += hit; return hit;" + text[end:])
+    if args.verify_pns:
+        text = check_router.instrument(name, text)
     temp = out / name
     temp.write_text(f'#include "{here}/phases.h"\n' + text)
     cmd = shlex.split(entry["command"])

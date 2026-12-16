@@ -390,6 +390,55 @@ PNS::RULE_RESOLVER* MOCK_PNS_KICAD_IFACE::GetRuleResolver()
 }
 
 
+BOOST_AUTO_TEST_CASE( PNSPlainLineSimplify )
+{
+    std::mt19937 gen( 1066 );
+
+    for( int sample = 0; sample < 512; ++sample )
+    {
+        SHAPE_LINE_CHAIN path;
+        VECTOR2I p( 0, 0 );
+
+        for( int j = 0; j < 4 + sample % 91; ++j )
+        {
+            if( sample && gen() % 4 )
+                p += VECTOR2I( gen() % 20, int( gen() % 5 ) - 2 );
+
+            path.Append( p, true );
+        }
+
+        auto unique = path.CPoints();
+        unique.erase( std::unique( unique.begin(), unique.end() ), unique.end() );
+
+        SHAPE_LINE_CHAIN duplicatesOnly( path );
+        duplicatesOnly.Simplify2( false );
+        BOOST_CHECK( duplicatesOnly.CPoints() == unique );
+
+        // Reference using the unmodified input for all look-ahead reads.
+        std::vector<VECTOR2I> expected;
+        for( size_t i = 0; i < unique.size(); ++i )
+        {
+            const VECTOR2I origin = unique[i];
+            expected.push_back( origin );
+
+            while( i + 2 < unique.size() )
+            {
+                SEG span( origin, unique[i + 2] );
+
+                if( span.LineDistance( unique[i + 1] ) > 1
+                    && !span.Collinear( SEG( origin, unique[i + 1] ) ) )
+                    break;
+
+                ++i;
+            }
+        }
+
+        path.Simplify2( true );
+        BOOST_CHECK( path.CPoints() == expected );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( PNSFirstSelfIntersection )
 {
     using HIT = std::tuple<int, int, VECTOR2I>;
@@ -428,9 +477,16 @@ BOOST_AUTO_TEST_CASE( PNSFirstSelfIntersection )
             SHAPE_LINE_CHAIN path;
 
             for( int i = 0; i <= n; ++i )
-                path.Append( i * 1000, int( gen() % 2000 ) );
+            {
+                if( sample >= 36 )
+                    path.Append( int( gen() % 1000 ), int( gen() % 1000 ) );
+                else if( sample >= 32 )
+                    path.Append( int( gen() % 3 ), ( n - i ) * 1000 );
+                else
+                    path.Append( i * 1000, int( gen() % 2000 ) );
+            }
 
-            // Exercise the tolerance, multiple loops, leaf boundaries and the closing edge.
+            // Exercise the tolerance, multiple loops, sweep boundaries and the closing edge.
             if( sample % 4 == 1 )
                 path.Append( path.CPoint( 1 ) + VECTOR2I( 1, 1 ) );
             else if( sample % 4 == 2 )
@@ -982,6 +1038,57 @@ BOOST_AUTO_TEST_CASE( DRCGeometryDependentRulesArePerConstraint )
     BOOST_CHECK( !engine->HasGeometryDependentRules( CLEARANCE_CONSTRAINT ) );
     BOOST_CHECK( !engine->HasGeometryDependentRules( DIFF_PAIR_GAP_CONSTRAINT ) );
     BOOST_CHECK( !engine->ClearanceDependsOnPosition() );
+    DRC_ENGINE::CLEARANCE_TESTS tests;
+    BOOST_CHECK( engine->GetUnaryClearanceTests( tests ) );
+    BOOST_CHECK( tests.empty() );
+}
+
+
+// An owned obstacle can change its net or free-pad state without changing
+// address. A temporary probe must see the current rule inputs immediately.
+BOOST_AUTO_TEST_CASE( PNSClearanceMutableObstacle )
+{
+    SETTINGS_MANAGER       settings;
+    std::unique_ptr<BOARD> board;
+    KI_TEST::LoadBoard( settings, "component_classes_drc", board );
+    PNS_KICAD_IFACE_BASE iface;
+    PNS::ROUTER router;
+    PNS::ROUTING_SETTINGS config( nullptr, "" );
+    iface.SetBoard( board.get() );
+    router.SetInterface( &iface );
+    router.LoadSettings( &config );
+    router.SyncWorld();
+
+    PNS::RULE_RESOLVER* rules = iface.GetRuleResolver();
+    BOOST_REQUIRE( rules );
+    BOOST_REQUIRE( board->FindNet( 1 ) );
+    BOOST_REQUIRE( board->FindNet( 2 ) );
+
+    PCB_TRACK parent( board.get() );
+    parent.SetLayer( F_Cu );
+    parent.SetNet( board->FindNet( 2 ) );
+    PNS::ITEM_OWNER owner;
+    PNS::SEGMENT other( SEG( 0, 0, 1000, 0 ), board->FindNet( 2 ) );
+    PNS::SEGMENT head( SEG( 0, 0, 0, 1000 ), board->FindNet( 1 ) );
+    head.SetLayer( iface.GetPNSLayerFromBoardLayer( F_Cu ) );
+    other.SetLayer( head.Layer() );
+    head.SetWidth( 100000 );
+    other.SetWidth( 100000 );
+    other.SetOwner( &owner );
+
+    for( bool boardItem : { false, true } )
+    {
+        other.SetParent( boardItem ? &parent : nullptr );
+        other.SetNet( board->FindNet( 2 ) );
+        int clearance = rules->Clearance( &other, &head );
+        BOOST_REQUIRE_GE( clearance, 0 );
+        other.SetIsFreePad();
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), -1 );
+        other.SetIsFreePad( false );
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), clearance );
+        other.SetNet( head.Net() );
+        BOOST_CHECK_EQUAL( rules->Clearance( &other, &head ), -1 );
+    }
 }
 
 
@@ -992,6 +1099,8 @@ BOOST_AUTO_TEST_CASE( PNSClearanceInsideCourtyard )
     KI_TEST::LoadBoard( settingsManager, "courtyard_via_layers/courtyard_via_layers", board );
     BOOST_REQUIRE( board->GetDesignSettings().m_DRCEngine );
     BOOST_CHECK( board->GetDesignSettings().m_DRCEngine->ClearanceDependsOnPosition() );
+    DRC_ENGINE::CLEARANCE_TESTS tests;
+    BOOST_CHECK( !board->GetDesignSettings().m_DRCEngine->GetUnaryClearanceTests( tests ) );
 }
 
 

@@ -254,11 +254,13 @@ struct NODE::DEFAULT_OBSTACLE_VISITOR : public OBSTACLE_VISITOR
     // Project a diagonal probe onto its normal as well as the two R-tree axes.
     // An L-infinity expansion by r projects to [-2r, 2r], conservatively covering
     // the Euclidean clearance disk and integer rounding at both endpoints.
+    int     m_tracks = -1;
     int     m_sign = 0;
     int64_t m_low = 0;
     int64_t m_high = 0;
 
-    DEFAULT_OBSTACLE_VISITOR( COLLISION_SEARCH_CONTEXT* aCtx, const ITEM* aItem, int aMaxClearance ) :
+    DEFAULT_OBSTACLE_VISITOR( COLLISION_SEARCH_CONTEXT* aCtx, const ITEM* aItem, int aMaxClearance,
+                              const RULE_RESOLVER* aRules ) :
         OBSTACLE_VISITOR( aItem ),
         m_ctx( aCtx )
     {
@@ -267,6 +269,9 @@ struct NODE::DEFAULT_OBSTACLE_VISITOR : public OBSTACLE_VISITOR
         {
             return;
         }
+
+        if( aRules && ( !aItem->BoardItem() || aItem->BoardItem()->Type() == PCB_TRACE_T ) )
+            m_tracks = aRules->TrackClearanceBound();
 
         const SEGMENT* segment = static_cast<const SEGMENT*>( aItem );
         const SEG&     seg = segment->Seg();
@@ -327,6 +332,20 @@ struct NODE::DEFAULT_OBSTACLE_VISITOR : public OBSTACLE_VISITOR
             return true;
         }
 
+        // The mixed R-tree must include board edges and pad overrides.
+        // Two copper tracks have neither. Test the exact segment predicate
+        // at their worst rule clearance before paying for rule resolution.
+        if( m_tracks >= 0 && m_tracks < MAXIMUM_CLEARANCE && aCandidate->Kind() == ITEM::SEGMENT_T
+            && ( !aCandidate->BoardItem() || aCandidate->BoardItem()->Type() == PCB_TRACE_T ) )
+        {
+            const SEGMENT* a = static_cast<const SEGMENT*>( aCandidate );
+            const SEGMENT* b = static_cast<const SEGMENT*>( m_item );
+            int64_t margin = m_tracks + ( int64_t( a->Width() ) + b->Width() + 1 ) / 2 + 2;
+
+            if( margin >= 0 && margin < INT_MAX && !b->Seg().Collide( a->Seg(), int( margin ) ) )
+                return true;
+        }
+
         if( !aCandidate->Collide( m_item, m_node, m_layerContext.value_or( -1 ), m_ctx ) )
             return true;
 
@@ -347,7 +366,7 @@ int NODE::QueryColliding( const ITEM* aItem, NODE::OBSTACLES& aObstacles,
     if( aItem->IsVirtual() )
         return 0;
 
-    DEFAULT_OBSTACLE_VISITOR visitor( &ctx, aItem, m_maxClearance );
+    DEFAULT_OBSTACLE_VISITOR visitor( &ctx, aItem, m_maxClearance, m_ruleResolver );
 
 #ifdef DEBUG
     assert( allocNodes.find( this ) != allocNodes.end() );
@@ -370,18 +389,42 @@ int NODE::QueryColliding( const ITEM* aItem, NODE::OBSTACLES& aObstacles,
 
 
 NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
-                                          const COLLISION_SEARCH_OPTIONS& aOpts )
+                                          const COLLISION_SEARCH_OPTIONS& aOpts,
+                                          SEGMENT_CONTACTS* aCache )
 {
     OBSTACLES obstacleSet;
 
     for( int i = 0; i < aLine->CLine().SegmentCount(); i++ )
     {
-        // Note: Clearances between &s and other items are cached,
-        // which means they'll be the same for all segments in the line.
-        // Disabling the cache will lead to slowness.
-
         const SEGMENT s( *aLine, aLine->CLine().CSegment( i ) );
-        QueryColliding( &s, obstacleSet, aOpts );
+
+        if( !aCache || aOpts.m_limitCount >= 0 )
+        {
+            QueryColliding( &s, obstacleSet, aOpts );
+            continue;
+        }
+
+        const SEG& seg = s.Seg();
+        SEGMENT_CONTACTS::key_type key{ seg.A.x, seg.A.y, seg.B.x, seg.B.y };
+        auto [it, inserted] = aCache->try_emplace( key );
+
+        if( inserted )
+        {
+            OBSTACLES contacts;
+            QueryColliding( &s, contacts, aOpts );
+
+            for( const OBSTACLE& obs : contacts )
+                it->second.emplace_back( obs.m_item, obs.m_clearance );
+        }
+
+        for( const auto& [item, clearance] : it->second )
+        {
+            OBSTACLE obs{};
+            obs.m_head = const_cast<SEGMENT*>( &s );
+            obs.m_item = item;
+            obs.m_clearance = clearance;
+            obstacleSet.insert( obs );
+        }
     }
 
     if( aLine->EndsWithVia() )

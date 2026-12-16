@@ -23,13 +23,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("dest", type=Path)
+    parser.add_argument("--run", default="w2")
+    parser.add_argument("--validity", default="validity-after")
     args = parser.parse_args()
     root = args.root
-    summary, details, stacks = [], [], []
+    summary, details, stacks, sites = [], [], [], []
     for board in ("jetson", "hubble", "miner"):
         for mode in ("shove", "walkaround"):
             path = Path(board) / mode
-            for name in ("base", "w2"):
+            for name in ("base", args.run):
                 keys = dict(board=board, mode=mode, run=name)
                 timer = root / ("timings-" + name) / path / "timer"
                 phases = rows(timer / "stderr", "PROFILE_MOVE")
@@ -44,21 +46,34 @@ def main():
                                         expired_checks=expired))
                 profile = root / ("inclusive-" + name) / path / "profile1/inclusive.json"
                 sampled = json.loads(profile.read_bytes())
+                # Keep source locations below the outer router frames, too.
+                # Limit paths to the source tree. Inclusive sites overlap.
+                for group in ("all", "slow"):
+                    if group not in sampled:
+                        continue
+                    relevant = [(fn, loc, n, pct) for fn, loc, n, pct in sampled[group]["sites"]
+                                if loc.startswith(("pcbnew/router/", "pcbnew/drc/", "libs/kimath/"))
+                                and not loc.endswith(":0")]
+                    for fn, loc, count, percent in relevant[:40]:
+                        sites.append(dict(**keys, group=group, location=loc, caller=fn.split("(")[0],
+                                          count=count, samples=sampled[group]["samples"],
+                                          inclusive_pct=round(percent, 3)))
                 for item in sampled["moves"]:
                     callers = [f"{fn.split('(')[0]} {n}" for fn, n in item["callers"]
                                if fn.startswith(("PNS", "SEG::", "SHAPE_", "DRC_"))]
                     stacks.append(dict(**keys, move=item["event"], wall_ms=item["ms"],
                                        callers=" | ".join(callers)))
+                sampled.setdefault("slow", {"samples": 0, "inclusive": []})
                 inclusive = sampled["slow"]["inclusive"]
                 def pct(prefix):
                     return round(max((percent for fn, count, percent in inclusive
                                       if fn.startswith(prefix + "(")), default=0), 3)
-                validity = root / ("validity-base" if name == "base" else "validity-after") / path / "timer"
+                validity = root / ("validity-base" if name == "base" else args.validity) / path / "timer"
                 probes = rows(validity / "stderr", "KPERF_VALID")
                 if [r[0] for r in probes] != list(range(1, expected+1)):
                     raise ValueError(f"incomplete previews in {validity}")
                 summary.append(dict(**keys, moves=expected, over50=len(slow),
-                    expired=sum(bool(r[-1]) for r in slow),
+                    expired=sum(bool(r[-1]) for r in phases),
                     slow_pct=round(100*sum(r[1] for r in slow)/sum(r[1] for r in phases), 3),
                     slow_samples=sampled["slow"]["samples"],
                     query_pct=pct("PNS::NODE::QueryColliding"),
@@ -74,6 +89,7 @@ def main():
     write(args.dest / "router.csv", summary)
     write(args.dest / "slow-moves.csv", details)
     write(args.dest / "slow-stacks.csv", stacks)
+    write(args.dest / "router-sites.csv", sites)
 
 
 if __name__ == "__main__":

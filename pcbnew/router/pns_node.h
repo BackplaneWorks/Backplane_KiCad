@@ -26,6 +26,8 @@
 #include <functional>
 #include <vector>
 #include <list>
+#include <map>
+#include <array>
 #include <set>
 #include <core/minoptmax.h>
 
@@ -207,6 +209,9 @@ public:
 
     virtual int ClearanceEpsilon() const { return 0; }
 
+    // Negative when a resolver has no proven upper bound for copper tracks.
+    virtual int TrackClearanceBound() const { return -1; }
+
     virtual const SHAPE_LINE_CHAIN& HullCache( const ITEM* aItem, int aClearance,
                                                int aWalkaroundThickness, int aLayer )
     {
@@ -359,6 +364,10 @@ public:
     int QueryJoints( const BOX2I& aBox, std::vector<JOINT*>& aJoints,
                      PNS_LAYER_RANGE aLayerMask = PNS_LAYER_RANGE::All(), int aKindMask = ITEM::ANY_T );
 
+    // Scoped to a single fixed-world walk with immutable line attributes,
+    // collision filters and policies. Store no pointer to the temporary head.
+    using SEGMENT_CONTACTS = std::map<std::array<int, 4>, std::vector<std::pair<ITEM*, int>>>;
+
     /**
      * Follow the line in search of an obstacle that is nearest to the starting to the line's
      * starting point.
@@ -368,7 +377,8 @@ public:
      * @return the obstacle, if found, otherwise empty.
      */
     OPT_OBSTACLE NearestObstacle( const LINE* aLine,
-                                  const COLLISION_SEARCH_OPTIONS& aOpts = COLLISION_SEARCH_OPTIONS() );
+                                  const COLLISION_SEARCH_OPTIONS& aOpts = COLLISION_SEARCH_OPTIONS(),
+                                  SEGMENT_CONTACTS* aCache = nullptr );
 
     /**
      * Query colliding obstacles in a single spatial pass across the union of \a aPriorityOrder,

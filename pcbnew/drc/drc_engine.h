@@ -349,6 +349,11 @@ public:
 
     /// Includes property reads (e.g. Start_X), not just spatial functions.
     bool ClearanceDependsOnPosition() const;
+
+    // Return the full set of geometry-dependent single-item tests, or false
+    // when a pair predicate prevents independent membership signatures.
+    using CLEARANCE_TESTS = std::vector<std::pair<DRC_RULE_CONDITION*, DRC_CONSTRAINT_T>>;
+    bool GetUnaryClearanceTests( CLEARANCE_TESTS& aTests ) const;
     std::set<int> QueryDistinctConstraints( DRC_CONSTRAINT_T aConstraintId );
 
     std::vector<DRC_TEST_PROVIDER*> GetTestProviders() const { return m_testProviders; };
