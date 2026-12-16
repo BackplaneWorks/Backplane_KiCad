@@ -64,6 +64,17 @@
 
 #include "bvh_pbrt.h"
 #include "bvh_ray_test.h"
+#include "../shapes3D/layer_item_3d.h"
+#include "../shapes3D/round_segment_3d.h"
+#include "../shapes3D/plane_3d.h"
+#include "../shapes3D/cylinder_3d.h"
+
+#if defined( __x86_64__ ) && ( defined( __GNUC__ ) || defined( __clang__ ) ) && !defined( _MSC_VER )
+#include <immintrin.h>
+#define KICAD_BVH8
+#define BVH_AVX2 __attribute__((target("avx2")))
+#endif
+
 #include "../../../3d_fastmath.h"
 #include <macros.h>
 #include <thread_pool.h>
@@ -325,6 +336,21 @@ void BVH_PBRT::build( const CONTAINER_3D_BASE& aObjectContainer )
     wxASSERT( m_primitives.size() == orderedPrims.size() );
     m_primitives.swap( orderedPrims );
 
+#ifndef KPERF_SCALAR_BVH
+    // The statistics tags are not unique (cones share the cylinder tag).
+    // Save the exact dynamic type once, including for derived shapes.
+    m_types.reserve( m_primitives.size() );
+
+    for( const OBJECT_3D* object : m_primitives )
+    {
+        const auto& type = typeid( *object );
+        m_types.push_back( type == typeid( LAYER_ITEM ) ? LEAF_TYPE::LAYER :
+                           type == typeid( ROUND_SEGMENT ) ? LEAF_TYPE::SEGMENT :
+                           type == typeid( XY_PLANE ) ? LEAF_TYPE::PLANE :
+                           type == typeid( CYLINDER ) ? LEAF_TYPE::CYLINDER : LEAF_TYPE::OTHER );
+    }
+#endif
+
     // Compute representation of depth-first traversal of BVH tree
     m_nodes = static_cast<LinearBVHNode*>( malloc( sizeof( LinearBVHNode ) * totalNodes ) );
     m_nodesToFree.push_back( m_nodes );
@@ -338,8 +364,18 @@ void BVH_PBRT::build( const CONTAINER_3D_BASE& aObjectContainer )
 #if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
     if( totalNodes > 1 && m_splitMethod == SPLITMETHOD::SAH )
     {
-        m_quads.reserve( totalNodes / 4 );
-        collapse( 0, 0 );
+#ifdef KICAD_BVH8
+        if( __builtin_cpu_supports( "avx2" ) )
+        {
+            m_octets.reserve( totalNodes / 8 );
+            collapse( 0, 0, m_octets );
+        }
+        else
+#endif
+        {
+            m_quads.reserve( totalNodes / 4 );
+            collapse( 0, 0, m_quads );
+        }
     }
 #endif
 }
@@ -1064,6 +1100,37 @@ int BVH_PBRT::flattenBVHTree( BVHBuildNode* node, uint32_t* offset )
 
 #define MAX_TODOS 64
 
+template<bool Shadow>
+inline bool BVH_PBRT::hitLeaf( int aIndex, const RAY& aRay, HITINFO* aInfo, float aLimit ) const
+{
+    const OBJECT_3D* object = m_primitives[aIndex];
+
+#ifndef KPERF_SCALAR_BVH
+    auto hit = [&]<typename T>( const T* aObject )
+    {
+        if constexpr( Shadow )
+            return aObject->T::IntersectP( aRay, aLimit );
+        else
+            return aObject->T::Intersect( aRay, *aInfo );
+    };
+
+    switch( m_types[aIndex] )
+    {
+    case LEAF_TYPE::LAYER:    return hit( static_cast<const LAYER_ITEM*>( object ) );
+    case LEAF_TYPE::SEGMENT:  return hit( static_cast<const ROUND_SEGMENT*>( object ) );
+    case LEAF_TYPE::PLANE:    return hit( static_cast<const XY_PLANE*>( object ) );
+    case LEAF_TYPE::CYLINDER: return hit( static_cast<const CYLINDER*>( object ) );
+    case LEAF_TYPE::OTHER:    break;
+    }
+#endif
+
+    if constexpr( Shadow )
+        return object->IntersectP( aRay, aLimit );
+    else
+        return object->Intersect( aRay, *aInfo );
+}
+
+
 bool BVH_PBRT::intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo ) const
 {
     unsigned id = m_original[aIndex];
@@ -1074,7 +1141,7 @@ bool BVH_PBRT::intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo )
     if( id < aInfo.m_primitiveIndex && aInfo.m_primitiveIndex != ~0U && limit < FLT_MAX )
         aInfo.m_tHit = NextFloatUp( limit );
 
-    if( m_primitives[aIndex]->Intersect( aRay, aInfo ) )
+    if( hitLeaf<false>( aIndex, aRay, &aInfo, limit ) )
     {
         aInfo.m_primitiveIndex = id;
         return true;
@@ -1090,15 +1157,16 @@ bool BVH_PBRT::intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo )
 
 // Expand the largest remaining surface first. Keep the binary leaf identity
 // for packet traversal and the neighbouring-pixel antialiasing probes.
-int BVH_PBRT::collapse( int aNode, int aPending )
+template<int Width>
+int BVH_PBRT::collapse( int aNode, int aPending, std::vector<WIDE<Width>>& aTree )
 {
     if( m_nodes[aNode].nPrimitives )
         return ~aNode;
 
-    int nodes[4] = { aNode };
+    int nodes[Width] = { aNode };
     int count = 1;
 
-    while( count < 4 )
+    while( count < Width )
     {
         int best = -1;
         float area = -1;
@@ -1121,10 +1189,10 @@ int BVH_PBRT::collapse( int aNode, int aPending )
         ++nodes[best];
     }
 
-    int index = m_quads.size();
-    m_quads.emplace_back();
+    int index = aTree.size();
+    aTree.emplace_back();
     m_stackSize = std::max( m_stackSize, aPending + count );
-    m_quads[index].mask = ( 1 << count ) - 1;
+    aTree[index].mask = ( 1 << count ) - 1;
 
     for( int i = 0; i < count; ++i )
     {
@@ -1132,20 +1200,25 @@ int BVH_PBRT::collapse( int aNode, int aPending )
 
         for( int d = 0; d < 3; ++d )
         {
-            m_quads[index].bounds[d][0][i] = box.Min()[d];
-            m_quads[index].bounds[d][1][i] = box.Max()[d];
+            aTree[index].bounds[d][0][i] = box.Min()[d];
+            aTree[index].bounds[d][1][i] = box.Max()[d];
         }
 
-        int child = collapse( nodes[i], aPending + count - 1 );
-        m_quads[index].child[i] = child;
+        int child = collapse( nodes[i], aPending + count - 1, aTree );
+        aTree[index].child[i] = child;
     }
 
     return index;
 }
 
 
-template<bool Shadow>
-bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
+template<bool Shadow, int Width, typename Mask>
+inline
+#if defined( __GNUC__ )
+__attribute__((always_inline))
+#endif
+bool BVH_PBRT::walk( const RAY& r, HITINFO* aInfo, float limit,
+                     const std::vector<WIDE<Width>>& aTree, const Mask& aMask ) const
 {
     // A hint holds an index only. Revalidate even the box and material in
     // the current tree, including on the first ray of a different scene.
@@ -1159,23 +1232,11 @@ bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
             if( leaf.nPrimitives == 1 && BVH_RAY_TEST( r ).intersects( leaf.bounds, limit ) )
             {
                 const auto* obj = m_primitives[leaf.primitivesOffset];
-                if( obj->GetMaterial()->GetCastShadows() && obj->IntersectP( r, limit ) )
+                if( obj->GetMaterial()->GetCastShadows()
+                    && hitLeaf<true>( leaf.primitivesOffset, r, nullptr, limit ) )
                     return true;
             }
         }
-    }
-
-    // Evaluate the six slope inequalities with the same rounding as the
-    // scalar ray-box test. Each lane corresponds to a distinct child.
-    unsigned sign[3];
-    __m128 origin[3], inv[3], flip[3];
-
-    for( int d = 0; d < 3; ++d )
-    {
-        sign[d] = r.m_dirIsNeg[d];
-        origin[d] = _mm_set1_ps( r.m_Origin[d] );
-        inv[d] = _mm_set1_ps( r.m_InvDir[d] );
-        flip[d] = _mm_set1_ps( sign[d] ? -0.0f : 0.0f );
     }
 
     struct VISIT { int node; float nearT; };
@@ -1188,39 +1249,9 @@ bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
     {
         if( index >= 0 )
         {
-            const QUAD& node = m_quads[index];
-            __m128 entry[3], exit[3], t[3];
-            __m128 miss = _mm_setzero_ps();
-
-            for( int d = 0; d < 3; ++d )
-            {
-                entry[d] = _mm_load_ps( node.bounds[d][sign[d]] );
-                exit[d] = _mm_load_ps( node.bounds[d][1 - sign[d]] );
-                t[d] = _mm_mul_ps( _mm_sub_ps( entry[d], origin[d] ), inv[d] );
-                miss = _mm_or_ps( miss, _mm_cmpgt_ps( _mm_xor_ps( origin[d], flip[d] ),
-                                                       _mm_xor_ps( exit[d], flip[d] ) ) );
-            }
-
-            auto slope = [&]( int d, int other, float m, float b )
-            {
-                __m128 v = _mm_mul_ps( _mm_set1_ps( m ), exit[other] );
-                v = _mm_add_ps( _mm_sub_ps( v, entry[d] ), _mm_set1_ps( b ) );
-                miss = _mm_or_ps( miss, _mm_cmplt_ps( _mm_xor_ps( v, flip[d] ), _mm_setzero_ps() ) );
-            };
-
-            slope( 0, 1, r.ibyj, r.c_yx );
-            slope( 0, 2, r.ibyk, r.c_zx );
-            slope( 1, 2, r.jbyk, r.c_zy );
-            slope( 1, 0, r.jbyi, r.c_xy );
-            slope( 2, 0, r.kbyi, r.c_xz );
-            slope( 2, 1, r.kbyj, r.c_yz );
-
-            __m128 dist = _mm_max_ps( t[2], _mm_max_ps( t[1], t[0] ) );
-            __m128 near = Shadow ? _mm_cmplt_ps( dist, _mm_set1_ps( limit ) )
-                                 : _mm_cmple_ps( dist, _mm_set1_ps( limit ) );
-            int mask = node.mask & _mm_movemask_ps( _mm_andnot_ps( miss, near ) );
-            alignas( 16 ) float ts[4];
-            _mm_store_ps( ts, dist );
+            const auto& node = aTree[index];
+            alignas( 32 ) float ts[Width];
+            int mask = aMask( node, limit, ts );
 
             if( mask && !( mask & ( mask - 1 ) ) )
             {
@@ -1255,7 +1286,8 @@ bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
                 if constexpr( Shadow )
                 {
                     const auto* obj = m_primitives[prim];
-                    if( obj->GetMaterial()->GetCastShadows() && obj->IntersectP( r, limit ) )
+                    if( obj->GetMaterial()->GetCastShadows()
+                        && hitLeaf<true>( prim, r, nullptr, limit ) )
                     {
                         last = ~index;
                         return true;
@@ -1279,6 +1311,124 @@ bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
         index = todo[--top].node;
     }
 }
+
+
+template<bool Shadow>
+bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
+{
+    // Evaluate the six slope inequalities with the same rounding as the
+    // scalar ray-box test. Each lane corresponds to a distinct child.
+    unsigned sign[3];
+    __m128 origin[3], inv[3], flip[3];
+
+    for( int d = 0; d < 3; ++d )
+    {
+        sign[d] = r.m_dirIsNeg[d];
+        origin[d] = _mm_set1_ps( r.m_Origin[d] );
+        inv[d] = _mm_set1_ps( r.m_InvDir[d] );
+        flip[d] = _mm_set1_ps( sign[d] ? -0.0f : 0.0f );
+    }
+
+    auto mask = [&]( const WIDE<4>& node, float bound, float* ts )
+    {
+        __m128 entry[3], exit[3], t[3];
+        __m128 miss = _mm_setzero_ps();
+
+        for( int d = 0; d < 3; ++d )
+        {
+            entry[d] = _mm_load_ps( node.bounds[d][sign[d]] );
+            exit[d] = _mm_load_ps( node.bounds[d][1 - sign[d]] );
+            t[d] = _mm_mul_ps( _mm_sub_ps( entry[d], origin[d] ), inv[d] );
+            miss = _mm_or_ps( miss, _mm_cmpgt_ps( _mm_xor_ps( origin[d], flip[d] ),
+                                                   _mm_xor_ps( exit[d], flip[d] ) ) );
+        }
+
+        auto slope = [&]( int d, int other, float m, float b )
+        {
+            __m128 v = _mm_mul_ps( _mm_set1_ps( m ), exit[other] );
+            v = _mm_add_ps( _mm_sub_ps( v, entry[d] ), _mm_set1_ps( b ) );
+            miss = _mm_or_ps( miss, _mm_cmplt_ps( _mm_xor_ps( v, flip[d] ), _mm_setzero_ps() ) );
+        };
+
+        slope( 0, 1, r.ibyj, r.c_yx );
+        slope( 0, 2, r.ibyk, r.c_zx );
+        slope( 1, 2, r.jbyk, r.c_zy );
+        slope( 1, 0, r.jbyi, r.c_xy );
+        slope( 2, 0, r.kbyi, r.c_xz );
+        slope( 2, 1, r.kbyj, r.c_yz );
+
+        __m128 dist = _mm_max_ps( t[2], _mm_max_ps( t[1], t[0] ) );
+        __m128 near = Shadow ? _mm_cmplt_ps( dist, _mm_set1_ps( bound ) )
+                             : _mm_cmple_ps( dist, _mm_set1_ps( bound ) );
+        int bits = node.mask & _mm_movemask_ps( _mm_andnot_ps( miss, near ) );
+        _mm_store_ps( ts, dist );
+
+        return bits;
+    };
+
+    return walk<Shadow>( r, aInfo, limit, m_quads, mask );
+}
+
+
+#ifdef KICAD_BVH8
+// Keep multiply and subtraction separately rounded, including on FMA CPUs.
+template<bool Shadow>
+BVH_AVX2 bool BVH_PBRT::traverse8( const RAY& r, HITINFO* aInfo, float limit ) const
+{
+    // Evaluate the six slope inequalities with the same rounding as the
+    // scalar ray-box test. Each lane corresponds to a distinct child.
+    unsigned sign[3];
+    __m256 origin[3], inv[3], flip[3];
+
+    for( int d = 0; d < 3; ++d )
+    {
+        sign[d] = r.m_dirIsNeg[d];
+        origin[d] = _mm256_set1_ps( r.m_Origin[d] );
+        inv[d] = _mm256_set1_ps( r.m_InvDir[d] );
+        flip[d] = _mm256_set1_ps( sign[d] ? -0.0f : 0.0f );
+    }
+
+    auto mask = [&]( const WIDE<8>& node, float bound, float* ts ) BVH_AVX2
+    {
+        __m256 entry[3], exit[3], t[3];
+        __m256 miss = _mm256_setzero_ps();
+
+        for( int d = 0; d < 3; ++d )
+        {
+            entry[d] = _mm256_load_ps( node.bounds[d][sign[d]] );
+            exit[d] = _mm256_load_ps( node.bounds[d][1 - sign[d]] );
+            t[d] = _mm256_mul_ps( _mm256_sub_ps( entry[d], origin[d] ), inv[d] );
+            miss = _mm256_or_ps( miss, _mm256_cmp_ps( _mm256_xor_ps( origin[d], flip[d] ),
+                                                   _mm256_xor_ps( exit[d], flip[d] ), _CMP_GT_OQ ) );
+        }
+
+        auto slope = [&]( int d, int other, float m, float b ) BVH_AVX2
+        {
+            __m256 v = _mm256_mul_ps( _mm256_set1_ps( m ), exit[other] );
+            v = _mm256_add_ps( _mm256_sub_ps( v, entry[d] ), _mm256_set1_ps( b ) );
+            miss = _mm256_or_ps( miss, _mm256_cmp_ps( _mm256_xor_ps( v, flip[d] ), _mm256_setzero_ps(), _CMP_LT_OQ ) );
+        };
+
+        slope( 0, 1, r.ibyj, r.c_yx );
+        slope( 0, 2, r.ibyk, r.c_zx );
+        slope( 1, 2, r.jbyk, r.c_zy );
+        slope( 1, 0, r.jbyi, r.c_xy );
+        slope( 2, 0, r.kbyi, r.c_xz );
+        slope( 2, 1, r.kbyj, r.c_yz );
+
+        __m256 dist = _mm256_max_ps( t[2], _mm256_max_ps( t[1], t[0] ) );
+        __m256 near = Shadow ? _mm256_cmp_ps( dist, _mm256_set1_ps( bound ), _CMP_LT_OQ )
+                             : _mm256_cmp_ps( dist, _mm256_set1_ps( bound ), _CMP_LE_OQ );
+        int bits = node.mask & _mm256_movemask_ps( _mm256_andnot_ps( miss, near ) );
+        _mm256_store_ps( ts, dist );
+
+        return bits;
+    };
+
+    return walk<Shadow>( r, aInfo, limit, m_octets, mask );
+}
+
+#endif
 #endif
 
 
@@ -1297,8 +1447,15 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo ) const
     }
 
 #if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
-    if( !m_quads.empty() && m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
-        return traverse<false>( aRay, &aHitInfo, aHitInfo.m_tHit );
+    if( m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
+    {
+#ifdef KICAD_BVH8
+        if( !m_octets.empty() )
+            return traverse8<false>( aRay, &aHitInfo, aHitInfo.m_tHit );
+#endif
+        if( !m_quads.empty() )
+            return traverse<false>( aRay, &aHitInfo, aHitInfo.m_tHit );
+    }
 #endif
 
     bool hit = false;
@@ -1426,8 +1583,15 @@ bool BVH_PBRT::IntersectP( const RAY& aRay, float aMaxDistance ) const
         return m_secondary->IntersectP( aRay, aMaxDistance );
 
 #if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
-    if( !m_quads.empty() && m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
-        return traverse<true>( aRay, nullptr, aMaxDistance );
+    if( m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
+    {
+#ifdef KICAD_BVH8
+        if( !m_octets.empty() )
+            return traverse8<true>( aRay, nullptr, aMaxDistance );
+#endif
+        if( !m_quads.empty() )
+            return traverse<true>( aRay, nullptr, aMaxDistance );
+    }
 #endif
 
     // Follow ray through BVH nodes to find primitive intersections

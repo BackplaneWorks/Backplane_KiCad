@@ -48,6 +48,7 @@
 #include <zone.h>
 #include <zone_filler.h>
 #else
+#include <lib_symbol.h>
 #include <schematic.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
@@ -113,6 +114,65 @@ void libraries( bool aSearch, std::ostream& aOut )
 
     for( const auto& hit : hits )
         aOut << hit.ToStdString() << '\n';
+
+    // An untimed replay asks for real objects, including entries that
+    // do not match the timed search. Compare fresh and indexed processes.
+    if( aSearch && std::getenv( "KPERF_LIBRARY_OBJECTS" ) )
+    {
+        auto field = [&]( const wxString& value )
+        {
+            std::string bytes = value.ToStdString( wxConvUTF8 );
+            aOut << bytes.size() << ':' << bytes;
+        };
+
+        for( const auto& lib : libs )
+        {
+            field( lib );
+#ifdef PCBNEW
+            auto entries = adapter.GetFootprintNames( lib );
+
+            for( const wxString& name : entries )
+            {
+                std::unique_ptr<FOOTPRINT> fp( adapter.LoadFootprint( lib, name, true ) );
+                BOOST_REQUIRE( fp && fp->GetFPID().GetLibItemName().wx_str() == name );
+                field( name );
+                field( fp->GetLibDescription() );
+                field( fp->GetKeywords() );
+                aOut << ' ' << fp->GetPadCount() << ' ' << fp->GraphicalItems().size() << '\n';
+            }
+
+            auto all = adapter.GetFootprints( lib );
+            BOOST_REQUIRE_EQUAL( entries.size(), all.size() );
+
+            for( auto* fp : all )
+                field( fp->GetFPID().GetLibItemName().wx_str() );
+#else
+            auto entries = adapter.GetSymbolNames( lib );
+
+            for( const wxString& name : entries )
+            {
+                LIB_SYMBOL* symbol = adapter.LoadSymbol( lib, name );
+                BOOST_REQUIRE( symbol && symbol->GetName() == name );
+                field( name );
+                field( symbol->GetDescription() );
+                field( symbol->GetKeyWords() );
+
+                for( const auto& filter : symbol->GetFPFilters() )
+                    field( filter );
+
+                aOut << ' ' << symbol->IsDerived() << ' ' << symbol->GetUnitCount() << ' '
+                     << symbol->GetPinCount() << ' ' << symbol->IsPower() << ' '
+                     << symbol->GetExcludedFromBOM() << ' ' << symbol->GetExcludedFromBoard() << '\n';
+            }
+
+            auto all = adapter.GetSymbols( lib );
+            BOOST_REQUIRE_EQUAL( entries.size(), all.size() );
+
+            for( auto* symbol : all )
+                field( symbol->GetName() );
+#endif
+        }
+    }
 
     BOOST_REQUIRE( adapter.GetLibraryLoadErrors().empty() );
 }

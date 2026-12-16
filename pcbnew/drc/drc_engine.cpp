@@ -32,6 +32,7 @@
 #include <project/net_settings.h>
 #include <component_classes/component_class_manager.h>
 #include <drc/drc_engine.h>
+#include <drc/drc_graphics_index.h>
 #include <drc/drc_rtree.h>
 #include <drc/drc_rule_parser.h>
 #include <drc/drc_rule.h>
@@ -975,6 +976,9 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
     DRC_TEST_PROVIDER::Init();
 
     m_board->IncrementTimeStamp();      // Invalidate all caches...
+
+    DRC_GRAPHICS_INDEX graphics( m_board );
+    SCOPED_SET_RESET<const DRC_GRAPHICS_INDEX*> useIndex( DRC_GRAPHICS_INDEX::current, &graphics );
 
     DRC_CACHE_GENERATOR cacheGenerator;
     cacheGenerator.SetDRCEngine( this );

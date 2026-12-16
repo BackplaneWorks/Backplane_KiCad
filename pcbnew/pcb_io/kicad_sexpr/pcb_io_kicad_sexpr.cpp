@@ -40,6 +40,7 @@
 #include <kiface_base.h>
 #include <kiplatform/io.h>
 #include <layer_range.h>
+#include <libraries/native_library_index.h>
 #include <macros.h>
 #include <pad.h>
 #include <pcb_dimension.h>
@@ -4421,13 +4422,35 @@ void PCB_IO_KICAD_SEXPR::FootprintDelete( const wxString& aLibraryPath,
 
 
 std::vector<std::unique_ptr<FOOTPRINT>> PCB_IO_KICAD_SEXPR::TakeLibrary(
-        const wxString& aPath, const std::map<std::string, UTF8>* aProperties )
+        const wxString& aPath, const std::map<std::string, UTF8>* aProperties,
+        std::map<wxString, std::string>* aSources )
 {
 #ifdef __linux__
     m_nameIndex.reset();
     auto index = std::make_unique<NAME_INDEX>();
     // Only index a fresh parse, never a cache populated by an earlier call.
     bool snapshot = !m_cache && index->Scan( aPath );
+    NATIVE_LIBRARY_INDEX scan( aPath );
+
+    if( snapshot && aSources && ( !aProperties || aProperties->empty() ) && !m_progressReporter )
+    {
+        for( const auto& [file, stamp] : index->files )
+        {
+            if( !file.EndsWith( ".kicad_mod" ) )
+                break;
+
+            aSources->try_emplace( wxFileName( file ).GetName() );
+        }
+
+        if( aSources->size() == index->files.size() && scan.ScanFootprints( *aSources, m_loadCancelled ) )
+        {
+            index->names = std::move( scan.names );
+            m_nameIndex = std::move( index );
+            return {};
+        }
+
+        aSources->clear();
+    }
 #endif
 
     wxArrayString names;
@@ -4446,6 +4469,12 @@ std::vector<std::unique_ptr<FOOTPRINT>> PCB_IO_KICAD_SEXPR::TakeLibrary(
 #ifdef __linux__
     if( snapshot && names.size() == index->files.size() )
     {
+        NAME_INDEX after;
+
+        if( !scan.names.empty() && !m_loadCancelled.load()
+            && after.Scan( aPath ) && after.files == index->files )
+            scan.Confirm( names );
+
         index->names.assign( names.begin(), names.end() );
         m_nameIndex = std::move( index );
     }

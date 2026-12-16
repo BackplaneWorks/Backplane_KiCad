@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <libraries/native_library_index.h>
 #include <algorithm>
 
 #include <fmt/format.h>
@@ -2090,6 +2091,31 @@ void SCH_IO_KICAD_SEXPR::saveInstances( const std::vector<SCH_SHEET_INSTANCE>& a
 }
 
 
+void SCH_IO_KICAD_SEXPR::IndexLibrary( const wxString& aPath )
+{
+    wxArrayString names;
+
+    if( m_cache || m_index || !wxFileName::FileExists( aPath ) )
+    {
+        EnumerateSymbolLib( names, aPath );
+        return;
+    }
+
+    auto index = std::make_unique<NATIVE_LIBRARY_INDEX>( aPath );
+
+    if( index->ScanSymbols( m_loadCancelled ) )
+    {
+        m_index = std::move( index );
+        return;
+    }
+
+    EnumerateSymbolLib( names, aPath );
+
+    if( !m_loadCancelled.load() && index->Current( aPath ) )
+        index->Confirm( names );
+}
+
+
 void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
                                    const std::map<std::string, UTF8>* aProperties )
 {
@@ -2098,7 +2124,8 @@ void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
 
     if( !m_cache || !m_cache->IsFile( aLibraryFileName ) || m_cache->IsFileChanged() )
     {
-        int  oldModifyHash = 1;
+        int  oldModifyHash = m_index && !m_index->Current( aLibraryFileName ) ? 2 : 1;
+        m_index.reset();
         bool isNewCache = false;
 
         if( m_cache )
@@ -2160,7 +2187,9 @@ int SCH_IO_KICAD_SEXPR::GetModifyHash() const
     if( m_cache )
         return m_cache->GetModifyHash();
 
-    // If the cache hasn't been loaded, it hasn't been modified.
+    if( m_index )
+        return 2;   // initial value incremented by cacheLib on first successful load
+
     return 0;
 }
 
@@ -2170,6 +2199,15 @@ void SCH_IO_KICAD_SEXPR::EnumerateSymbolLib( wxArrayString&    aSymbolNameList,
                                              const std::map<std::string, UTF8>* aProperties )
 {
     bool powerSymbolsOnly = ( aProperties && aProperties->contains( SYMBOL_LIBRARY_ADAPTER::PropPowerSymsOnly ) );
+
+    if( m_index && !m_loadCancelled.load() && ( !aProperties || aProperties->empty() )
+        && m_index->Current( aLibraryPath ) )
+    {
+        for( const wxString& name : m_index->names )
+            aSymbolNameList.Add( name );
+
+        return;
+    }
 
     cacheLib( aLibraryPath, aProperties );
 
@@ -2274,6 +2312,7 @@ void SCH_IO_KICAD_SEXPR::CreateLibrary( const wxString& aLibraryPath,
     if( fn.IsDir() && fn.DirExists() )
         THROW_IO_ERRORF( _( "Symbol library path '%s' already exists." ), fn.GetPath() );
 
+    m_index.reset();
     delete m_cache;
     m_cache = new SCH_IO_KICAD_SEXPR_LIB_CACHE( aLibraryPath );
     m_cache->SetModified();
@@ -2310,6 +2349,9 @@ bool SCH_IO_KICAD_SEXPR::DeleteLibrary( const wxString& aLibraryPath,
             THROW_IO_ERRORF( _( "Symbol library folder '%s' cannot be deleted." ), fn.GetPath() );
     }
 
+    if( m_index && m_index->path == aLibraryPath )
+        m_index.reset();
+
     if( m_cache && m_cache->IsFile( aLibraryPath ) )
     {
         delete m_cache;
@@ -2322,6 +2364,12 @@ bool SCH_IO_KICAD_SEXPR::DeleteLibrary( const wxString& aLibraryPath,
 
 void SCH_IO_KICAD_SEXPR::SaveLibrary( const wxString& aLibraryPath, const std::map<std::string, UTF8>* aProperties )
 {
+    if( m_index )
+    {
+        wxString path = m_index->path;
+        cacheLib( path, nullptr );
+    }
+
     if( !m_cache )
         m_cache = new SCH_IO_KICAD_SEXPR_LIB_CACHE( aLibraryPath );
 
@@ -2380,6 +2428,12 @@ bool SCH_IO_KICAD_SEXPR::IsLibraryWritable( const wxString& aLibraryPath )
 
 void SCH_IO_KICAD_SEXPR::GetAvailableSymbolFields( std::vector<wxString>& aNames )
 {
+    if( m_index )
+    {
+        wxString path = m_index->path;
+        cacheLib( path, nullptr );
+    }
+
     if( !m_cache )
         return;
 

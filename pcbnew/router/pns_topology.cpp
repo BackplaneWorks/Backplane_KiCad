@@ -1246,7 +1246,10 @@ const TOPOLOGY::CLUSTER TOPOLOGY::AssembleCluster( ITEM* aStart, int aLayer, dou
     COLLISION_SEARCH_OPTIONS opts;
 
     opts.m_differentNetsOnly = false;
-    opts.SetFixedClearanceOverride( aOverrideClearance );
+    // A negative fixed override always returns the resolved clearance.
+    // Keep the regular geometric broad phase available in this case.
+    if( aOverrideClearance >= 0 )
+        opts.SetFixedClearanceOverride( aOverrideClearance );
 
     pending.push_back( aStart );
 

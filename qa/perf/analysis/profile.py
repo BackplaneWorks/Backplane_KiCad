@@ -41,7 +41,9 @@ def main():
     if args.validate_pns:
         env["KPERF_VALIDATE_PNS"] = "1"
     for stage in args.stages:
-        for project in args.projects:
+        # Table and search stages have a single library corpus, independent
+        # of the boards selected for other stages of a mixed profile.
+        for project in (["libraries"] if stage in bench.LIB else args.projects):
             pcb, layers, models = bench.facts(root, project, env)
             files = sorted(p for p in pcb.parent.rglob("*") if p.is_file()) if pcb else []
             if project == "miner":

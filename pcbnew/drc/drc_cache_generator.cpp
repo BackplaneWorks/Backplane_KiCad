@@ -383,15 +383,17 @@ bool DRC_CACHE_GENERATOR::Run()
             m_board->m_DRCCopperZonesByLayer[layer].push_back( zone );
     }
 
-    size_t              count = 0;
+    std::vector<BOARD_ITEM*> copperItems;
     std::atomic<size_t> done( 1 );
 
-    auto countItems =
+    auto collectItems =
             [&]( BOARD_ITEM* item ) -> bool
             {
-                ++count;
+                copperItems.push_back( item );
                 return true;
             };
+
+    auto tree = std::make_shared<DRC_RTREE>();
 
     auto addToCopperTree =
             [&]( BOARD_ITEM* item ) -> bool
@@ -413,8 +415,7 @@ bool DRC_CACHE_GENERATOR::Run()
                 copperLayers.RunOnLayers(
                         [&]( PCB_LAYER_ID layer )
                         {
-                            m_board->m_CopperItemRTreeCache->Insert( item, layer, CLEARANCE_CONSTRAINT,
-                                                                     largestClearance );
+                            tree->Insert( item, layer, CLEARANCE_CONSTRAINT, largestClearance );
                         } );
 
                 done.fetch_add( 1 );
@@ -434,27 +435,34 @@ bool DRC_CACHE_GENERATOR::Run()
         PCB_BARCODE_T
     };
 
-    forEachGeometryItem( itemTypes, boardCopperLayers, countItems );
+    forEachGeometryItem( itemTypes, boardCopperLayers, collectItems );
 
     std::future<void> retn = tp.submit_task(
             [&]()
             {
                 std::unique_lock<std::shared_mutex> writeLock( m_board->m_CachesMutex );
 
-                // Always start from an empty tree: the traversal below re-inserts every copper
-                // item, and a DRC_RTREE stops accepting inserts once it has been built. 
-                m_board->m_CopperItemRTreeCache = std::make_shared<DRC_RTREE>();
-
-                forEachGeometryItem( itemTypes, boardCopperLayers, addToCopperTree );
-                m_board->m_CopperItemRTreeCache->Build();
+                for( BOARD_ITEM* item : copperItems )
+                {
+                    if( !addToCopperTree( item ) )
+                        break;
+                }
             } );
 
     std::future_status status = retn.wait_for( std::chrono::milliseconds( 250 ) );
 
     while( status != std::future_status::ready )
     {
-        reportProgress( done, count );
+        reportProgress( done, copperItems.size() );
         status = retn.wait_for( std::chrono::milliseconds( 250 ) );
+    }
+
+    retn.get();
+    tree->BuildParallel();
+
+    {
+        std::unique_lock<std::shared_mutex> writeLock( m_board->m_CachesMutex );
+        m_board->m_CopperItemRTreeCache = std::move( tree );
     }
 
     if( !reportPhase( _( "Tessellating copper zones..." ) ) )

@@ -19,6 +19,7 @@
 
 #include "pcb_table.h"
 #include <drc/drc_item.h>
+#include <drc/drc_graphics_index.h>
 #include <drc/drc_test_provider.h>
 #include <pcb_track.h>
 #include <footprint.h>
@@ -294,6 +295,11 @@ int DRC_TEST_PROVIDER::forEachGeometryItem( const std::vector<KICAD_T>& aTypes, 
         return n;
     }
 
+    const auto* index = DRC_GRAPHICS_INDEX::current;
+
+    if( index && ( index->board != brd || index->timestamp != brd->GetTimeStamp() ) )
+        index = nullptr;
+
     for( FOOTPRINT* footprint : brd->Footprints() )
     {
         if( typeMask[ PCB_FIELD_T ] )
@@ -327,8 +333,47 @@ int DRC_TEST_PROVIDER::forEachGeometryItem( const std::vector<KICAD_T>& aTypes, 
 
         if( graphics )
         {
-            for( BOARD_ITEM* dwg : footprint->GraphicalItems() )
+            const DRC_GRAPHICS_INDEX::RUN* run = nullptr;
+
+            if( index && footprint->GraphicalItems().size() >= 64 )
             {
+                auto found = index->groups.find( footprint );
+
+                if( found != index->groups.end() )
+                    run = found->second.data();
+            }
+
+            const auto& drawings = footprint->GraphicalItems();
+
+            for( auto it = drawings.begin(); it != drawings.end(); )
+            {
+                if( run )
+                {
+                    const auto& group = *run++;
+
+                    if( group.count )
+                    {
+                        if( typeMask[PCB_SHAPE_T] && ( group.layers & aLayers ).any() )
+                        {
+                            for( size_t j = 0; j < group.count; ++j )
+                            {
+                                if( !aFunc( *it++ ) )
+                                    return n;
+
+                                ++n;
+                            }
+                        }
+                        else
+                        {
+                            it += group.count;
+                        }
+
+                        continue;
+                    }
+                }
+
+                BOARD_ITEM* dwg = *it++;
+
                 if( (dwg->GetLayerSet() & aLayers).any() )
                 {
                     if( typeMask[ PCB_DIMENSION_T ] && BaseType( dwg->Type() ) == PCB_DIMENSION_T )

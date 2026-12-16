@@ -142,20 +142,35 @@ private:
     bool intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo ) const;
     std::vector<unsigned> m_original;
 
-    struct alignas( 64 ) QUAD
+    enum class LEAF_TYPE : unsigned char { LAYER, SEGMENT, PLANE, CYLINDER, OTHER };
+    std::vector<LEAF_TYPE> m_types;
+    template<bool Shadow>
+    bool hitLeaf( int aIndex, const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
+    template<int Width>
+    struct alignas( 64 ) WIDE
     {
-        float bounds[3][2][4];    // axis, lower/upper, child
-        int   child[4];           // negative indices encode original leaves
+        float bounds[3][2][Width];    // axis, lower/upper, child
+        int   child[Width];           // negative indices encode original leaves
         int   mask;
     };
 
-    int collapse( int aNode, int aPending );
+    template<int Width>
+    int collapse( int aNode, int aPending, std::vector<WIDE<Width>>& aTree );
+
+    template<bool Shadow, int Width, typename Mask>
+    bool walk( const RAY& aRay, HITINFO* aInfo, float aLimit,
+               const std::vector<WIDE<Width>>& aTree, const Mask& aMask ) const;
+    template<bool Shadow>
+    bool traverse8( const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
     template<bool Shadow>
     bool traverse( const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
 
     std::unique_ptr<BVH_PBRT> m_secondary;
     std::vector<unsigned>     m_packetLeaf;
-    std::vector<QUAD> m_quads;
+    std::vector<WIDE<4>> m_quads;
+    std::vector<WIDE<8>> m_octets;
     int               m_stackSize = 0;
     int               m_nodeCount = 0;
 

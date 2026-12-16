@@ -442,7 +442,8 @@ public:
     // Transfer a complete, successfully parsed library to the adapter. The
     // regular plugin API still returns borrowed items from its own cache.
     std::vector<std::unique_ptr<FOOTPRINT>> TakeLibrary(
-            const wxString& aPath, const std::map<std::string, UTF8>* aProperties );
+            const wxString& aPath, const std::map<std::string, UTF8>* aProperties,
+            std::map<wxString, std::string>* aSources = nullptr );
 
     bool GetUnchangedNames( const wxString& aPath, std::vector<wxString>& aNames ) const;
 

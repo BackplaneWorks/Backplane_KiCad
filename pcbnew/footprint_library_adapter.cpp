@@ -28,6 +28,9 @@
 #include <footprint.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_io/pcb_io_mgr.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.h>
+#include <reporter.h>
+#include <richio.h>
 #include <wildcards_and_files_ext.h>
 
 #include <magic_enum.hpp>
@@ -42,7 +45,7 @@ LEAK_AT_EXIT<std::map<wxString, LIB_DATA>> FOOTPRINT_LIBRARY_ADAPTER::GlobalLibr
 
 LEAK_AT_EXIT<std::shared_mutex> FOOTPRINT_LIBRARY_ADAPTER::GlobalLibraryMutex;
 
-LEAK_AT_EXIT<std::map<FOOTPRINT_LIBRARY_ADAPTER::PRELOAD_KEY, std::vector<std::unique_ptr<FOOTPRINT>>>>
+LEAK_AT_EXIT<std::map<FOOTPRINT_LIBRARY_ADAPTER::PRELOAD_KEY, FOOTPRINT_LIBRARY_ADAPTER::PRELOAD>>
         FOOTPRINT_LIBRARY_ADAPTER::PreloadedFootprints;
 
 std::shared_mutex FOOTPRINT_LIBRARY_ADAPTER::PreloadedFootprintsMutex;
@@ -70,6 +73,74 @@ wxString FOOTPRINT_LIBRARY_ADAPTER::GlobalPathEnvVariableName()
 }
 
 
+FOOTPRINT* FOOTPRINT_LIBRARY_ADAPTER::PRELOAD::Materialize( const wxString& aNickname,
+                                                           const wxString* aOnly )
+{
+    // Readers share the outer preload lock. Publish only a complete vector
+    // and use the immutable bytes that were verified during AsyncLoad.
+    std::lock_guard guard( mutex );
+
+    if( sources.empty() )
+    {
+        if( aOnly )
+        {
+            const UTF8 name( *aOnly );
+
+            for( const auto& fp : items )
+            {
+                if( fp->GetFPID().GetLibItemName() == name )
+                    return fp.get();
+            }
+        }
+
+        return nullptr;
+    }
+
+    auto load = [&]( const wxString& name, const std::string& bytes ) -> FOOTPRINT*
+    {
+        auto found = loaded.find( name );
+
+        if( found != loaded.end() )
+            return found->second.get();
+
+        FONTCONFIG_REPORTER_SCOPE scope( nullptr );
+        boost::ptr_map<wxString, FP_CACHE_ENTRY> tmp;
+        STRING_LINE_READER reader( bytes, name );
+        PCB_IO_KICAD_SEXPR_PARSER parser( &reader, nullptr, nullptr );
+        parser.ParseFootprintLib( tmp );
+
+        if( tmp.empty() )
+            THROW_IO_ERROR( name );
+
+        std::unique_ptr<FOOTPRINT> fp = std::move( tmp.begin()->second->GetFootprint() );
+        fp->SetParent( nullptr );
+        fp->SetParentGroup( nullptr );
+        fp->ClearAllNets();
+        fp->SetFPID( LIB_ID( aNickname, name ) );
+        return loaded.emplace( name, std::move( fp ) ).first->second.get();
+    };
+
+    if( aOnly )
+    {
+        auto it = sources.find( *aOnly );
+        return it == sources.end() ? nullptr : load( it->first, it->second );
+    }
+
+    for( const auto& [name, bytes] : sources )
+        load( name, bytes );
+
+    // Moving the owning pointers preserves addresses for previous lookups.
+    items.reserve( loaded.size() );
+
+    for( auto& [name, fp] : loaded )
+        items.emplace_back( std::move( fp ) );
+
+    loaded.clear();
+    sources.clear();
+    return nullptr;
+}
+
+
 void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString& aUri )
 {
     wxArrayString namesAS;
@@ -84,10 +155,11 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
     std::lock_guard pluginGuard( pluginMutex( nickname ) );
 
     std::vector<std::unique_ptr<FOOTPRINT>> footprints;
+    std::map<wxString, std::string> sources;
     auto* native = dynamic_cast<PCB_IO_KICAD_SEXPR*>( plugin );
 
     if( native )
-        footprints = native->TakeLibrary( aUri, &options );
+        footprints = native->TakeLibrary( aUri, &options, &sources );
     else
     {
         // FootprintEnumerate populates the plugin's internal FP_CACHE with parsed footprints
@@ -132,7 +204,10 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
 
     {
         std::unique_lock lock( PreloadedFootprintsMutex );
-        PreloadedFootprints.Get()[preloadKey( aLib->row )] = std::move( footprints );
+        PRELOAD& entry = PreloadedFootprints.Get()[preloadKey( aLib->row )];
+        entry.loaded.clear();
+        entry.items = std::move( footprints );
+        entry.sources = std::move( sources );
         PreloadedTimestamps.Get()[preloadKey( aLib->row )] = timestamp;
 
         // A refresh may read another path than the load did, and a project switch compares against this
@@ -189,9 +264,10 @@ std::vector<FOOTPRINT*> FOOTPRINT_LIBRARY_ADAPTER::GetFootprints( const wxString
     if( it == PreloadedFootprints.Get().end() )
         return footprints;
 
-    footprints.reserve( it->second.size() );
+    it->second.Materialize( aNickname );
+    footprints.reserve( it->second.items.size() );
 
-    for( const auto& fp : it->second )
+    for( const auto& fp : it->second.items )
         footprints.push_back( fp.get() );
 
     return footprints;
@@ -357,20 +433,12 @@ FOOTPRINT* FOOTPRINT_LIBRARY_ADAPTER::LoadFootprint( const wxString& aNickname, 
 
         if( libIt != PreloadedFootprints.Get().end() )
         {
-            for( const auto& fp : libIt->second )
+            if( FOOTPRINT* fp = libIt->second.Materialize( aNickname, &aName ) )
             {
-                if( fp->GetFPID().GetLibItemName() == UTF8( aName ) )
-                {
-                    FOOTPRINT* copy;
-
-                    if( aKeepUUID )
-                        copy = static_cast<FOOTPRINT*>( fp->Clone() );
-                    else
-                        copy = static_cast<FOOTPRINT*>( fp->Duplicate( IGNORE_PARENT_GROUP ) );
-
-                    copy->SetParent( nullptr );
-                    return copy;
-                }
+                FOOTPRINT* copy = aKeepUUID ? static_cast<FOOTPRINT*>( fp->Clone() )
+                                            : static_cast<FOOTPRINT*>( fp->Duplicate( IGNORE_PARENT_GROUP ) );
+                copy->SetParent( nullptr );
+                return copy;
             }
         }
     }
@@ -518,11 +586,12 @@ FOOTPRINT_LIBRARY_ADAPTER::SAVE_T FOOTPRINT_LIBRARY_ADAPTER::SaveFootprint( cons
 
             if( it != PreloadedFootprints.Get().end() )
             {
+                it->second.Materialize( aNickname );
                 wxString fpName = aFootprint->GetFPID().GetLibItemName();
 
                 if( aOverwrite )
                 {
-                    auto& footprints = it->second;
+                    auto& footprints = it->second.items;
                     std::erase_if( footprints,
                                    [&fpName]( const std::unique_ptr<FOOTPRINT>& fp )
                                    {
@@ -540,7 +609,7 @@ FOOTPRINT_LIBRARY_ADAPTER::SAVE_T FOOTPRINT_LIBRARY_ADAPTER::SaveFootprint( cons
                 id.SetLibNickname( aNickname );
                 clone->SetFPID( id );
 
-                it->second.emplace_back( clone );
+                it->second.items.emplace_back( clone );
             }
         }
 
@@ -577,7 +646,8 @@ void FOOTPRINT_LIBRARY_ADAPTER::DeleteFootprint( const wxString& aNickname, cons
 
             if( it != PreloadedFootprints.Get().end() )
             {
-                auto& footprints = it->second;
+                it->second.Materialize( aNickname );
+                auto& footprints = it->second.items;
                 std::erase_if( footprints,
                                [&aFootprintName]( const std::unique_ptr<FOOTPRINT>& fp )
                                {

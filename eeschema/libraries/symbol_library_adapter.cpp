@@ -30,6 +30,7 @@
 #include <lib_symbol.h>
 #include <libraries/symbol_library_adapter.h>
 #include <sch_io/sch_io_mgr.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 
 #include <env_vars.h>
 #include <pgm_base.h>
@@ -83,7 +84,12 @@ void SYMBOL_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString& a
     std::lock_guard pluginGuard( pluginMutex( aLib->row->Nickname() ) );
 
     std::map<std::string, UTF8> options = aLib->row->GetOptionsMap();
-    schplugin( aLib )->EnumerateSymbolLib( dummyList, aUri, &options );
+    auto* native = dynamic_cast<SCH_IO_KICAD_SEXPR*>( schplugin( aLib ) );
+
+    if( native && options.empty() && aLib->row->Type() == wxS( "KiCad" ) )
+        native->IndexLibrary( aUri );
+    else
+        schplugin( aLib )->EnumerateSymbolLib( dummyList, aUri, &options );
 }
 
 
@@ -410,6 +416,7 @@ std::vector<wxString> SYMBOL_LIBRARY_ADAPTER::GetAvailableExtraFields( const wxS
     {
         LIB_DATA* rowData = *result;
 
+        std::lock_guard pluginGuard( pluginMutex( aNickname ) );
         int hash = schplugin( rowData )->GetModifyHash();
 
         if( hash != rowData->modify_hash )
@@ -528,6 +535,7 @@ int SYMBOL_LIBRARY_ADAPTER::GetModifyHash() const
         {
             const LIB_DATA* rowData = *result;
             wxCHECK2( rowData->row, continue );
+            std::lock_guard pluginGuard( pluginMutex( row->Nickname() ) );
             hash += schplugin( rowData )->GetModifyHash();
         }
     }
@@ -542,6 +550,7 @@ std::optional<int> SYMBOL_LIBRARY_ADAPTER::GetLibraryModifyHash( const wxString&
     {
         const LIB_DATA* rowData = *result;
         wxCHECK( rowData->row, std::nullopt );
+        std::lock_guard pluginGuard( pluginMutex( aNickname ) );
         return schplugin( rowData )->GetModifyHash();
     }
 

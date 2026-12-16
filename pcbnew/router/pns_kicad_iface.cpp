@@ -373,7 +373,8 @@ private:
         PNS::NET_HANDLE   otherNet;
         int               layer;
         int               width;
-        unsigned          membership;
+        uint64_t          membership;
+        unsigned          classes;
         int               firstLayer;
         int               lastLayer;
         int               otherKind;
@@ -405,9 +406,25 @@ private:
         bool operator==( const PROBE& ) const = default;
     };
 
-    std::optional<PROBE> m_lastProbe;
-    unsigned             m_membership = 0;
-    unsigned classify( const PNS::SEGMENT* aSegment, int aSlot );
+    struct CLASSIFICATION
+    {
+        PROBE    probe;
+        unsigned membership;
+        unsigned epoch;
+    };
+
+    CLASSIFICATION m_probes[4096]{};
+    unsigned m_probeEpoch = 1;
+    std::vector<VECTOR2I> m_lastLine;
+    int m_lastLayer = -1;
+    int m_lastWidth = -1;
+    uint64_t m_lastMembership = 0;
+    int m_representatives[16]{};
+    int m_classCount = 0;
+
+    uint64_t classify( const PNS::ITEM* aHead, int aSlot );
+    unsigned classifySegment( const PROBE& aProbe, PNS::NET_HANDLE aNet, int aSlot );
+    void clearProbes();
 
 #if __has_include(<boost/unordered/unordered_flat_map.hpp>)
     boost::unordered_flat_map<const PNS::ITEM*, TRACK_SLOTS> m_tracks;
@@ -784,8 +801,18 @@ bool PNS_PCBNEW_RULE_RESOLVER::queryConstraint( PNS::CONSTRAINT_TYPE aType,
                 // Only the segment moves between calls, so conditions blind to geometry run once per line
                 DRC_GEOMETRY_INVARIANT_CONDITIONS invariantConditions;
 
-                for( int i = 0; i < chain.SegmentCount(); i++ )
+                // Only Clearance requests unnamed constraints. After a successful
+                // classification, every segment in a class has identical inputs to
+                // every geometric predicate. Evaluate each class once, in order.
+                const bool classified = !aNeedName && !chain.IsClosed()
+                                        && m_classCount && m_lastLayer == aPNSLayer
+                                        && m_lastWidth == line->Width()
+                                        && m_lastLine == chain.CPoints();
+                const int count = classified ? m_classCount : chain.SegmentCount();
+
+                for( int j = 0; j < count; ++j )
                 {
+                    const int i = classified ? m_representatives[j] : j;
                     dummyTrack.SetStart( chain.CPoint( i ) );
                     dummyTrack.SetEnd( chain.CPoint( i + 1 ) );
 
@@ -1031,7 +1058,7 @@ void PNS_PCBNEW_RULE_RESOLVER::ClearCaches()
     m_clearancePartners.clear();
     m_tempClearanceCache.clear();
     m_positionDependent.reset();
-    m_lastProbe.reset();
+    clearProbes();
     m_tests.clear();
     m_tracks.clear();
     m_hullCache.clear();
@@ -1044,7 +1071,7 @@ void PNS_PCBNEW_RULE_RESOLVER::ClearTemporaryCaches()
 {
     m_tempClearanceCache.clear();
     m_positionDependent.reset();
-    m_lastProbe.reset();
+    clearProbes();
     m_tests.clear();
     m_tracks.clear();
 }
@@ -1155,27 +1182,94 @@ static bool spatialTest( const wxString& aExpression )
 }
 
 
-unsigned PNS_PCBNEW_RULE_RESOLVER::classify( const PNS::SEGMENT* aSegment, int aSlot )
+void PNS_PCBNEW_RULE_RESOLVER::clearProbes()
 {
-    const SEG& seg = aSegment->Seg();
-    PROBE key{ seg.A, seg.B, aSegment->Layer(), m_dummyTracks[aSlot].GetWidth() };
+    m_lastLine.clear();
+    m_classCount = 0;
 
-    if( !m_lastProbe || *m_lastProbe != key )
+    if( ++m_probeEpoch == 0 )
     {
-        PCB_LAYER_ID layer = m_routerIface->GetBoardLayerFromPNSLayer( key.layer );
-        BOARD_ITEM* item = getBoardItem( aSegment, layer, aSlot );
-        unsigned membership = 0;
+        for( auto& entry : m_probes )
+            entry.epoch = 0;
 
-        // Evaluate the real rule predicates, including their layer and
-        // boundary semantics. Reuse the result across obstacles of a probe.
-        for( const auto& [condition, type] : m_tests )
-            membership = ( membership << 1 ) | condition->EvaluateFor( item, nullptr, type, layer );
+        ++m_probeEpoch;
+    }
+}
 
-        m_lastProbe = key;
-        m_membership = membership;
+
+unsigned PNS_PCBNEW_RULE_RESOLVER::classifySegment( const PROBE& aProbe, PNS::NET_HANDLE aNet, int aSlot )
+{
+    // Only fixed-selector spatial tests reach this point. They have no net
+    // or obstacle input. Check every coordinate on a direct-map hit.
+    unsigned hash = unsigned( aProbe.start.x ) * 2654435761u + unsigned( aProbe.start.y );
+    hash = ( hash * 33u + aProbe.end.x ) * 33u + aProbe.end.y;
+    auto& entry = m_probes[( hash * 2654435761u ) >> 20];
+
+    if( entry.epoch == m_probeEpoch && entry.probe == aProbe )
+        return entry.membership;
+
+    PCB_LAYER_ID layer = m_routerIface->GetBoardLayerFromPNSLayer( aProbe.layer );
+    PCB_TRACK& track = m_dummyTracks[aSlot];
+    track.SetLayer( layer );
+    track.SetNet( static_cast<NETINFO_ITEM*>( aNet ) );
+    track.SetStart( aProbe.start );
+    track.SetEnd( aProbe.end );
+    unsigned membership = 0;
+
+    for( const auto& [condition, type] : m_tests )
+        membership = ( membership << 1 ) | condition->EvaluateFor( &track, nullptr, type, layer );
+
+    entry = { aProbe, membership, m_probeEpoch };
+    return membership;
+}
+
+
+uint64_t PNS_PCBNEW_RULE_RESOLVER::classify( const PNS::ITEM* aHead, int aSlot )
+{
+    const int layer = aHead->Layer();
+    const auto* line = aHead->Kind() == PNS::ITEM::LINE_T ? static_cast<const PNS::LINE*>( aHead ) : nullptr;
+
+    if( !line || line->CLine().SegmentCount() <= 1 )
+    {
+        return classifySegment( { aHead->Anchor( 0 ), aHead->Anchor( 1 ), layer,
+                                  m_dummyTracks[aSlot].GetWidth() }, aHead->Net(), aSlot );
     }
 
-    return m_membership;
+    const auto& points = line->CLine().CPoints();
+    const int width = line->Width();
+
+    if( m_lastLayer == layer && m_lastWidth == width && m_lastLine == points )
+        return m_lastMembership;
+
+    // evaluateLineSegments minimizes clearance over the segments. Preserve
+    // the set of complete predicate vectors, including their correlations.
+    // OR-ing individual predicate results would conflate distinct paths.
+    // Retain first occurrence order for equal minima with different severities.
+    unsigned seen = 0;
+    uint64_t combinations = 0;
+    m_classCount = 0;
+    auto& track = m_dummyTracks[aSlot];
+    const int savedWidth = track.GetWidth();
+    track.SetWidth( width );
+
+    for( size_t i = 1; i < points.size(); ++i )
+    {
+        unsigned bits = classifySegment( { points[i-1], points[i], layer, width }, aHead->Net(), aSlot );
+
+        if( !( seen & ( 1u << bits ) ) )
+        {
+            seen |= 1u << bits;
+            combinations = ( combinations << 4 ) | bits;
+            m_representatives[m_classCount++] = int( i - 1 );
+        }
+    }
+
+    track.SetWidth( savedWidth );
+    m_lastLine = points;
+    m_lastLayer = layer;
+    m_lastWidth = width;
+    m_lastMembership = combinations;
+    return combinations;
 }
 
 
@@ -1221,14 +1315,19 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
 
         if( parent && other->Owner() && !head->BoardItem()
             && head->Layers().Start() == head->Layers().End()
-            && ( ( !*m_positionDependent && line )
+            && ( ( line && ( !*m_positionDependent
+                             || ( m_canClassify && m_tests.size() <= 4
+                                  && !static_cast<const PNS::LINE*>( head )->CLine().IsClosed() ) ) )
                  || ( m_canClassify && head->Kind() == PNS::ITEM::SEGMENT_T ) ) )
         {
             obstacle = other;
             const auto* segment = line ? nullptr : static_cast<const PNS::SEGMENT*>( head );
             int width = line ? static_cast<const PNS::LINE*>( head )->Width() : segment->Width();
-            unsigned mask = *m_positionDependent ? classify( segment, head == aA ? 0 : 1 ) : 0;
-            track = { head->Net(), parent, other->Net(), head->Layer(), width, mask,
+            uint64_t mask = *m_positionDependent ? classify( head, head == aA ? 0 : 1 ) : 0;
+            unsigned count = line && *m_positionDependent
+                             && static_cast<const PNS::LINE*>( head )->CLine().SegmentCount() > 1
+                             ? unsigned( m_classCount ) : 0;
+            track = { head->Net(), parent, other->Net(), head->Layer(), width, mask, count,
                       other->Layers().Start(), other->Layers().End(), int( other->Kind() ),
                       head->IsFreePad(), other->IsFreePad(), head == aA };
 

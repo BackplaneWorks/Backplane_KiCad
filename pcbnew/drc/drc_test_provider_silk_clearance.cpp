@@ -173,8 +173,8 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
             return false;
     }
 
-    silkTree.Build();
-    targetTree.Build();
+    silkTree.BuildParallel();
+    targetTree.BuildParallel();
 
     REPORT_AUX( wxString::Format( wxT( "Testing %zu silkscreen features against %zu board items." ),
                                   silkTree.size(),
@@ -193,9 +193,6 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
 
     if( boardOutline )
         outlineBBox = boardOutline->GetOutline().BBoxFromCaches();
-
-    std::unordered_map<const SHAPE*, bool> outlineCollisionCache;
-    std::shared_mutex                      outlineCollisionCacheMutex;
 
     const std::vector<DRC_RTREE::LAYER_PAIR> layerPairs =
     {
@@ -296,27 +293,18 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
 
                     if( testShape == aTestItemShape->shape )
                     {
-                        std::optional<bool> cached;
+                        // Concurrent first visits can compute the same pure
+                        // predicate. Only its scalar value needs publishing.
+                        auto& cached = aTestItemShape->outlineCollision;
+                        int value = cached.load( std::memory_order_relaxed );
 
+                        if( value < 0 )
                         {
-                            std::shared_lock lock( outlineCollisionCacheMutex );
-                            auto             it = outlineCollisionCache.find( testShape );
-
-                            if( it != outlineCollisionCache.end() )
-                                cached = it->second;
+                            value = testShape->Collide( &boardOutline->GetOutline() );
+                            cached.store( value, std::memory_order_relaxed );
                         }
 
-                        if( cached )
-                        {
-                            collidesOutline = *cached;
-                        }
-                        else
-                        {
-                            collidesOutline = testShape->Collide( &boardOutline->GetOutline() );
-
-                            std::unique_lock lock( outlineCollisionCacheMutex );
-                            outlineCollisionCache.try_emplace( testShape, collidesOutline );
-                        }
+                        collidesOutline = value != 0;
                     }
                     else
                     {

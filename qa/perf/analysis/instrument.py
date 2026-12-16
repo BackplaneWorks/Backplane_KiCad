@@ -14,11 +14,15 @@ ap.add_argument("build", type=Path)
 ap.add_argument("tracks", nargs="+", choices=("render", "router"))
 ap.add_argument("--radiance", choices=("reference", "scalar", "current", "binary", "quad"))
 ap.add_argument("--verify-pns", action="store_true")
+ap.add_argument("--full-lines", action="store_true",
+                help="use fresh rules for classified lines and shadow the old endpoint-only key")
 args = ap.parse_args()
+if args.full_lines and (args.verify_pns or args.radiance or args.tracks != ["router"]):
+    ap.error("--full-lines requires the router track only")
 if args.verify_pns and (args.tracks != ["router"] or args.radiance):
     ap.error("--verify-pns requires the router track only")
 build = args.build.resolve()
-out = build / ("verify-pns" if args.verify_pns else args.radiance or "timers")
+out = build / ("full-lines" if args.full_lines else "verify-pns" if args.verify_pns else args.radiance or "timers")
 for subdir in ("kicad", "perf"):
     (out / subdir).mkdir(parents=True, exist_ok=True)
 for name in ("kicad-cli", "_eeschema.kiface", "_cvpcb.kiface", "_gerbview.kiface"):
@@ -42,7 +46,7 @@ router = {
     "pns_optimizer.cpp": [("bool OPTIMIZER::Optimize( const LINE", "OPTIMIZE")],
     "time_limit.cpp": [],
 }
-if args.verify_pns:
+if args.verify_pns or args.full_lines:
     import check_router
     router.update({"pns_node.cpp": [], "pns_kicad_iface.cpp": []})
 if args.radiance == "binary":
@@ -108,6 +112,8 @@ def compile_one(spec):
                 "\n    ++kperf::counters.calls[kperf::LIMIT]; kperf::counters.expired += hit; return hit;" + text[end:])
     if args.verify_pns:
         text = check_router.instrument(name, text)
+    if args.full_lines:
+        text = check_router.full_lines(name, text)
     temp = out / name
     temp.write_text(f'#include "{here}/phases.h"\n' + text)
     cmd = shlex.split(entry["command"])

@@ -504,6 +504,39 @@ BOOST_AUTO_TEST_CASE( PNSFirstSelfIntersection )
                 BOOST_CHECK( HIT( hit->index_our, hit->index_their, hit->p ) == *ref );
         }
     }
+
+    // Replay a sequence of local edits, including removal of the previous
+    // first crossing and insertions on either side of an unchanged crossing.
+    std::vector<VECTOR2I> points;
+
+    for( int i = 0; i < 150; ++i )
+        points.emplace_back( 1000 * i, 0 );
+
+    for( int step = 0; step < 240; ++step )
+    {
+        int pos = gen() % ( points.size() - 10 );
+        int length = gen() % 10;
+        points.erase( points.begin() + pos, points.begin() + pos + length );
+
+        for( int j = 0; j < length + step % 3 - 1; ++j )
+            points.emplace( points.begin() + pos, pos * 1000 + int( gen() % 4000 ), int( gen() % 7 ) );
+
+        SHAPE_LINE_CHAIN path;
+
+        for( auto p : points )
+            path.Append( p );
+
+        const auto ref = exhaustive( path );
+
+        for( int repeat = 0; repeat < 2; ++repeat )
+        {
+            const auto hit = path.SelfIntersecting();
+            BOOST_REQUIRE_EQUAL( bool( hit ), bool( ref ) );
+
+            if( hit )
+                BOOST_CHECK( HIT( hit->index_our, hit->index_their, hit->p ) == *ref );
+        }
+    }
 }
 
 
