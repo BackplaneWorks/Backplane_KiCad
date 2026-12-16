@@ -550,6 +550,14 @@ public:
     wxString GetParentAsString() const;
 
     /**
+     * Rigid-flex structure context for the Properties Inspector (only shown when
+     * the owning board defines a BOARD_STRUCTURE).
+     */
+    wxString GetRigidFlexRegionName() const;
+    wxString GetRigidFlexStackName() const;
+    wxString GetRigidFlexAllowedCopper() const;
+
+    /**
      * Return the name of the PCB layer on which the item resides.
      *
      * @return the layer name associated with this item.

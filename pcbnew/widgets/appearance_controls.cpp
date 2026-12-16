@@ -860,15 +860,24 @@ void APPEARANCE_CONTROLS::createControls()
         structureSizer->Add( structureVisibilitySizer, 0, wxEXPAND | wxBOTTOM, 4 );
 
         wxGridSizer* structureActionSizer = new wxGridSizer( 0, 2, 4, 4 );
-        const wxString actionLabels[] = { _( "Draw boundary" ), _( "Assign stack" ),
-                                          _( "Draw stiffener" ), _( "Draw bend" ),
-                                          _( "Edit stackup" ), _( "Edit feature" ) };
+        const wxString actionLabels[] = { _( "Draw Boundary" ), _( "Assign Stack" ),
+                                          _( "Draw Stiffener" ), _( "Draw Bend" ),
+                                          _( "Edit Stackup..." ), _( "Edit Feature..." ) };
+        const wxString actionTips[] = {
+            PCB_ACTIONS::drawStructureBoundary.GetTooltip(),
+            PCB_ACTIONS::assignStructureStack.GetTooltip(),
+            PCB_ACTIONS::drawBoardStructureStiffener.GetTooltip(),
+            PCB_ACTIONS::drawBoardStructureBend.GetTooltip(),
+            _( "Open Board Setup to configure Rigid-Flex regions, sub-stacks, stiffeners, coverlays, and bends" ),
+            PCB_ACTIONS::editBoardStructureFeature.GetTooltip()
+        };
         for( int ii = 0; ii < 6; ++ii )
         {
             m_structureActions[ii] = new wxButton( structurePage, wxID_ANY,
                                                    actionLabels[ii], wxDefaultPosition,
                                                    wxDefaultSize, wxBU_EXACTFIT );
             m_structureActions[ii]->SetFont( structureFont );
+            m_structureActions[ii]->SetToolTip( actionTips[ii] );
             m_structureActions[ii]->Bind( wxEVT_BUTTON, &APPEARANCE_CONTROLS::onStructureAction,
                                           this );
             structureActionSizer->Add( m_structureActions[ii], 0, wxEXPAND );
@@ -876,13 +885,25 @@ void APPEARANCE_CONTROLS::createControls()
         structureSizer->Add( structureActionSizer, 0, wxEXPAND );
 
         structurePageSizer->Add( structureSizer, 0, wxEXPAND | wxALL, 5 );
-        auto* help = new wxStaticText( structurePage, wxID_ANY,
-                _( "Edge.Cuts defines the board. Draw internal Stackup.Boundary lines to divide it, then click Assign stack and select a region.\n\nSelect Bend.Lines, F.Stiffener, or B.Stiffener in Layers and use the drawing tools. Escape cancels." ) );
-        help->Wrap( 225 );
+        const wxString helpText =
+                _( "Edge.Cuts defines the board. Draw internal Stackup.Boundary lines to divide it, then click Assign Stack and select a region.\n\nSelect Bend.Lines, F.Stiffener, or B.Stiffener in Layers and use the drawing tools. Escape cancels." );
+        auto* help = new wxStaticText( structurePage, wxID_ANY, helpText );
+        help->SetFont( structureFont );
+        help->Wrap( 210 );
+        structurePage->Bind( wxEVT_SIZE,
+                             [help, helpText]( wxSizeEvent& aEvt )
+                             {
+                                 const int w = std::max( 120, aEvt.GetSize().x - 20 );
+                                 help->SetLabel( helpText );
+                                 help->Wrap( w );
+                                 aEvt.Skip();
+                             } );
         structurePageSizer->Add( help, 0, wxEXPAND | wxALL, 8 );
         const size_t structureTab = m_notebook->GetPageCount();
         m_notebook->AddPage( structurePage, _( "Structure" ) );
-        shortcut = new wxButton( m_panelLayers, wxID_ANY, _( "Rigid-flex tools…" ) );
+        shortcut = new wxButton( m_panelLayers, wxID_ANY, _( "Rigid-Flex Tools..." ) );
+        shortcut->SetFont( structureFont );
+        shortcut->SetToolTip( _( "Switch to the Structure tab for Rigid-Flex overlays and tools" ) );
         shortcut->Bind( wxEVT_BUTTON, [this, structureTab]( wxCommandEvent& )
         { m_notebook->SetSelection( structureTab ); } );
         m_panelLayersSizer->Add( shortcut, 0, wxEXPAND | wxALL, 5 );

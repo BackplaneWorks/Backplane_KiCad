@@ -47,6 +47,7 @@
 #include <wx/textdlg.h>
 #include <wx/checkbox.h>
 #include <wx/slider.h>
+#include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/menu.h>
 
@@ -232,10 +233,14 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                 m_frame->NewDisplay( true );
             } );
 
-    m_cbConstructionView = new wxCheckBox( m_panelLayers, wxID_ANY,
+    m_rigidFlexBox = new wxStaticBox( m_panelLayers, wxID_ANY, _( "Rigid-Flex" ) );
+    m_rigidFlexBox->SetFont( infoFont );
+    wxStaticBoxSizer* rigidFlexSizer = new wxStaticBoxSizer( m_rigidFlexBox, wxVERTICAL );
+
+    m_cbConstructionView = new wxCheckBox( m_rigidFlexBox, wxID_ANY,
                                            _( "Construction view" ) );
     m_cbConstructionView->SetFont( infoFont );
-    m_cbConstructionView->SetToolTip( _( "Show regional stackups, stiffeners, coverlays, adhesive, and component models; hide flat electrical artwork" ) );
+    m_cbConstructionView->SetToolTip( EDA_3D_ACTIONS::toggleConstructionView.GetTooltip() );
     m_cbConstructionView->SetValue( m_frame->GetAdapter().GetConstructionView() );
     m_cbConstructionView->Bind( wxEVT_CHECKBOX,
             [this]( wxCommandEvent& aEvent )
@@ -251,9 +256,9 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                 m_frame->NewDisplay( true );
             } );
 
-    m_cbFoldedView = new wxCheckBox( m_panelLayers, wxID_ANY, _( "Fold rigid-flex board" ) );
+    m_cbFoldedView = new wxCheckBox( m_rigidFlexBox, wxID_ANY, _( "Fold rigid-flex board" ) );
     m_cbFoldedView->SetFont( infoFont );
-    m_cbFoldedView->SetToolTip( _( "Display rigid-flex structural regions in their cylindrical folded state (OpenGL only; enables Construction view automatically)" ) );
+    m_cbFoldedView->SetToolTip( EDA_3D_ACTIONS::toggleFoldedView.GetTooltip() );
     m_cbFoldedView->Bind( wxEVT_CHECKBOX,
             [this]( wxCommandEvent& aEvent )
             {
@@ -264,16 +269,15 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                     m_cbConstructionView->SetValue( true );
                 }
                 m_frame->GetAdapter().SetFoldedView( folded );
-                m_cbFoldedView->SetLabel( _( "Fold rigid-flex board" ) );
                 updateFoldControls();
                 m_frame->NewDisplay( true );
             } );
 
     // Fold state scrubber: 0% is the flat developed board, 100% the target
     // angles.  Each bend keeps its developed strip length while folding.
-    m_foldLabel = new wxStaticText( m_panelLayers, wxID_ANY, wxEmptyString );
+    m_foldLabel = new wxStaticText( m_rigidFlexBox, wxID_ANY, wxEmptyString );
     m_foldLabel->SetFont( infoFont );
-    m_foldSlider = new wxSlider( m_panelLayers, wxID_ANY,
+    m_foldSlider = new wxSlider( m_rigidFlexBox, wxID_ANY,
                                  KiROUND( m_frame->GetAdapter().GetFoldFraction() * 100.0 ), 0, 100 );
     m_foldSlider->SetToolTip( _( "Fold state of all rigid-flex bends, from flat (0%) to fully folded (100%)" ) );
     m_foldSlider->Bind( wxEVT_SLIDER,
@@ -284,13 +288,15 @@ APPEARANCE_CONTROLS_3D::APPEARANCE_CONTROLS_3D( EDA_3D_VIEWER_FRAME* aParent, wx
                 m_frame->NewDisplay( true );
             } );
 
+    rigidFlexSizer->Add( m_cbConstructionView, 0, wxEXPAND | wxALL, 3 );
+    rigidFlexSizer->Add( m_cbFoldedView, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 3 );
+    rigidFlexSizer->Add( m_foldLabel, 0, wxEXPAND | wxLEFT | wxRIGHT, 3 );
+    rigidFlexSizer->Add( m_foldSlider, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 3 );
+
     m_panelLayersSizer->Add( m_cbUseBoardStackupColors, 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, 5 );
     m_panelLayersSizer->Add( m_cbUseBoardEditorCopperColors, 0,
                              wxEXPAND | wxALL, 5 );
-    m_panelLayersSizer->Add( m_cbConstructionView, 0, wxEXPAND | wxALL, 5 );
-    m_panelLayersSizer->Add( m_cbFoldedView, 0, wxEXPAND | wxALL, 5 );
-    m_panelLayersSizer->Add( m_foldLabel, 0, wxEXPAND | wxLEFT | wxRIGHT, 5 );
-    m_panelLayersSizer->Add( m_foldSlider, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5 );
+    m_panelLayersSizer->Add( rigidFlexSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5 );
     updateFoldControls();
 
     m_cbLayerPresets->SetToolTip( wxString::Format( _( "Save and restore color and visibility combinations.\n"
@@ -500,6 +506,9 @@ void APPEARANCE_CONTROLS_3D::OnDarkModeToggle()
         if( child && child->GetWindow() )
             child->GetWindow()->SetBackgroundColour( m_layerPanelColour );
     }
+
+    if( m_rigidFlexBox )
+        m_rigidFlexBox->Refresh();
 }
 
 
@@ -959,7 +968,10 @@ void APPEARANCE_CONTROLS_3D::updateFoldControls()
     const EDA_3D_VIEWER_SETTINGS* cfg = m_frame->GetAdapter().m_Cfg;
     const bool isOpenGL = cfg && cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
 
-    const bool visibilityChanged = ( m_cbConstructionView->IsShown() != hasStructure );
+    const bool visibilityChanged = ( m_rigidFlexBox && m_rigidFlexBox->IsShown() != hasStructure )
+                                   || ( m_cbConstructionView->IsShown() != hasStructure );
+    if( m_rigidFlexBox )
+        m_rigidFlexBox->Show( hasStructure );
     m_cbConstructionView->Show( hasStructure );
     m_cbFoldedView->Show( hasStructure );
     m_foldLabel->Show( hasStructure );

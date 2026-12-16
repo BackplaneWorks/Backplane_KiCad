@@ -312,6 +312,18 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     placeMenu->Add( PCB_ACTIONS::drawCopperThievingZone );
     placeMenu->Add( PCB_ACTIONS::drawRuleArea );
 
+    ACTION_MENU* rigidFlexSubmenu = new ACTION_MENU( false, selTool );
+    rigidFlexSubmenu->SetTitle( _( "Rigid-Flex" ) );
+    rigidFlexSubmenu->SetIcon( BITMAPS::options_board );
+    rigidFlexSubmenu->Add( PCB_ACTIONS::drawStructureBoundary );
+    rigidFlexSubmenu->Add( PCB_ACTIONS::drawBoardStructureBend );
+    rigidFlexSubmenu->Add( PCB_ACTIONS::drawBoardStructureStiffener );
+    rigidFlexSubmenu->AppendSeparator();
+    rigidFlexSubmenu->Add( PCB_ACTIONS::assignStructureStack );
+    rigidFlexSubmenu->Add( PCB_ACTIONS::editBoardStructureFeature );
+    rigidFlexSubmenu->Add( PCB_ACTIONS::editStructureBoundary );
+    placeMenu->Add( rigidFlexSubmenu );
+
     ACTION_MENU* muwaveSubmenu = new ACTION_MENU( false, selTool );
     muwaveSubmenu->SetTitle( _( "Draw Microwave Shapes" ) );
     muwaveSubmenu->SetIcon( BITMAPS::mw_add_line );

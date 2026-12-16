@@ -11,12 +11,28 @@
 #include <view/view_controls.h>
 #include <tools/pcb_grid_helper.h>
 #include <board_construction_layer.h>
+#include <confirm.h>
 #include <wx/choicdlg.h>
-#include <wx/msgdlg.h>
 #include <algorithm>
 
 namespace
 {
+struct SCOPED_EDIT_STATUS_HINT
+{
+    PCB_EDIT_FRAME* frame;
+
+    SCOPED_EDIT_STATUS_HINT( PCB_EDIT_FRAME* aFrame, const wxString& aText ) : frame( aFrame )
+    {
+        if( frame )
+            frame->SetStatusText( aText );
+    }
+
+    ~SCOPED_EDIT_STATUS_HINT()
+    {
+        if( frame )
+            frame->SetStatusText( wxEmptyString );
+    }
+};
 bool inside( const BOARD_STRUCTURE_POLYGON& polygon, VECTOR2I point )
 {
     SHAPE_POLY_SET shape;
@@ -36,6 +52,9 @@ int BOARD_STRUCTURE_TOOL::EditFeature( const TOOL_EVENT& )
     auto* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_EDIT_STATUS_HINT statusHint(
+            editFrame,
+            _( "Edit Structure Feature: click a region, stiffener, or bend line to edit properties, Esc to cancel" ) );
     controls()->ShowCursor( true );
     while( TOOL_EVENT* event = Wait() )
     {
@@ -95,6 +114,9 @@ int BOARD_STRUCTURE_TOOL::EditBoundary( const TOOL_EVENT& )
     auto* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_EDIT_STATUS_HINT statusHint(
+            editFrame,
+            _( "Edit Stackup Boundary: left-click a vertex to move it, right-click to delete it, Esc to cancel" ) );
     const int tolerance = view()->ToWorld( 10.0 );
     PCB_GRID_HELPER grid( m_toolMgr, editFrame->GetMagneticItemsSettings() );
     LSET layers;
@@ -134,15 +156,13 @@ int BOARD_STRUCTURE_TOOL::EditBoundary( const TOOL_EVENT& )
             SHAPE_POLY_SET outline;
             if( !editFrame->GetBoard()->GetBoardPolygonOutlines( outline, false ) )
             {
-                wxMessageBox( _( "The board has no valid Edge.Cuts outline." ),
-                              _( "Invalid Structure Boundary" ), wxOK | wxICON_ERROR, editFrame );
+                DisplayErrorMessage( editFrame, _( "The board has no valid Edge.Cuts outline." ) );
                 continue;
             }
             std::string error;
             if( !next.DerivePartition( outline, &error ) )
             {
-                wxMessageBox( wxString::FromUTF8( error ), _( "Invalid Structure Boundary" ),
-                              wxOK | wxICON_ERROR, editFrame );
+                DisplayErrorMessage( editFrame, wxString::FromUTF8( error ) );
                 continue;
             }
             editFrame->CommitBoardStructure( next, _( "Delete structure boundary vertex" ) );
@@ -180,8 +200,7 @@ int BOARD_STRUCTURE_TOOL::EditBoundary( const TOOL_EVENT& )
             if( !editFrame->GetBoard()->GetBoardPolygonOutlines( outline, false )
                 || !next.DerivePartition( outline ) )
             {
-                wxMessageBox( _( "The new vertex would make the structure invalid." ),
-                              _( "Invalid Structure Boundary" ), wxOK | wxICON_ERROR, editFrame );
+                DisplayErrorMessage( editFrame, _( "The new vertex would make the structure invalid." ) );
                 return 0;
             }
             editFrame->CommitBoardStructure( next, _( "Move structure boundary vertex" ) );

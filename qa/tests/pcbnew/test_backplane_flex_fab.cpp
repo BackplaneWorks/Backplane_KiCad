@@ -641,4 +641,39 @@ BOOST_AUTO_TEST_CASE( OdbppRigidFlexMatrixAndZones )
 }
 
 
+BOOST_AUTO_TEST_CASE( PropertiesInspectorReportsRigidFlexContext )
+{
+    std::unique_ptr<BOARD> flexBoard = loadWithCompanion( FIXTURE );
+    BOOST_REQUIRE( !flexBoard->GetBoardStructure().Empty() );
+
+    // Place a test track inside Rigid A (x = 75 mm, y = 85 mm) and Flex bridge (x = 105 mm, y = 85 mm).
+    auto checkRegion = [&]( int aXmm, const wxString& aExpectedKind, const wxString& aExpectedCopper )
+    {
+        auto* track = new PCB_TRACK( flexBoard.get() );
+        track->SetStart( VECTOR2I( aXmm * 1000000, 85000000 ) );
+        track->SetEnd( VECTOR2I( ( aXmm + 1 ) * 1000000, 85000000 ) );
+        track->SetLayer( In1_Cu );
+        flexBoard->Add( track );
+
+        BOOST_CHECK( track->GetRigidFlexRegionName().Contains( aExpectedKind ) );
+        BOOST_CHECK( !track->GetRigidFlexStackName().empty() );
+        BOOST_CHECK( track->GetRigidFlexAllowedCopper().Contains( aExpectedCopper ) );
+    };
+
+    checkRegion( 75, wxS( "(Rigid)" ), flexBoard->GetLayerName( F_Cu ) );
+    checkRegion( 105, wxS( "(Flex)" ), flexBoard->GetLayerName( In1_Cu ) );
+
+    // Ordinary rigid boards without a BOARD_STRUCTURE report empty strings.
+    BOARD plainBoard;
+    auto* plainTrack = new PCB_TRACK( &plainBoard );
+    plainTrack->SetStart( VECTOR2I( 10000000, 10000000 ) );
+    plainTrack->SetEnd( VECTOR2I( 15000000, 10000000 ) );
+    plainBoard.Add( plainTrack );
+
+    BOOST_CHECK( plainTrack->GetRigidFlexRegionName().empty() );
+    BOOST_CHECK( plainTrack->GetRigidFlexStackName().empty() );
+    BOOST_CHECK( plainTrack->GetRigidFlexAllowedCopper().empty() );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

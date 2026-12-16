@@ -26,6 +26,7 @@
 #include <macros.h>
 #include <board.h>
 #include <board_item_index.h>
+#include <board_structure.h>
 #include <board_design_settings.h>
 #include <board_design_settings_defaults.h>
 #include <lset.h>
@@ -533,6 +534,75 @@ wxString BOARD_ITEM::GetParentAsString() const
 }
 
 
+wxString BOARD_ITEM::GetRigidFlexRegionName() const
+{
+    const BOARD* board = GetBoard();
+    if( !board || board->GetBoardStructure().Empty() )
+        return wxEmptyString;
+
+    const BOARD_STRUCTURE&        structure = board->GetBoardStructure();
+    const BOARD_STRUCTURE_REGION* region    = structure.RegionAt( GetPosition() );
+    if( !region )
+        return _( "Outside defined regions" );
+
+    const BOARD_STRUCTURE_STACK* stack = structure.StackForRegion( *region );
+    wxString name = wxString::FromUTF8( region->name.empty() ? region->id : region->name );
+
+    if( stack )
+    {
+        name += stack->kind == BOARD_STRUCTURE_STACK_KIND::FLEX ? _( " (Flex)" )
+                                                                : _( " (Rigid)" );
+    }
+
+    return name;
+}
+
+
+wxString BOARD_ITEM::GetRigidFlexStackName() const
+{
+    const BOARD* board = GetBoard();
+    if( !board || board->GetBoardStructure().Empty() )
+        return wxEmptyString;
+
+    const BOARD_STRUCTURE&        structure = board->GetBoardStructure();
+    const BOARD_STRUCTURE_REGION* region    = structure.RegionAt( GetPosition() );
+    const BOARD_STRUCTURE_STACK*  stack     = region ? structure.StackForRegion( *region ) : nullptr;
+
+    if( !stack )
+        return _( "Unassigned" );
+
+    return wxString::Format( wxS( "%s (%.3f mm)" ), wxString::FromUTF8( stack->name ),
+                             BOARD_STRUCTURE::StackThicknessMm( *stack ) );
+}
+
+
+wxString BOARD_ITEM::GetRigidFlexAllowedCopper() const
+{
+    const BOARD* board = GetBoard();
+    if( !board || board->GetBoardStructure().Empty() )
+        return wxEmptyString;
+
+    const BOARD_STRUCTURE&        structure = board->GetBoardStructure();
+    const BOARD_STRUCTURE_REGION* region    = structure.RegionAt( GetPosition() );
+    const BOARD_STRUCTURE_STACK*  stack     = region ? structure.StackForRegion( *region ) : nullptr;
+
+    if( !stack )
+        return wxEmptyString;
+
+    wxString layers;
+    for( int layer : stack->copper_layers )
+    {
+        if( !IsCopperLayer( layer ) )
+            continue;
+        if( !layers.empty() )
+            layers += wxS( ", " );
+        layers += board->GetLayerName( static_cast<PCB_LAYER_ID>( layer ) );
+    }
+
+    return layers;
+}
+
+
 const std::vector<wxString>* BOARD_ITEM::GetEmbeddedFonts()
 {
     if( BOARD* board = GetBoard() )
@@ -584,6 +654,31 @@ static struct BOARD_ITEM_DESC
         propMgr.AddProperty( new PROPERTY<BOARD_ITEM, bool>( _HKI( "Locked" ),
                     &BOARD_ITEM::SetLocked, &BOARD_ITEM::IsLocked ) )
                .SetAvailableFunc( isNotFootprintHolder );
+
+        auto hasRigidFlexStructure =
+                []( INSPECTABLE* aItem ) -> bool
+                {
+                    BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( aItem );
+                    return item && item->GetBoard() && !item->GetBoard()->IsFootprintHolder()
+                           && !item->GetBoard()->GetBoardStructure().Empty();
+                };
+
+        const wxString rigidFlexGroup = _HKI( "Rigid-Flex" );
+        propMgr.AddProperty( new PROPERTY<BOARD_ITEM, wxString>( _HKI( "Region" ),
+                    NO_SETTER( BOARD_ITEM, wxString ), &BOARD_ITEM::GetRigidFlexRegionName ),
+                    rigidFlexGroup )
+                .SetIsHiddenFromLibraryEditors()
+                .SetAvailableFunc( hasRigidFlexStructure );
+        propMgr.AddProperty( new PROPERTY<BOARD_ITEM, wxString>( _HKI( "Regional Stack" ),
+                    NO_SETTER( BOARD_ITEM, wxString ), &BOARD_ITEM::GetRigidFlexStackName ),
+                    rigidFlexGroup )
+                .SetIsHiddenFromLibraryEditors()
+                .SetAvailableFunc( hasRigidFlexStructure );
+        propMgr.AddProperty( new PROPERTY<BOARD_ITEM, wxString>( _HKI( "Allowed Copper" ),
+                    NO_SETTER( BOARD_ITEM, wxString ), &BOARD_ITEM::GetRigidFlexAllowedCopper ),
+                    rigidFlexGroup )
+                .SetIsHiddenFromLibraryEditors()
+                .SetAvailableFunc( hasRigidFlexStructure );
     }
 } _BOARD_ITEM_DESC;
 
