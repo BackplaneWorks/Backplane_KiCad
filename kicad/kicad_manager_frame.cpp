@@ -145,13 +145,6 @@ BEGIN_EVENT_TABLE( KICAD_MANAGER_FRAME, EDA_BASE_FRAME )
     EVT_MENU( ID_IMPORT_ORCAD_PROJECT, KICAD_MANAGER_FRAME::OnImportOrcadFiles )
     EVT_MENU( ID_COMPARE_PROJECT_BRANCHES,
               KICAD_MANAGER_FRAME::OnCompareProjectBranches )
-    EVT_MENU( ID_OPEN_MULTIBOARD_DOCUMENT,
-              KICAD_MANAGER_FRAME::OnOpenMultiBoardDocument )
-    EVT_MENU( ID_MULTIBOARD_SCHEMATIC,
-              KICAD_MANAGER_FRAME::OnOpenMultiBoardSchematic )
-    EVT_MENU( ID_MULTIBOARD_ASSEMBLY,
-              KICAD_MANAGER_FRAME::OnOpenMultiBoardAssembly )
-
     // Range menu events
     EVT_MENU_RANGE( ID_FILE1, ID_FILEMAX, KICAD_MANAGER_FRAME::OnFileHistory )
     EVT_MENU( ID_FILE_LIST_CLEAR, KICAD_MANAGER_FRAME::OnClearFileHistory )
@@ -2097,7 +2090,7 @@ void KICAD_MANAGER_FRAME::ShowGitHistory()
 }
 
 
-void KICAD_MANAGER_FRAME::OnOpenMultiBoardDocument( wxCommandEvent& )
+void KICAD_MANAGER_FRAME::OpenMultiBoardDocument()
 {
     wxFileDialog dlg( this, _( "Open Multi-Board Document" ), Prj().GetProjectPath(), wxEmptyString,
                       _( "Multi-board documents (*.kicad_mbsch, *.kicad_mbasm)|*.kicad_mbsch;*.kicad_mbasm" ),
@@ -2115,27 +2108,45 @@ void KICAD_MANAGER_FRAME::OnOpenMultiBoardDocument( wxCommandEvent& )
 }
 
 
-void KICAD_MANAGER_FRAME::OnOpenMultiBoardSchematic( wxCommandEvent& )
+namespace
 {
-    OpenMultiBoardSchematic();
-}
-
-
-void KICAD_MANAGER_FRAME::OnOpenMultiBoardAssembly( wxCommandEvent& )
+template<typename T>
+T* showMultiBoard( KICAD_MANAGER_FRAME* aManager, FRAME_T aType, const wxString& aPath )
 {
-    OpenMultiBoardAssembly();
+    KIWAY& way = aManager->Kiway();
+    auto* frame = static_cast<T*>( way.Player( aType, false ) );
+    const bool created = !frame;
+
+    if( created )
+    {
+        frame = new T( aManager );
+        way.RegisterManagerPlayer( frame );
+    }
+
+    if( !aPath.empty() && !frame->OpenProjectFiles( { aPath } ) )
+    {
+        if( created )
+            frame->Destroy();
+
+        return nullptr;
+    }
+
+    if( frame->IsIconized() )
+        frame->Iconize( false );
+
+    frame->Show();
+    frame->Raise();
+    return frame;
 }
+} // namespace
 
 
 void KICAD_MANAGER_FRAME::OpenMultiBoardSchematic( const wxString& aFilePath )
 {
-    std::filesystem::path p;
-    if( !aFilePath.IsEmpty() )
-        p = aFilePath.ToStdString();
+    auto* frame = showMultiBoard<MULTIBOARD::MB_SCH_FRAME>( this, FRAME_MULTIBOARD_SCH, aFilePath );
 
-    auto* frame = new MULTIBOARD::MB_SCH_FRAME( this, p );
-    frame->Show( true );
-    frame->Raise();
+    if( !frame )
+        return;
 
     wxString action;
     if( wxGetEnv( wxS( "BACKPLANE_MB_ACTION" ), &action ) && !action.IsEmpty() )
@@ -2158,13 +2169,10 @@ void KICAD_MANAGER_FRAME::OpenMultiBoardSchematic( const wxString& aFilePath )
 
 void KICAD_MANAGER_FRAME::OpenMultiBoardAssembly( const wxString& aFilePath )
 {
-    std::filesystem::path p;
-    if( !aFilePath.IsEmpty() )
-        p = aFilePath.ToStdString();
+    auto* frame = showMultiBoard<MULTIBOARD::MB_ASM_FRAME>( this, FRAME_MULTIBOARD_ASM, aFilePath );
 
-    auto* frame = new MULTIBOARD::MB_ASM_FRAME( this, p );
-    frame->Show( true );
-    frame->Raise();
+    if( !frame )
+        return;
 
     wxString action;
     if( wxGetEnv( wxS( "BACKPLANE_MB_ACTION" ), &action ) && action == wxS( "collision" ) )

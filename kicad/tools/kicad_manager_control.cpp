@@ -595,6 +595,19 @@ int KICAD_MANAGER_CONTROL::OpenDemoProject( const TOOL_EVENT& aEvent )
 }
 
 
+int KICAD_MANAGER_CONTROL::OpenMultiBoard( const TOOL_EVENT& aEvent )
+{
+    if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::editMultiBoard ) )
+        m_frame->OpenMultiBoardSchematic();
+    else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::viewMultiBoard ) )
+        m_frame->OpenMultiBoardAssembly();
+    else
+        m_frame->OpenMultiBoardDocument();
+
+    return 0;
+}
+
+
 int KICAD_MANAGER_CONTROL::OpenProject( const TOOL_EVENT& aEvent )
 {
     return openProject( m_frame->GetMruPath() );
@@ -1162,6 +1175,9 @@ void KICAD_MANAGER_CONTROL::setTransitions()
     Go( &KICAD_MANAGER_CONTROL::NewFromRepository,  KICAD_MANAGER_ACTIONS::newFromRepository.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::NewJobsetFile,      KICAD_MANAGER_ACTIONS::newJobsetFile.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::OpenDemoProject,    KICAD_MANAGER_ACTIONS::openDemoProject.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::OpenMultiBoard, KICAD_MANAGER_ACTIONS::openMultiBoard.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::OpenMultiBoard, KICAD_MANAGER_ACTIONS::editMultiBoard.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::OpenMultiBoard, KICAD_MANAGER_ACTIONS::viewMultiBoard.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::OpenProject,        KICAD_MANAGER_ACTIONS::openProject.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::OpenJobsetFile,     KICAD_MANAGER_ACTIONS::openJobsetFile.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::CloseProject,       KICAD_MANAGER_ACTIONS::closeProject.MakeEvent() );

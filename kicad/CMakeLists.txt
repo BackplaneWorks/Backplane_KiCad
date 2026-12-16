@@ -54,6 +54,7 @@ set( KICAD_SRCS
     tools/kicad_manager_actions.cpp
     tools/kicad_manager_control.cpp
     multiboard/dialog_mb_connection_manager.cpp
+    multiboard/mb_frame.cpp
     multiboard/mb_sch_frame.cpp
     multiboard/mb_asm_frame.cpp
     )

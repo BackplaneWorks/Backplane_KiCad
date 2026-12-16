@@ -24,7 +24,7 @@
 #include <multiboard/mb_discovery.h>
 #include <multiboard/mb_types.h>
 
-#include <wx/frame.h>
+#include "mb_frame.h"
 
 #include <filesystem>
 #include <map>
@@ -42,13 +42,13 @@ namespace MULTIBOARD
 
 class MB_ASM_VIEWPORT;
 
-class MB_ASM_FRAME : public wxFrame
+class MB_ASM_FRAME : public MB_FRAME
 {
 public:
-    MB_ASM_FRAME( wxWindow* aParent, const std::filesystem::path& aFilePath = {} );
+    explicit MB_ASM_FRAME( KICAD_MANAGER_FRAME* aParent );
 
-    bool LoadFile( const std::filesystem::path& aPath );
-    bool SaveFile( const std::filesystem::path& aPath );
+    bool LoadFile( const std::filesystem::path& aPath ) override;
+    bool SaveFile( const std::filesystem::path& aPath ) override;
 
     MB_ASSEMBLY&                                  Assembly() { return m_assembly; }
     const MB_ASSEMBLY&                            Assembly() const { return m_assembly; }
@@ -64,19 +64,17 @@ private:
     void LoadSelectedInstanceControls();
     void LoadSelectedMateControls();
 
-    void OnOpen( wxCommandEvent& aEvent );
-    void OnSave( wxCommandEvent& aEvent );
+    void RunCommand( const TOOL_EVENT& aEvent ) override;
+    void RefreshCollisions();
     void OnApplyTransform( wxCommandEvent& aEvent );
     void OnApplyMate( wxCommandEvent& aEvent );
-    void OnCheckCollisions( wxCommandEvent& aEvent );
-    void OnExportStep( wxCommandEvent& aEvent );
+    void ExportStep();
     void OnCameraPreset( double aYawDeg, double aPitchDeg );
     void OnInstanceSelected( wxListEvent& aEvent );
     void OnMateSelected( wxListEvent& aEvent );
 
     friend class MB_ASM_VIEWPORT;
 
-    std::filesystem::path                  m_filePath;
     MB_ASSEMBLY                            m_assembly;
     std::map<std::string, MB_PCB_GEOMETRY> m_geometries;
     std::vector<MB_COLLISION_INFO>         m_collisions;
@@ -99,7 +97,6 @@ private:
     wxCheckBox*       m_flip = nullptr;
     wxSpinCtrlDouble* m_rotDeg = nullptr;
 
-    wxStaticText*     m_collisionBanner = nullptr;
     wxListCtrl*       m_collisionList = nullptr;
 };
 

@@ -48,6 +48,9 @@ public:
 
     virtual bool MigrateFromLegacy( wxConfigBase* aLegacyConfig ) override;
 
+    WINDOW_SETTINGS m_MultiBoardSch;
+    WINDOW_SETTINGS m_MultiBoardAsm;
+
     int m_LeftWinWidth;
     bool m_ShowHistoryPanel;
     bool m_ShowGitCommitPanel;

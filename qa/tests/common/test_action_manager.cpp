@@ -113,6 +113,21 @@ BOOST_AUTO_TEST_CASE( Promotion_UserBoundFrameActionWins )
     BOOST_CHECK_EQUAL( global.front()->GetName(), "pcbnew.InteractiveMove.copyWithReference" );
 }
 
+BOOST_AUTO_TEST_CASE( MultiBoardHotkeysStayInTheirEditors )
+{
+    TOOL_ACTION common( TOOL_ACTION_ARGS().Name( "common.Control.test" ).Scope( AS_GLOBAL )
+                               .DefaultHotkey( 'M' ) );
+    TOOL_ACTION editor( TOOL_ACTION_ARGS().Name( "multiboard.Control.test" ).Scope( AS_GLOBAL ) );
+    editor.SetHotKey( 'M' );
+
+    for( FRAME_T frame : { FRAME_MULTIBOARD_SCH, FRAME_MULTIBOARD_ASM, KICAD_MAIN_FRAME_T } )
+    {
+        std::vector<const TOOL_ACTION*> actions{ &common, &editor };
+        ACTION_MANAGER::PromoteUserBoundFrameAction( actions, frame, 'M' );
+        BOOST_CHECK( actions.front() == ( frame == KICAD_MAIN_FRAME_T ? &common : &editor ) );
+    }
+}
+
 BOOST_AUTO_TEST_CASE( Promotion_OtherFrameLeavesOrderUnchanged )
 {
     TOOL_ACTION commonCopy( TOOL_ACTION_ARGS()

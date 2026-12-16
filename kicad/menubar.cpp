@@ -88,9 +88,7 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     wxMenuItem* item = fileMenu->Add( openRecentMenu->Clone() );
 
     fileMenu->AppendSeparator();
-    fileMenu->Add( _( "Open Multi-Board Document..." ),
-                   _( "Open a multi-board schematic or 3D assembly" ),
-                   ID_OPEN_MULTIBOARD_DOCUMENT, BITMAPS::directory_open );
+    fileMenu->Add( KICAD_MANAGER_ACTIONS::openMultiBoard );
     fileMenu->AppendSeparator();
 
     fileMenu->Add( KICAD_MANAGER_ACTIONS::newJobsetFile );
@@ -244,6 +242,10 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::editFootprints );
 
     toolsMenu->AppendSeparator();
+    toolsMenu->Add( KICAD_MANAGER_ACTIONS::editMultiBoard );
+    toolsMenu->Add( KICAD_MANAGER_ACTIONS::viewMultiBoard );
+
+    toolsMenu->AppendSeparator();
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::viewGerbers );
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::showCalculator );
     toolsMenu->Add( KICAD_MANAGER_ACTIONS::editDrawingSheet );
@@ -264,15 +266,6 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
                     BITMAPS::change_entry_orient );
 
     toolsMenu->AppendSeparator();
-    toolsMenu->Add( _( "Multi-Board Schematic Editor..." ),
-                    _( "Open Altium-style Multi-Board System Schematic & Connection Manager" ),
-                    ID_MULTIBOARD_SCHEMATIC,
-                    BITMAPS::hierarchy_nav );
-    toolsMenu->Add( _( "Multi-Board 3D Assembly..." ),
-                    _( "Open Multi-Board 3D Assembly, Connector Mating & STEP Exporter" ),
-                    ID_MULTIBOARD_ASSEMBLY,
-                    BITMAPS::icon_3d );
-
     toolsMenu->Add( _( "Edit Local File..." ),
                     _( "Edit local file in text editor" ),
                     ID_EDIT_LOCAL_FILE_IN_TEXT_EDITOR,
