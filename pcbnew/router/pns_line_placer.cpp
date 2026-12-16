@@ -1086,22 +1086,11 @@ bool LINE_PLACER::optimizeTailHeadTransition()
     SHAPE_LINE_CHAIN& head = m_head.Line();
     SHAPE_LINE_CHAIN& tail = m_tail.Line();
 
-    int tailLookbackSegments = 3;
-
-    //if(m_currentMode() == RM_Walkaround)
-    //    tailLookbackSegments = 10000;
-
-    int threshold = std::min( tail.PointCount(), tailLookbackSegments + 1 );
-
     if( tail.ShapeCount() < 3 )
         return false;
 
-    // assemble TailLookbackSegments tail segments with the current head
-    SHAPE_LINE_CHAIN opt_line = tail.Slice( -threshold, -1 );
-
-    int end = std::min(2, head.PointCount() - 1 );
-
-    opt_line.Append( head.Slice( 0, end ) );
+    const int threshold = std::min( tail.PointCount(), 4 );
+    SHAPE_LINE_CHAIN opt_line = TransitionPath( tail, head );
 
     LINE new_head( m_tail, opt_line );
 

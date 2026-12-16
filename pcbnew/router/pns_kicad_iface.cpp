@@ -69,6 +69,9 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#if __has_include(<boost/unordered/unordered_flat_map.hpp>)
+#include <boost/unordered/unordered_flat_map.hpp>
+#endif
 
 #include <advanced_config.h>
 #include <pcbnew_settings.h>
@@ -147,6 +150,7 @@ struct TEMP_CLEARANCE_CACHE_KEY
         int         layerEnd;
         int         kind;
         bool        freePad;
+        bool        widthOnly;
 
         bool operator==( const PARTICIPANT& o ) const
         {
@@ -155,14 +159,15 @@ struct TEMP_CLEARANCE_CACHE_KEY
                     && start == o.start && end == o.end
                     && layerStart == o.layerStart && layerEnd == o.layerEnd
                     && kind == o.kind
-                    && freePad == o.freePad;
+                    && freePad == o.freePad && widthOnly == o.widthOnly;
         }
 
         bool operator<( const PARTICIPANT& o ) const
         {
-            return std::tie( boardItem, net, start.x, start.y, end.x, end.y, layerStart, layerEnd, kind, freePad )
+            return std::tie( boardItem, net, start.x, start.y, end.x, end.y, layerStart,
+                             layerEnd, kind, freePad, widthOnly )
                    < std::tie( o.boardItem, o.net, o.start.x, o.start.y, o.end.x, o.end.y, o.layerStart,
-                               o.layerEnd, o.kind, o.freePad );
+                               o.layerEnd, o.kind, o.freePad, o.widthOnly );
         }
     };
 
@@ -170,25 +175,42 @@ struct TEMP_CLEARANCE_CACHE_KEY
     PARTICIPANT B;
     bool        Flag;
 
-    static PARTICIPANT makeParticipant( const PNS::ITEM* aItem )
+    static PARTICIPANT makeParticipant( const PNS::ITEM* aItem, bool aPositionDependent )
     {
+        const BOARD_ITEM* parent = aItem->BoardItem();
+
+        // Only the position of a transient track may be elided. Width remains a rule input.
+        // Keep the original shape keys for holes, vias and items with a board identity.
+        if( !aPositionDependent && !parent && !aItem->Owner()
+            && aItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::LINE_T ) )
+        {
+            int width = aItem->Kind() == PNS::ITEM::SEGMENT_T
+                                ? static_cast<const PNS::SEGMENT*>( aItem )->Width()
+                                : static_cast<const PNS::LINE*>( aItem )->Width();
+
+            return PARTICIPANT{ nullptr, aItem->Net(), VECTOR2I( width, 0 ), VECTOR2I(),
+                                aItem->Layers().Start(), aItem->Layers().End(),
+                                (int) aItem->Kind(), aItem->IsFreePad(), true };
+        }
+
         const SHAPE* shape = aItem->Shape( aItem->Layer() );
 
-        return PARTICIPANT{ (const void*) aItem->BoardItem(),
+        return PARTICIPANT{ parent,
                             (const void*) aItem->Net(),
                             shape ? shape->GetStart() : VECTOR2I(),
                             shape ? shape->GetEnd() : VECTOR2I(),
                             aItem->Layers().Start(),
                             aItem->Layers().End(),
                             (int) aItem->Kind(),
-                            aItem->IsFreePad() };
+                            aItem->IsFreePad(), false };
     }
 
-    TEMP_CLEARANCE_CACHE_KEY( const PNS::ITEM* aA, const PNS::ITEM* aB, bool aFlag ) :
+    TEMP_CLEARANCE_CACHE_KEY( const PNS::ITEM* aA, const PNS::ITEM* aB, bool aFlag,
+                              bool aPositionDependent ) :
             Flag( aFlag )
     {
-        PARTICIPANT sa = makeParticipant( aA );
-        PARTICIPANT sb = makeParticipant( aB );
+        PARTICIPANT sa = makeParticipant( aA, aPositionDependent );
+        PARTICIPANT sb = makeParticipant( aB, aPositionDependent );
 
         // Canonical order so the key is symmetric in (A, B)
         if( sb < sa )
@@ -213,21 +235,21 @@ namespace std
     {
         std::size_t operator()( const TEMP_CLEARANCE_CACHE_KEY& k ) const noexcept
         {
-            size_t retval = 0xBADC0FFEE0DDF00D;
-
-            for( const TEMP_CLEARANCE_CACHE_KEY::PARTICIPANT* s : { &k.A, &k.B } )
+            auto combine = []( int a, int b )
             {
-                hash_combine( retval,
-                              hash<const void*>()( s->boardItem ),
-                              hash<const void*>()( s->net ),
-                              hash<int>()( s->start.x ), hash<int>()( s->start.y ),
-                              hash<int>()( s->end.x ), hash<int>()( s->end.y ),
-                              hash<int>()( s->layerStart ), hash<int>()( s->layerEnd ),
-                              hash<int>()( s->kind ),
-                              hash<bool>()( s->freePad ) );
+                return ( uint64_t( uint32_t( a ) ) << 32 ) | uint32_t( b );
+            };
+
+            size_t retval = k.Flag;
+
+            for( const auto* s : { &k.A, &k.B } )
+            {
+                hash_combine( retval, s->boardItem, s->net,
+                              combine( s->start.x, s->start.y ), combine( s->end.x, s->end.y ),
+                              combine( s->layerStart, s->layerEnd ),
+                              combine( s->kind, s->freePad | ( s->widthOnly << 1 ) ) );
             }
 
-            hash_combine( retval, hash<bool>()( k.Flag ) );
             return retval;
         }
     };
@@ -303,7 +325,10 @@ public:
 
     bool QueryConstraint( PNS::CONSTRAINT_TYPE aType, const PNS::ITEM* aItemA,
                           const PNS::ITEM* aItemB, int aLayer,
-                          PNS::CONSTRAINT* aConstraint ) override;
+                          PNS::CONSTRAINT* aConstraint ) override
+    {
+        return queryConstraint( aType, aItemA, aItemB, aLayer, aConstraint, true );
+    }
 
     int ClearanceEpsilon() const override { return m_clearanceEpsilon; }
 
@@ -315,6 +340,10 @@ public:
                                        int aWalkaroundThickness, int aLayer ) override;
 
 private:
+    bool queryConstraint( PNS::CONSTRAINT_TYPE aType, const PNS::ITEM* aItemA,
+                          const PNS::ITEM* aItemB, int aLayer, PNS::CONSTRAINT* aConstraint,
+                          bool aNeedName );
+
     BOARD_ITEM* getBoardItem( const PNS::ITEM* aItem, PCB_LAYER_ID aBoardLayer, int aIdx = 0 );
 
 private:
@@ -328,11 +357,17 @@ private:
     // Cached for the routing session; HasUserDefinedPhysicalConstraint runs in the
     // collideSimple inner loop and walks the DRC engine map otherwise.
     std::optional<bool> m_hasUserPhysicalConstraint;
+    std::optional<bool> m_positionDependent;
 
     void cacheClearance( const PNS::ITEM* aA, const PNS::ITEM* aB, bool aFlag, int aValue );
 
     std::unordered_map<CLEARANCE_CACHE_KEY, int> m_clearanceCache;
-    std::unordered_map<TEMP_CLEARANCE_CACHE_KEY, int>    m_tempClearanceCache;
+#if __has_include(<boost/unordered/unordered_flat_map.hpp>)
+    boost::unordered_flat_map<TEMP_CLEARANCE_CACHE_KEY, int, std::hash<TEMP_CLEARANCE_CACHE_KEY>>
+            m_tempClearanceCache;
+#else
+    std::unordered_map<TEMP_CLEARANCE_CACHE_KEY, int> m_tempClearanceCache;
+#endif
     std::unordered_map<HULL_CACHE_KEY, SHAPE_LINE_CHAIN> m_hullCache;
 
     // Reverse indices so each NODE teardown clears only the dirty items' entries instead of scanning the cache.
@@ -600,9 +635,9 @@ BOARD_ITEM* PNS_PCBNEW_RULE_RESOLVER::getBoardItem( const PNS::ITEM* aItem, PCB_
 }
 
 
-bool PNS_PCBNEW_RULE_RESOLVER::QueryConstraint( PNS::CONSTRAINT_TYPE aType,
+bool PNS_PCBNEW_RULE_RESOLVER::queryConstraint( PNS::CONSTRAINT_TYPE aType,
                                                 const PNS::ITEM* aItemA, const PNS::ITEM* aItemB,
-                                                int aPNSLayer, PNS::CONSTRAINT* aConstraint )
+                                                int aPNSLayer, PNS::CONSTRAINT* aConstraint, bool aNeedName )
 {
     std::shared_ptr<DRC_ENGINE> drcEngine = m_board->GetDesignSettings().m_DRCEngine;
 
@@ -833,7 +868,10 @@ bool PNS_PCBNEW_RULE_RESOLVER::QueryConstraint( PNS::CONSTRAINT_TYPE aType,
              || hostConstraint.GetParentRule()->GetImplicitSource() != DRC_IMPLICIT_SOURCE::TUNING_PROFILE ) )
     {
         aConstraint->m_Value.SetMin( -1 );
-        aConstraint->m_RuleName = hostConstraint.GetName();
+
+        if( aNeedName )
+            aConstraint->m_RuleName = hostConstraint.GetName();
+
         aConstraint->m_Type = aType;
         return true;
     }
@@ -854,7 +892,10 @@ bool PNS_PCBNEW_RULE_RESOLVER::QueryConstraint( PNS::CONSTRAINT_TYPE aType,
         case PNS::CONSTRAINT_TYPE::CT_PHYSICAL_CLEARANCE:
         case PNS::CONSTRAINT_TYPE::CT_PHYSICAL_HOLE_CLEARANCE:
             aConstraint->m_Value = hostConstraint.GetValue();
-            aConstraint->m_RuleName = hostConstraint.GetName();
+
+            if( aNeedName )
+                aConstraint->m_RuleName = hostConstraint.GetName();
+
             aConstraint->m_Type = aType;
             aConstraint->m_IsTimeDomain = hostConstraint.GetOption( DRC_CONSTRAINT::OPTIONS::TIME_DOMAIN );
             return true;
@@ -930,6 +971,7 @@ void PNS_PCBNEW_RULE_RESOLVER::ClearCaches()
     m_clearanceCache.clear();
     m_clearancePartners.clear();
     m_tempClearanceCache.clear();
+    m_positionDependent.reset();
     m_hullCache.clear();
     m_hullKeys.clear();
     m_hasUserPhysicalConstraint.reset();
@@ -939,6 +981,7 @@ void PNS_PCBNEW_RULE_RESOLVER::ClearCaches()
 void PNS_PCBNEW_RULE_RESOLVER::ClearTemporaryCaches()
 {
     m_tempClearanceCache.clear();
+    m_positionDependent.reset();
 }
 
 
@@ -980,6 +1023,7 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
                                          bool aUseClearanceEpsilon )
 {
     const bool bothOwned = aA && aB && aA->Owner() && aB->Owner();
+    std::optional<TEMP_CLEARANCE_CACHE_KEY> tempKey;
 
     if( bothOwned )
     {
@@ -992,7 +1036,14 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
     else if( aA && aB )
     {
         // Search cache (used for temporary items within an algorithm)
-        auto it = m_tempClearanceCache.find( TEMP_CLEARANCE_CACHE_KEY( aA, aB, aUseClearanceEpsilon ) );
+        if( !m_positionDependent.has_value() )
+        {
+            const auto& drc = m_board->GetDesignSettings().m_DRCEngine;
+            m_positionDependent = !drc || drc->ClearanceDependsOnPosition();
+        }
+
+        tempKey.emplace( aA, aB, aUseClearanceEpsilon, *m_positionDependent );
+        auto it = m_tempClearanceCache.find( *tempKey );
 
         if( it != m_tempClearanceCache.end() )
             return it->second;
@@ -1035,7 +1086,7 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
         {
             if( bothDrilledHoles )
             {
-                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_TO_HOLE, aA, aB, layer, &constraint ) )
+                if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_TO_HOLE, aA, aB, layer, &constraint, false ) )
                 {
                     if( constraint.m_Value.Min() > rv )
                         rv = constraint.m_Value.Min();
@@ -1043,7 +1094,7 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
             }
             else if( eitherHole && !sameNet )
             {
-                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_CLEARANCE, aA, aB, layer, &constraint ) )
+                if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_HOLE_CLEARANCE, aA, aB, layer, &constraint, false ) )
                 {
                     if( constraint.m_Value.Min() > rv )
                         rv = constraint.m_Value.Min();
@@ -1053,7 +1104,7 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
             // No 'else'; plated holes get both HOLE_CLEARANCE and CLEARANCE
             if( copperPair )
             {
-                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_CLEARANCE, aA, aB, layer, &constraint ) )
+                if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_CLEARANCE, aA, aB, layer, &constraint, false ) )
                 {
                     if( constraint.m_Value.Min() > rv )
                         rv = constraint.m_Value.Min();
@@ -1062,7 +1113,7 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
 
             if( eitherEdge )
             {
-                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_EDGE_CLEARANCE, aA, aB, layer, &constraint ) )
+                if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_EDGE_CLEARANCE, aA, aB, layer, &constraint, false ) )
                 {
                     if( constraint.m_Value.Min() > rv )
                         rv = constraint.m_Value.Min();
@@ -1074,14 +1125,14 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
             {
                 if( eitherHole )
                 {
-                    if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_HOLE_CLEARANCE, aA, aB, layer, &constraint ) )
+                    if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_HOLE_CLEARANCE, aA, aB, layer, &constraint, false ) )
                     {
                         if( constraint.m_Value.Min() > rv )
                             rv = constraint.m_Value.Min();
                     }
                 }
 
-                if( QueryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_CLEARANCE, aA, aB, layer, &constraint ) )
+                if( queryConstraint( PNS::CONSTRAINT_TYPE::CT_PHYSICAL_CLEARANCE, aA, aB, layer, &constraint, false ) )
                 {
                     if( constraint.m_Value.Min() > rv )
                         rv = constraint.m_Value.Min();
@@ -1102,8 +1153,8 @@ int PNS_PCBNEW_RULE_RESOLVER::Clearance( const PNS::ITEM* aA, const PNS::ITEM* a
     // clear on their own.
     if( bothOwned )
         cacheClearance( aA, aB, aUseClearanceEpsilon, rv );
-    else if( aA && aB )
-        m_tempClearanceCache[TEMP_CLEARANCE_CACHE_KEY( aA, aB, aUseClearanceEpsilon )] = rv;
+    else if( tempKey )
+        m_tempClearanceCache.emplace( *tempKey, rv );
 
     return rv;
 }

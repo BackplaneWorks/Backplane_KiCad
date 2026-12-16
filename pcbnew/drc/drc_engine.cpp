@@ -2678,6 +2678,28 @@ bool DRC_ENGINE::HasGeometryDependentRules( DRC_CONSTRAINT_T aConstraintType ) c
 }
 
 
+bool DRC_ENGINE::ClearanceDependsOnPosition() const
+{
+    for( auto type : { CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT, HOLE_TO_HOLE_CONSTRAINT,
+                       EDGE_CLEARANCE_CONSTRAINT, PHYSICAL_CLEARANCE_CONSTRAINT,
+                       PHYSICAL_HOLE_CLEARANCE_CONSTRAINT } )
+    {
+        auto it = m_constraintMap.find( type );
+
+        if( it == m_constraintMap.end() )
+            continue;
+
+        for( const DRC_ENGINE_CONSTRAINT* rule : *it->second )
+        {
+            if( rule->condition && rule->condition->DependsOnItemGeometry() )
+                return true;
+        }
+    }
+
+    return false;
+}
+
+
 bool DRC_ENGINE::QueryWorstConstraint( DRC_CONSTRAINT_T aConstraintId, DRC_CONSTRAINT& aConstraint,
                                        bool aUnconditionalOnly )
 {

@@ -2,8 +2,10 @@
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import audit
+import compare
 import report
 
 
@@ -11,6 +13,31 @@ class TestEvidence(unittest.TestCase):
     def test_statistics(self):
         raw = [dict(wall_ns=w*1000000, cpu_ns=c*1000000) for w, c in [(10, 32), (60, 16), (12, 2)]]
         self.assertEqual(report.timing(raw), dict(n=3, wall_ms=12, p95_ms=60, cpu_ms=16, cpu_p95_ms=32))
+
+    def test_route_gate(self):
+        def sample(event, trial, count):
+            return [((trial,), [("1", "1", event, "10", "20")])] * count
+
+        def outcomes(hits):
+            trial = dict(moves=1, successful=1, at_cursor=hits, targets=0,
+                         start_failures=0, assertions=0)
+            return {"board": {"shove": {"trials": [trial] * 6, "variable_moves": []}}}
+
+        def check(before, after, old=1, new=1):
+            with patch.object(compare, "trace_records", side_effect=[before, after]):
+                return compare.compare_routes(Path("base"), Path("run"), ("board", "shove"),
+                                              outcomes(old), outcomes(new))
+
+        original = sample("1", "A", 6)
+        self.assertTrue(check(original, original)["outcome_gate"])
+        changed = sample("0", "A", 1) + original[1:]
+        result = check(original, changed)
+        self.assertFalse(result["outcome_gate"])
+        self.assertEqual(result["cursor_losses"], "1")
+        self.assertEqual(result["new_trace_moves"], "1")
+        self.assertFalse(check(original, original, new=0)["outcome_gate"])
+        with self.assertRaises(ValueError):
+            check(original, sample("1", "B", 6))
 
     def test_violation_multiset(self):
         def run(items, date):

@@ -39,6 +39,7 @@
 #include <router/pns_itemset.h>
 #include <router/pns_kicad_iface.h>
 #include <router/pns_line.h>
+#include <router/pns_node.h>
 #include <router/pns_placement_algo.h>
 #include <router/pns_router.h>
 #include <router/pns_routing_settings.h>
@@ -244,6 +245,18 @@ void route( BOARD& aBoard, bool aShove, std::ostream& aOut )
 
     size_t stride = std::max<size_t>( 1, jobs.size() / 24 );
     int moves = 0;
+    const bool validate = std::getenv( "KPERF_VALIDATE_PNS" ) != nullptr;
+
+    if( validate )
+    {
+        for( auto constraint : { CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT,
+                                HOLE_TO_HOLE_CONSTRAINT, EDGE_CLEARANCE_CONSTRAINT,
+                                PHYSICAL_CLEARANCE_CONSTRAINT, PHYSICAL_HOLE_CLEARANCE_CONSTRAINT } )
+        {
+            std::cerr << "KPERF_RULE " << int( constraint ) << ' '
+                      << bds.m_DRCEngine->HasGeometryDependentRules( constraint ) << '\n';
+        }
+    }
 
     // In the supplied release, optimizeTailHeadTransition can call Slice on
     // an empty head. Keep the wxCHECK failure and its normal return value.
@@ -311,6 +324,19 @@ void route( BOARD& aBoard, bool aShove, std::ostream& aOut )
                     if( item->OfKind( PNS::ITEM::LINE_T ) )
                     {
                         auto* line = static_cast<PNS::LINE*>( item );
+                        // Extra probes can populate routing caches. Run them only in an
+                        // independent untimed replay on the current branch of the world.
+                        if( validate )
+                        {
+                            auto* node = placer->CurrentNode();
+                            BOOST_REQUIRE( node );
+                            auto obstacle = node->CheckColliding( line );
+                            std::cerr << "KPERF_VALID " << moves << ' ' << line->SegmentCount()
+                                      << ' ' << obstacle.has_value() << ' '
+                                      << ( obstacle && obstacle->m_item->OfKind( PNS::ITEM::SOLID_T ) )
+                                      << ' ' << ( end == cursor ) << '\n';
+                        }
+
                         aOut << " line " << line->Width() << ' ' << line->PointCount();
 
                         for( int i = 0; i < line->PointCount(); ++i )

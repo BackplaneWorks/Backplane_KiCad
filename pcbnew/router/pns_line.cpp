@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <boost/container/small_vector.hpp>
 #include <limits>
 #include <optional>
 #include <core/typeinfo.h>
@@ -322,7 +323,7 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
         // position
         VECTOR2I pos;
         // list of neighboring vertices
-        std::vector<VERTEX*> neighbours;
+        boost::container::small_vector<VERTEX*, 3> neighbours;
         // index of this vertex in path (pnew)
         int indexp = -1;
         // index of this vertex in the hull (hnew)
@@ -368,18 +369,27 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
             hnew.Split(ip.p);
     }
 
+    // Splitting near a hull edge can move its bounds. Extend the rejection
+    // box after every split, leaving all near-edge decisions to PointOnEdge.
+    BOX2I hullBounds = hnew.BBox();
+    hullBounds.Inflate( 2 );
+
     for( int i = 0; i < pnew.PointCount(); i++ )
     {
         const VECTOR2I& p = pnew.CPoint( i );
-        bool            onEdge = hnew.PointOnEdge( p );
+        bool            onEdge = hullBounds.Contains( p ) && hnew.PointOnEdge( p );
 
         if ( !onEdge )
             continue;
 
         int idx = hnew.Find( p );
 
-        if(idx < 0 )
+        if( idx < 0 )
+        {
             hnew.Split( p );
+            hullBounds = hnew.BBox();
+            hullBounds.Inflate( 2 );
+        }
     }
 
     #ifdef TOM_EXTRA_DEBUG
@@ -400,8 +410,9 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
     for( int i = 0; i < pnew.PointCount(); i++ )
     {
         const VECTOR2I& p = pnew.CPoint(i);
-        bool            onEdge = hnew.PointOnEdge( p );
-        bool            inside = hnew.PointInside( p );
+        bool            nearHull = hullBounds.Contains( p );
+        bool            onEdge = nearHull && hnew.PointOnEdge( p );
+        bool            inside = nearHull && hnew.PointInside( p );
 
         #ifdef TOM_EXTRA_DEBUG
         printf("pnew %d inside %d onedge %d\n", i, !!inside, !!onEdge );
@@ -433,6 +444,11 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
         vts[i].neighbours.push_back( &vts[ i-1 ] );
     }
 
+    // Remember the first matching vertex for each hull point. The reserve above
+    // keeps these pointers stable while the remaining vertices are appended.
+    boost::container::small_vector<VERTEX*, 16> hullVertices;
+    hullVertices.reserve( hnew.PointCount() );
+
     // insert hull vertices into the graph
     for( int i = 0; i < hnew.PointCount(); i++ )
     {
@@ -454,14 +470,17 @@ bool LINE::Walkaround( const SHAPE_LINE_CHAIN& aObstacle, SHAPE_LINE_CHAIN& aPat
             v.indexh = i;
             v.isHull = true;
             vts.push_back( v );
+            vn = &vts.back();
         }
+
+        hullVertices.push_back( vn );
     }
 
     // go around the hull and fix up the neighbour link lists
     for( int i = 0; i < hnew.PointCount(); i++ )
     {
-        VERTEX* vc = findVertex( hnew.CPoint( i ) );
-        VERTEX* vnext = findVertex( hnew.CPoint( i+1 ) );
+        VERTEX* vc = hullVertices[i];
+        VERTEX* vnext = hullVertices[i + 1 == hnew.PointCount() ? 0 : i + 1];
 
         if( vc && vnext )
             vc->neighbours.push_back( vnext );

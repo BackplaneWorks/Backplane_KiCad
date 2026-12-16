@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <optional>
 
 #include <advanced_config.h>
@@ -125,8 +126,63 @@ static wxString policy2string ( WALKAROUND::WALK_POLICY policy )
 }
 */
 
-bool WALKAROUND::singleStep()
+// A straight-segment path cannot enter a hull if every segment misses its
+// bounding box, expanded to include the integer edge and intersection tolerances.
+static bool missesHull( const SHAPE_LINE_CHAIN& aPath, const SHAPE_LINE_CHAIN& aHull )
 {
+    if( aHull.PointCount() < 3 || !aHull.IsClosed() || aHull.ArcCount() )
+        return false;
+
+    const BOX2I box = aHull.BBox();
+    const auto& points = aPath.CPoints();
+
+    for( size_t i = 1; i < points.size(); ++i )
+    {
+        const VECTOR2I& a = points[i - 1];
+        const VECTOR2I& b = points[i];
+
+        if( std::max( a.x, b.x ) >= int64_t( box.GetLeft() ) - 2
+            && std::min( a.x, b.x ) <= int64_t( box.GetRight() ) + 2
+            && std::max( a.y, b.y ) >= int64_t( box.GetTop() ) - 2
+            && std::min( a.y, b.y ) <= int64_t( box.GetBottom() ) + 2 )
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+// The world and routing policy are fixed only for the duration of Route(). Bind the
+// cached results to that call so that no branch, edit or new cursor move can reuse them.
+struct WALKAROUND::ROUTE_CACHE
+{
+    struct WALK
+    {
+        bool                   cw;
+        std::vector<ITEM*>     obstacles;
+        std::vector<VECTOR2I>  input;
+        SHAPE_LINE_CHAIN       output;
+    };
+
+    std::map<ROUTER::CLUSTER_OVERFLOW_SET::key_type, TOPOLOGY::CLUSTER> clusters;
+    struct NEAREST
+    {
+        std::vector<VECTOR2I> input;
+        ITEM*                 item;
+        int                   clearance;
+    };
+
+    std::vector<NEAREST> nearest;
+    std::vector<WALK>    walks;
+};
+
+
+bool WALKAROUND::singleStep( ROUTE_CACHE& aCache )
+{
+    const bool debug = Dbg() && Dbg()->IsDebugEnabled();
+    const bool reuse = !debug && !m_collisionFilter && !m_overrideClearance;
     TOPOLOGY topo( m_world );
     TOPOLOGY::CLUSTER pendingClusters[MaxWalkPolicies];
     const ITEM*       clusterSeed[MaxWalkPolicies] = {};
@@ -148,7 +204,33 @@ bool WALKAROUND::singleStep()
         if( status != ST_IN_PROGRESS )
             continue;
 
-        auto obstacle = nearestObstacle( line );
+        NODE::OPT_OBSTACLE obstacle;
+        const bool canReuse = reuse && !line.CLine().ArcCount() && !line.CLine().IsClosed();
+
+        if( canReuse )
+        {
+            for( const auto& hit : aCache.nearest )
+            {
+                if( hit.input == line.CLine().CPoints() )
+                {
+                    obstacle.emplace();
+                    obstacle->m_item = hit.item;
+                    obstacle->m_clearance = hit.clearance;
+                    break;
+                }
+            }
+        }
+
+        if( !obstacle )
+        {
+            obstacle = nearestObstacle( line );
+
+            if( canReuse && obstacle && aCache.nearest.size() < 32 )
+            {
+                aCache.nearest.push_back( { line.CLine().CPoints(), obstacle->m_item,
+                                            obstacle->m_clearance } );
+            }
+        }
 
         if( !obstacle )
         {
@@ -188,7 +270,17 @@ bool WALKAROUND::singleStep()
             ROUTER::CLUSTER_OVERFLOW_SET& sessionOverflows = Router()->ClusterOverflowCache();
             const auto overflowKey = std::make_tuple( static_cast<const ITEM*>( obstacle->m_item ), line.Layer(),
                                                       line.Net(), clusterMargin );
-            bool       overflows = sessionOverflows.count( overflowKey ) || m_overflowObstacles.count( overflowKey );
+            auto previous = aCache.clusters.find( overflowKey );
+
+            if( previous != aCache.clusters.end() )
+            {
+                pendingClusters[i] = previous->second;
+                clusterSeed[i] = obstacle->m_item;
+                clusterMargins[i] = clusterMargin;
+                continue;
+            }
+
+            bool overflows = sessionOverflows.count( overflowKey ) || m_overflowObstacles.count( overflowKey );
 
             if( !overflows )
             {
@@ -231,6 +323,9 @@ bool WALKAROUND::singleStep()
                 }
             }
 
+            if( reuse && !pendingClusters[i].m_truncated && aCache.clusters.size() < 32 )
+                aCache.clusters.emplace( overflowKey, pendingClusters[i] );
+
             clusterSeed[i] = obstacle->m_item;
             clusterMargins[i] = clusterMargin;
         }
@@ -256,6 +351,33 @@ bool WALKAROUND::singleStep()
         int timeout_ms = ADVANCED_CFG::GetCfg().m_PNSProcessClusterTimeout;
 
         PNS_DBG( Dbg(), BeginGroup, wxString::Format( "cluster-details [cw %d]", aCw?1:0 ), 1 );
+
+        // Every policy starts from the same LINE and changes only its shape. For
+        // straight, open paths the vertices and walk direction fully describe it.
+        const bool canReuse = reuse && !aLine.CLine().ArcCount() && !aLine.CLine().IsClosed();
+        std::vector<VECTOR2I> input;
+
+        if( canReuse )
+        {
+            for( const auto& walk : aCache.walks )
+            {
+                if( walk.cw == aCw && walk.input == aLine.CLine().CPoints()
+                    && walk.obstacles == aCluster.m_items )
+                {
+                    if( m_timeLimit && m_timeLimit->Expired() )
+                        return false;
+
+                    aLine.SetShape( walk.output );
+                    return true;
+                }
+            }
+
+            if( aCache.walks.size() < 16 )
+                input = aLine.CLine().CPoints();
+        }
+
+        bool simple = false;
+        bool simplified = false;
 
         for( auto& clItem : aCluster.m_items )
         {
@@ -293,7 +415,39 @@ bool WALKAROUND::singleStep()
 
             SHAPE_LINE_CHAIN walkedPath;
 
-            aLine.Line().Simplify2();
+            const SHAPE_LINE_CHAIN& path = aLine.CLine();
+
+            if( !simplified )
+            {
+                int count = path.PointCount();
+                aLine.Line().Simplify2();
+
+                // Simplify2 only removes points. Once it removes none the exact
+                // same path needs no further passes until the next SetShape.
+                simplified = count == path.PointCount() && !path.ArcCount();
+
+                if( !simplified )
+                    simple = false;
+            }
+
+            // With no splits and no hull contact the graph is just the path in order.
+            // Retain the graph traversal for arcs, loops, degenerate paths, the iteration
+            // guard and debug decoration. Cache the simplicity proof by exact coordinates.
+            if( !debug && path.PointCount() >= 2 && path.PointCount() < 1000
+                && !path.IsClosed() && !path.ArcCount() && missesHull( path, *hullPtr ) )
+            {
+                const auto& points = path.CPoints();
+
+                if( simple )
+                    continue;
+
+                if( std::adjacent_find( points.begin(), points.end() ) == points.end()
+                    && !path.SelfIntersecting() )
+                {
+                    simple = true;
+                    continue;
+                }
+            }
 
             bool stat = aLine.Walkaround( *hullPtr, walkedPath, aCw );
 
@@ -308,7 +462,12 @@ bool WALKAROUND::singleStep()
             }
 
             aLine.SetShape( walkedPath );
+            simple = false;
+            simplified = false;
         }
+
+        if( !input.empty() )
+            aCache.walks.push_back( { aCw, aCluster.m_items, std::move( input ), aLine.CLine() } );
 
         PNS_DBGN( Dbg(), EndGroup );
 
@@ -443,6 +602,7 @@ const WALKAROUND::RESULT WALKAROUND::Route( const LINE& aInitialPath )
     }
 #endif
 
+    ROUTE_CACHE cache;
     start( aInitialPath );
 
     m_processedItems.clear();
@@ -464,7 +624,7 @@ const WALKAROUND::RESULT WALKAROUND::Route( const LINE& aInitialPath )
         }
 
         bool finished = false;
-        singleStep();
+        singleStep( cache );
 
         bool stillInProgress = false;
 

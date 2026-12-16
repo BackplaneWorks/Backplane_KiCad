@@ -346,6 +346,9 @@ public:
     bool HasConditionalConstraint( DRC_CONSTRAINT_T aConstraintId );
     bool HasUserDefinedConstraint( DRC_CONSTRAINT_T aConstraintId );
     bool HasUserDefinedPhysicalConstraint();
+
+    /// Includes property reads (e.g. Start_X), not just spatial functions.
+    bool ClearanceDependsOnPosition() const;
     std::set<int> QueryDistinctConstraints( DRC_CONSTRAINT_T aConstraintId );
 
     std::vector<DRC_TEST_PROVIDER*> GetTestProviders() const { return m_testProviders; };

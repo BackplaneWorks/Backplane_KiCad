@@ -21,6 +21,7 @@ def main():
     ap.add_argument("--projects", nargs="+", default=["jetson", "miner", "hubble"])
     ap.add_argument("--stages", nargs="+", default=["render", "shove", "walkaround"])
     ap.add_argument("--timers", action="store_true")
+    ap.add_argument("--validate-pns", action="store_true")
     args = ap.parse_args()
     root, build = args.root.resolve(), args.build.resolve()
     dest = root / args.name
@@ -31,6 +32,8 @@ def main():
     for table in ("fp-lib-table", "sym-lib-table"):
         shutil.copyfile(root / "stock/template" / table, config / table)
     env = bench.make_env(root, build, home)
+    if args.validate_pns:
+        env["KPERF_VALIDATE_PNS"] = "1"
     for stage in args.stages:
         for project in args.projects:
             pcb, layers, models = bench.facts(root, project, env)
@@ -39,7 +42,7 @@ def main():
                 files += sorted((root / "inputs/mech").glob("*.step"))
             if stage == "drc_engine":
                 shutil.copyfile(root / "baseline" / (project + ".net"), dest / (project + ".net"))
-            if args.timers:
+            if args.timers or args.validate_pns:
                 bench.trial(root, build, dest, env, project, stage, pcb, layers, "timer", files)
                 continue
             folder = dest / project / stage / "profile1"

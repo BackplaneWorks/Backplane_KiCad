@@ -2196,70 +2196,119 @@ const std::optional<SHAPE_LINE_CHAIN::INTERSECTION> SHAPE_LINE_CHAIN::SelfInters
                 return next < ptCount ? next : 0;
             };
 
-    for( int s1 = 0; s1 < segCount; s1++ )
+    // A packed hierarchy over consecutive segments allows a left-to-right traversal.
+    // Reporting the first pair in the original order matters when a path has several loops.
+    constexpr int leafSize = 8;
+    std::vector<BOX2I_MINMAX> bounds;
+    int leaves = 1;
+
+    if( segCount >= 64 )
+    {
+        const int blocks = ( segCount - 1 ) / leafSize + 1;
+
+        while( leaves < blocks )
+            leaves *= 2;
+
+        bounds.resize( 2 * leaves );
+
+        for( int i = 0; i < blocks; ++i )
+        {
+            BOX2I_MINMAX& box = bounds[leaves + i];
+            box = BOX2I_MINMAX( m_points[i * leafSize] );
+
+            for( int j = i * leafSize; j < std::min( ( i + 1 ) * leafSize, segCount ); ++j )
+                box.Merge( m_points[endIdx( j )] );
+        }
+
+        // Pad with the last real box so that a partial subtree does not extend to the origin.
+        std::fill( bounds.begin() + leaves + blocks, bounds.end(), bounds[leaves + blocks - 1] );
+
+        for( int i = leaves - 1; i > 0; --i )
+        {
+            const BOX2I_MINMAX& a = bounds[2 * i];
+            const BOX2I_MINMAX& b = bounds[2 * i + 1];
+            bounds[i] = BOX2I_MINMAX( std::min( a.m_Left, b.m_Left ), std::min( a.m_Top, b.m_Top ),
+                                      std::max( a.m_Right, b.m_Right ), std::max( a.m_Bottom, b.m_Bottom ) );
+        }
+    }
+
+    for( int s1 = 0; s1 + 1 < segCount; ++s1 )
     {
         const VECTOR2I& a1 = m_points[s1];
         const VECTOR2I& b1 = m_points[endIdx( s1 )];
 
-        // Expand by 2 to account for Contains() tolerance (SquaredDistance <= 3)
-        const int s1MinX = std::min( a1.x, b1.x ) - 2;
-        const int s1MaxX = std::max( a1.x, b1.x ) + 2;
-        const int s1MinY = std::min( a1.y, b1.y ) - 2;
-        const int s1MaxY = std::max( a1.y, b1.y ) + 2;
+        // Expand by 2 for Contains() tolerance (SquaredDistance <= 3).
+        BOX2I_MINMAX query( a1, b1 );
+        query.m_Left = std::max( query.m_Left, INT_MIN + 2 ) - 2;
+        query.m_Top = std::max( query.m_Top, INT_MIN + 2 ) - 2;
+        query.m_Right = std::min( query.m_Right, INT_MAX - 2 ) + 2;
+        query.m_Bottom = std::min( query.m_Bottom, INT_MAX - 2 ) + 2;
 
-        for( int s2 = s1 + 1; s2 < segCount; s2++ )
+        auto visit = [&]( auto&& self, int node, int begin, int end ) -> std::optional<INTERSECTION>
         {
-            const VECTOR2I& a2 = m_points[s2];
-            const VECTOR2I& b2 = m_points[endIdx( s2 )];
+            if( end <= s1 + 1 || begin >= segCount || ( !bounds.empty() && !query.Intersects( bounds[node] ) ) )
+                return std::nullopt;
 
-            const int s2MinX = std::min( a2.x, b2.x );
-            const int s2MaxX = std::max( a2.x, b2.x );
-
-            if( s1MaxX < s2MinX || s2MaxX < s1MinX )
-                continue;
-
-            const int s2MinY = std::min( a2.y, b2.y );
-            const int s2MaxY = std::max( a2.y, b2.y );
-
-            if( s1MaxY < s2MinY || s2MaxY < s1MinY )
-                continue;
-
-            const SEG seg1( a1, b1, s1 );
-
-            if( s1 + 1 != s2 && seg1.Contains( a2 ) )
+            if( node < leaves )
             {
-                INTERSECTION is;
-                is.index_our = s1;
-                is.index_their = s2;
-                is.p = a2;
-                return is;
+                int mid = begin + ( end - begin ) / 2;
+
+                if( auto result = self( self, 2 * node, begin, mid ) )
+                    return result;
+
+                return self( self, 2 * node + 1, mid, end );
             }
-            else if( seg1.Contains( b2 )
-                     // for closed polylines, the ending point of the
-                     // last segment == starting point of the first segment
-                     // this is a normal case, not self intersecting case
-                     && !( closed && s1 == 0 && s2 == segCount - 1 ) )
-            {
-                INTERSECTION is;
-                is.index_our = s1;
-                is.index_their = s2;
-                is.p = b2;
-                return is;
-            }
-            else
-            {
-                OPT_VECTOR2I p = seg1.Intersect( SEG( a2, b2, s2 ), true );
 
-                if( p )
+            for( int s2 = std::max( s1 + 1, begin ); s2 < std::min( end, segCount ); ++s2 )
+            {
+                const VECTOR2I& a2 = m_points[s2];
+                const VECTOR2I& b2 = m_points[endIdx( s2 )];
+
+                if( !query.Intersects( BOX2I_MINMAX( a2, b2 ) ) )
+                    continue;
+
+                const SEG seg1( a1, b1, s1 );
+
+                if( s1 + 1 != s2 && seg1.Contains( a2 ) )
                 {
                     INTERSECTION is;
                     is.index_our = s1;
                     is.index_their = s2;
-                    is.p = *p;
+                    is.p = a2;
                     return is;
                 }
+                else if( seg1.Contains( b2 )
+                         // for closed polylines, the ending point of the
+                         // last segment == starting point of the first segment
+                         // this is a normal case, not self intersecting case
+                         && !( closed && s1 == 0 && s2 == segCount - 1 ) )
+                {
+                    INTERSECTION is;
+                    is.index_our = s1;
+                    is.index_their = s2;
+                    is.p = b2;
+                    return is;
+                }
+                else
+                {
+                    OPT_VECTOR2I p = seg1.Intersect( SEG( a2, b2, s2 ), true );
+
+                    if( p )
+                    {
+                        INTERSECTION is;
+                        is.index_our = s1;
+                        is.index_their = s2;
+                        is.p = *p;
+                        return is;
+                    }
+                }
             }
-        }
+
+            return std::nullopt;
+        };
+
+        if( auto result = visit( visit, 1, 0, bounds.empty() ? segCount : leaves * leafSize ) )
+            return result;
     }
 
     return std::optional<INTERSECTION>();

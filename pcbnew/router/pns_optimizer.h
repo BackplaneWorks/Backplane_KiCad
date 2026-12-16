@@ -191,7 +191,8 @@ private:
     bool mergeFull( LINE* aLine );
     bool mergeColinear( LINE* aLine );
     bool runSmartPads( LINE* aLine );
-    bool mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentLine, int step );
+    struct MERGE_CACHE;
+    bool mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentLine, int step, MERGE_CACHE& aCache );
     bool fanoutCleanup( LINE * aLine );
     bool dragFixCorners( LINE* aLine );
     bool dragFixCorner( LINE* aLine, int aVIdx );

@@ -25,6 +25,8 @@
 #include <geometry/shape_simple.h>
 
 #include <cmath>
+#include <hash.h>
+#include <unordered_map>
 
 #include "pns_arc.h"
 #include "pns_line.h"
@@ -618,8 +620,33 @@ bool OPTIMIZER::mergeObtuse( LINE* aLine )
 }
 
 
+// One merge searches many bypasses through the same world, often reusing a
+// whole segment. Preserve direction for rules which inspect start and end.
+struct OPTIMIZER::MERGE_CACHE
+{
+    struct KEY
+    {
+        VECTOR2I a;
+        VECTOR2I b;
+        bool operator==( const KEY& other ) const { return a == other.a && b == other.b; }
+    };
+
+    struct HASH
+    {
+        size_t operator()( const KEY& key ) const
+        {
+            return hash_val( key.a.x, key.a.y, key.b.x, key.b.y );
+        }
+    };
+
+    std::unordered_map<KEY, bool, HASH> results;
+};
+
+
 bool OPTIMIZER::mergeFull( LINE* aLine )
 {
+    MERGE_CACHE cache;
+
     SHAPE_LINE_CHAIN& line = aLine->Line();
     int step = line.SegmentCount() - 1;
 
@@ -647,7 +674,7 @@ bool OPTIMIZER::mergeFull( LINE* aLine )
         if( m_timeLimit && m_timeLimit->Expired() )
             break;
 
-        bool found_anything = mergeStep( aLine, current_path, step );
+        bool found_anything = mergeStep( aLine, current_path, step, cache );
 
         if( !found_anything )
             step--;
@@ -894,8 +921,31 @@ bool OPTIMIZER::dragFixCorners( LINE* aLine )
 }
 
 
-bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step )
+bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step,
+                            MERGE_CACHE& aCache )
 {
+    // NODE::CheckColliding tests a bypass as directed segments, in order. The
+    // bypass has no via and inherits its layer, width and net from aLine.
+    auto collides = [&]( const SHAPE_LINE_CHAIN& aPath )
+    {
+        for( int i = 0; i < aPath.SegmentCount(); ++i )
+        {
+            const SEG segment = aPath.CSegment( i );
+            auto [it, inserted] = aCache.results.try_emplace( { segment.A, segment.B }, false );
+
+            if( inserted )
+            {
+                const SEGMENT probe( *aLine, segment );
+                it->second = m_world->CheckColliding( &probe, m_collisionKindMask ).has_value();
+            }
+
+            if( it->second )
+                return true;
+        }
+
+        return false;
+    };
+
     int n_segs = aCurrentPath.SegmentCount();
 
     int cost_orig = COST_ESTIMATOR::CornerCost( aCurrentPath );
@@ -936,7 +986,7 @@ bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step
 
             bool ok = false;
 
-            if( !checkColliding( aLine, bypass ) )
+            if( !collides( bypass ) )
             {
                 ok = checkConstraints ( n, n + step + 1, aLine, aCurrentPath, bypass );
             }
