@@ -24,6 +24,8 @@
 
 #include <kicommon.h>
 #include "job.h"
+#include <array>
+#include <vector>
 #include <optional>
 #include <math/vector3.h>
 
@@ -89,6 +91,10 @@ public:
     std::string m_appearancePreset;
     bool        m_useBoardStackupColors = true;
     SIDE        m_side = SIDE::TOP;
+    // Optional CLI framing, in absolute board coordinates (mm).
+    std::vector<wxString>               m_focusRefs;
+    std::optional<std::array<double, 4>> m_focusBox;
+    double                              m_focusMargin = 0.0;
     double      m_zoom = 1.0;
     bool        m_perspective = false;
     VECTOR3D    m_rotation;

@@ -299,6 +299,7 @@ set( PCBNEW_EXPORTERS
     assembly/assembly_model.cpp
     assembly/assembly_board_ops.cpp
     exporters/export_hyperlynx.cpp
+    exporters/export_copper_json.cpp
     exporters/export_d356.cpp
     exporters/export_footprint_associations.cpp
     exporters/export_gencad.cpp
@@ -526,6 +527,7 @@ set( PCBNEW_CLASS_SRCS
     api/api_pcb_assembly.cpp
     api/api_pcb_sketch_route.cpp
     api/api_pcb_optimize_tracks.cpp
+    api/api_pcb_replicate.cpp
     api/api_pcb_plan.cpp
     api/api_handler_pcb_tasks.cpp
     api/footprint_context.cpp

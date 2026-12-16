@@ -78,6 +78,8 @@ public:
 
     wxString m_NetFilter;
     wxString m_ComponentFilter;
+    wxString m_ModelReportFile;
+    wxString m_RequireRefs;
 
     VECTOR2D m_Origin;
 

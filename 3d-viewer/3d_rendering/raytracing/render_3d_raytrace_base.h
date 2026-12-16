@@ -76,6 +76,9 @@ public:
      */
     void InvalidateHitTesting();
 
+    /// Include visible model and body geometry in the requested board item bounds.
+    void ExpandItemBounds( std::map<const BOARD_ITEM*, BBOX_3D>& aBounds ) const;
+
     BOARD_ITEM *IntersectBoardItem( const RAY& aRay );
 
 protected:

@@ -1,0 +1,78 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.backplane;
+
+import "common/types/base_types.proto";
+
+
+// Saves a footprint instance from an open board into a footprint library (.pretty),
+// stripping board-instance state (nets, board placement/rotation/side, sheet path,
+// sheetname/sheetfile, group membership, locked/placed flags, reference designator
+// reset to "REF**") while preserving pads, graphics, zones, fields, and 3D models.
+//
+// Returns SaveFootprintToLibraryResponse.
+message SaveFootprintToLibrary
+{
+  // The open board document containing the source footprint.
+  kiapi.common.types.DocumentSpecifier board = 1;
+
+  // UUID (KIID) of the footprint on the board to save.
+  kiapi.common.types.KIID footprint_id = 2;
+
+  // Target footprint library: either a nickname from the project/global footprint
+  // library table (e.g. "TwistLock") or a filesystem path to a .pretty directory
+  // (absolute, relative to the project directory, or using ${KIPRJMOD}/...).
+  string library = 3;
+
+  // Entry name for the saved footprint (without the .kicad_mod extension).
+  // If empty, uses the footprint's current FPID item name, falling back to its Value.
+  string name = 4;
+
+  // If false and a footprint with the same name already exists in the target library,
+  // do not overwrite it and return saved = false with already_exists = true.
+  // If true, overwrite any existing entry of that name.
+  bool overwrite = 5;
+
+  // If true and the target .pretty directory does not yet exist on disk, create it.
+  bool create_library_if_missing = 6;
+
+  // If true and the target resolved to a registered library nickname, also update
+  // the source board footprint's FPID to <nickname>:<name>.
+  bool relink_board_footprint = 7;
+}
+
+
+message SaveFootprintToLibraryResponse
+{
+  // True if the footprint was written to the library.
+  bool saved = 1;
+
+  // True if overwrite was false and an entry with the same name already existed.
+  bool already_exists = 2;
+
+  // Resolved library identifier (library_nickname is empty when saved directly
+  // to an unregistered .pretty path).
+  kiapi.common.types.LibraryIdentifier lib_id = 3;
+
+  // Absolute filesystem path to the written .kicad_mod file.
+  string file_path = 4;
+}

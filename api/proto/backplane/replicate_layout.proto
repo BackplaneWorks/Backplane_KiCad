@@ -1,0 +1,174 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.backplane;
+
+import "common/types/base_types.proto";
+
+// How a channel selector string should be resolved.
+enum ReplicateChannelKind
+{
+  // Auto-resolve in priority order:
+  //   1. Existing placement Rule Area (by KIID, exact zone name, or normalized placement source)
+  //   2. Hierarchical sheet path (exact normalized path or unique leaf sheet name)
+  //   3. Named PCB_GROUP
+  //   4. Component class name
+  RCK_AUTO = 0;
+
+  // Match an existing placement Rule Area zone (by KIID, zone name, or placement area source).
+  RCK_RULE_AREA = 1;
+
+  // Match footprints belonging to a hierarchical sheet path (and its child sheets).
+  RCK_SHEET = 2;
+
+  // Match footprints and items belonging to a named PCB_GROUP.
+  RCK_GROUP = 3;
+
+  // Match footprints belonging to a component class.
+  RCK_COMPONENT_CLASS = 4;
+}
+
+// Identifies a target channel, with optional explicit placement transform.
+message ReplicateTarget
+{
+  // Channel identifier: Rule Area KIID / zone name, sheet path or name (e.g. "Phase2" or
+  // "/Phase2/"), group name, or component class name.
+  string name = 1;
+
+  // Optional explicit kind; RCK_AUTO resolves rule area -> sheet -> group -> component class.
+  ReplicateChannelKind kind = 2;
+
+  // Optional explicit displacement (in nm) from the reference channel to this target.
+  // When set (or when rotation is set), overrides area-center / anchor auto-alignment so
+  // unplaced hierarchical sheet channels can be stepped at an exact pitch (e.g. +20mm X).
+  optional kiapi.common.types.Vector2 offset = 3;
+
+  // Optional explicit rotation (in degrees) applied around the reference channel center
+  // (or anchor footprint position when an anchor is specified) before adding `offset`.
+  optional kiapi.common.types.Angle rotation = 4;
+}
+
+// Replicates layout from a reference channel onto one or more target channels using KiCad's
+// Multichannel "Repeat layout" engine (MULTICHANNEL_TOOL), both headless and in the GUI editor.
+//
+// All mutations go in one commit (joining the client's open commit if one exists).
+// Zones are not refilled automatically: callers that need it send RefillZones afterwards.
+message ReplicateLayout
+{
+  kiapi.common.types.DocumentSpecifier board = 1;
+
+  // Reference (source) channel: Rule Area KIID/name, hierarchical sheet path/name, group name,
+  // or component class name.
+  string source = 2;
+
+  // How to resolve `source` (defaults to RCK_AUTO).
+  ReplicateChannelKind source_kind = 3;
+
+  // Target channels to replicate into. When empty, all other compatible channels of the same
+  // resolved source kind (e.g., all other existing placement rule areas, or all other disjoint
+  // hierarchical sheets with matching component count) are targeted automatically.
+  repeated ReplicateTarget targets = 4;
+
+  // What to copy. Each flag defaults to true when omitted.
+  optional bool copy_placement = 5;    // Footprints, fields, footprint texts, 3D models, pad settings
+  optional bool copy_tracks = 6;       // Tracks, arcs, vias, and tuning pattern generators
+  optional bool copy_zones = 7;        // Copper fill zones and keepout zones inside the channel
+  optional bool copy_drawings = 8;     // Graphic shapes, text, textboxes, and tables inside the channel
+
+  // Only copy routing connected to the matched channel's nets (matches m_connectedRoutingOnly).
+  bool connected_routing_only = 9;
+
+  // Include locked items when replicating (defaults to true when omitted).
+  optional bool include_locked = 10;
+
+  // Group replicated items per target channel (matches m_groupItems).
+  bool group_items = 11;
+
+  // Link source and successfully replicated target rule areas so future "Update Linked Layouts"
+  // calls propagate edits between them. Implies `create_rule_areas` when channels were resolved
+  // from sheets/groups/classes without existing placement rule areas.
+  bool link_areas = 12;
+
+  // When channels are resolved from sheets/groups/classes without existing placement rule areas,
+  // persist auto-generated placement rule area zones onto the board.
+  bool create_rule_areas = 13;
+
+  // Optional anchor footprint in the source channel (by reference designator like "Q1" or KIID).
+  // When set (and target has no explicit offset/rotation), each target channel is aligned to
+  // its matched counterpart of the anchor footprint (position + orientation).
+  string anchor_reference = 14;
+  optional kiapi.common.types.KIID anchor_id = 15;
+
+  // When true, resolves channels, checks topology isomorphism, and returns matched component
+  // pairs, computed transforms, and mismatch diagnostics without modifying the board.
+  bool dry_run = 16;
+}
+
+message ReplicateComponentPair
+{
+  string source_reference = 1;
+  kiapi.common.types.KIID source_id = 2;
+  string target_reference = 3;
+  kiapi.common.types.KIID target_id = 4;
+}
+
+message ReplicateTargetResult
+{
+  string target = 1;
+  ReplicateChannelKind resolved_kind = 2;
+  bool ok = 3;
+  string error_message = 4;
+  repeated string mismatch_reasons = 5;
+
+  // Transform applied to source items to land on this target:
+  //   p_target = Rotate(p_source, rotation) + displacement
+  // (rotated about origin (0,0), matching KiCad's MULTICHANNEL_TOOL convention).
+  kiapi.common.types.Vector2 displacement = 6;
+  kiapi.common.types.Angle rotation = 7;
+
+  repeated ReplicateComponentPair matched_components = 8;
+
+  // Per-target counts of items affected/created.
+  int32 footprints_moved = 9;
+  int32 tracks_created = 10;
+  int32 zones_created = 11;
+  int32 drawings_created = 12;
+  int32 items_removed = 13;
+
+  repeated kiapi.common.types.KIID created_ids = 14;
+  repeated kiapi.common.types.KIID modified_ids = 15;
+  repeated kiapi.common.types.KIID removed_ids = 16;
+}
+
+message ReplicateLayoutResponse
+{
+  string source = 1;
+  ReplicateChannelKind resolved_source_kind = 2;
+  bool dry_run = 3;
+
+  // True if at least one target was processed and every target succeeded.
+  bool all_succeeded = 4;
+
+  int32 succeeded_count = 5;
+  int32 failed_count = 6;
+
+  repeated ReplicateTargetResult results = 7;
+}

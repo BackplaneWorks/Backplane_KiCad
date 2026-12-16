@@ -221,7 +221,8 @@ public:
     bool AddComponent( const wxString& aBaseName, const wxString& aFileName,
                        const std::vector<std::pair<wxString, wxString>>& aAltFilenames, const wxString& aRefDes,
                        bool aBottom, VECTOR2D aPosition, double aRotation, VECTOR3D aOffset, VECTOR3D aOrientation,
-                       VECTOR3D aScale, bool aSubstituteModels = true );
+                       VECTOR3D aScale, bool aSubstituteModels = true, bool* aWasSubstituted = nullptr,
+                       wxString* aLoadedPath = nullptr );
 
     void SetCopperColor( double r, double g, double b );
     void SetPadColor( double r, double g, double b );
@@ -395,7 +396,8 @@ private:
     bool getModelLabel( const wxString& aBaseName, const wxString& aFileName,
                         const std::vector<std::pair<wxString, wxString>>& aAltFilenames, VECTOR3D aScale,
                         TDF_Label& aLabel, bool aSubstituteModels, wxString* aErrorMessage = nullptr,
-                        const std::string* aCacheKey = nullptr );
+                        const std::string* aCacheKey = nullptr, bool* aWasSubstituted = nullptr,
+                        wxString* aLoadedPath = nullptr );
 
     bool getModelLocation( bool aBottom, const VECTOR2D& aPosition, double aRotation, const VECTOR3D& aOffset,
                            const VECTOR3D& aOrientation, TopLoc_Location& aLocation );

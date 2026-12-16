@@ -1933,8 +1933,15 @@ bool STEP_PCB_MODEL::AddPolygonShapes( const SHAPE_POLY_SET* aPolyShapes, PCB_LA
 bool STEP_PCB_MODEL::AddComponent( const wxString& aBaseName, const wxString& aFileName,
                                    const std::vector<std::pair<wxString, wxString>>& aAltFilenames,
                                    const wxString& aRefDes, bool aBottom, VECTOR2D aPosition, double aRotation,
-                                   VECTOR3D aOffset, VECTOR3D aOrientation, VECTOR3D aScale, bool aSubstituteModels )
+                                   VECTOR3D aOffset, VECTOR3D aOrientation, VECTOR3D aScale, bool aSubstituteModels,
+                                   bool* aWasSubstituted, wxString* aLoadedPath )
 {
+    if( aWasSubstituted )
+        *aWasSubstituted = false;
+
+    if( aLoadedPath )
+        aLoadedPath->clear();
+
     if( aFileName.empty() )
     {
         m_reporter->Report( wxString::Format( _( "No model defined for %s." ), aRefDes ),
@@ -1949,7 +1956,7 @@ bool STEP_PCB_MODEL::AddComponent( const wxString& aBaseName, const wxString& aF
     wxString  errorMessage;
 
     if( !getModelLabel( aBaseName, aFileName, aAltFilenames, aScale, lmodel, aSubstituteModels,
-                        &errorMessage ) )
+                        &errorMessage, nullptr, aWasSubstituted, aLoadedPath ) )
     {
         if( errorMessage.IsEmpty() )
             errorMessage.Printf( _( "No model for filename '%s'." ), aFileName );
@@ -4504,8 +4511,11 @@ static bool repairImportedShape( const TopoDS_Shape& aShape )
 bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& aFileName,
                                     const std::vector<std::pair<wxString, wxString>>& aAltFilenames, VECTOR3D aScale,
                                     TDF_Label& aLabel, bool aSubstituteModels, wxString* aErrorMessage,
-                                    const std::string* aCacheKey )
+                                    const std::string* aCacheKey, bool* aWasSubstituted, wxString* aLoadedPath )
 {
+    if( aWasSubstituted )
+        *aWasSubstituted = false;
+
     std::string fileNameUTF8 = aFileName.utf8_string();
 
     auto cacheKey = [&]( const VECTOR3D& aKeyScale )
@@ -4521,6 +4531,10 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
     if( mm != m_models.end() )
     {
         aLabel = mm->second;
+
+        if( aLoadedPath )
+            *aLoadedPath = aFileName;
+
         return true;
     }
 
@@ -4636,6 +4650,9 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
 
                 success = getModelLabel( aBaseName, outFile.GetFullPath(), aAltFilenames, VECTOR3D( 1.0, 1.0, 1.0 ),
                                          aLabel, false, nullptr, &unitKey );
+
+                if( success && aLoadedPath )
+                    *aLoadedPath = aFileName;
             }
 
             return success;
@@ -4745,7 +4762,15 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
                     probeReporter.Flush( *m_reporter, loaded );
 
                     if( loaded )
+                    {
+                        if( aWasSubstituted )
+                            *aWasSubstituted = true;
+
+                        if( aLoadedPath )
+                            *aLoadedPath = altFile.GetFullPath();
+
                         return true;
+                    }
                 }
             }
         }
@@ -4813,6 +4838,10 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
 
     m_models.insert( MODEL_DATUM( model_key, aLabel ) );
     ++m_components;
+
+    if( aLoadedPath )
+        *aLoadedPath = aFileName;
+
     return true;
 }
 

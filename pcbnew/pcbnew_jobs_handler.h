@@ -78,6 +78,7 @@ public:
     int JobExportIpcD356( JOB* aJob );
     int JobExportStats( JOB* aJob );
     int JobExportStackup( JOB* aJob );
+    int JobExportCopperJson( JOB* aJob );
     int JobExportHyperlynx( JOB* aJob );
     int JobUpgrade( JOB* aJob );
     int JobDowngrade( JOB* aJob );

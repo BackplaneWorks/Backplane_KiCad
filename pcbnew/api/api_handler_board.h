@@ -26,6 +26,7 @@
 #include <google/protobuf/empty.pb.h>
 
 #include <api/api_handler_editor.h>
+#include <api/backplane/footprint_library.pb.h>
 #include <api/board_context.h>
 #include <api/board/board_commands.pb.h>
 #include <api/board/board_types.pb.h>
@@ -184,6 +185,9 @@ private:
 
     HANDLER_RESULT<Empty> handleSetActiveLayer(
             const HANDLER_CONTEXT<SetActiveLayer>& aCtx );
+
+    HANDLER_RESULT<kiapi::backplane::SaveFootprintToLibraryResponse> handleSaveFootprintToLibrary(
+            const HANDLER_CONTEXT<kiapi::backplane::SaveFootprintToLibrary>& aCtx );
 
     std::shared_ptr<BOARD_CONTEXT> m_context;
 };

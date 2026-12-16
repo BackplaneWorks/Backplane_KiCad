@@ -74,11 +74,13 @@
 #include <jobs/job_export_pcb_ps.h>
 #include <jobs/job_export_pcb_stats.h>
 #include <jobs/job_export_pcb_stackup.h>
+#include <jobs/job_export_pcb_copper_json.h>
 #include <jobs/job_export_pcb_hyperlynx.h>
 #include <jobs/job_export_pcb_svg.h>
 #include <jobs/job_export_pcb_3d.h>
 #include <jobs/job_pcb_assembly.h>
 #include <jobs/job_pcb_render.h>
+#include <render_focus.h>
 #include <jobs/job_pcb_drc.h>
 #include <jobs/job_pcb_import.h>
 #include <jobs/job_import_utils.h>
@@ -93,6 +95,7 @@
 #include <lset.h>
 #include <cli/exit_codes.h>
 #include <exporters/place_file_exporter.h>
+#include <exporters/export_copper_json.h>
 #include <exporters/step/exporter_step.h>
 #include <assembly/assembly_exporter.h>
 #include <assembly/assembly_model.h>
@@ -374,6 +377,9 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
 
                   return dlg.ShowModal() == wxID_OK;
               } );
+    Register( "copper_json",
+              std::bind( &PCBNEW_JOBS_HANDLER::JobExportCopperJson, this, std::placeholders::_1 ),
+              []( JOB*, wxWindow* ) { return true; } );
     Register( "hyperlynx", std::bind( &PCBNEW_JOBS_HANDLER::JobExportHyperlynx, this, std::placeholders::_1 ),
               [aKiway]( JOB* job, wxWindow* aParent ) -> bool
               {
@@ -1395,6 +1401,37 @@ int PCBNEW_JOBS_HANDLER::JobExportRender( JOB* aJob )
     if( !aRenderJob->m_variant.IsEmpty() )
         brd->SetCurrentVariant( aRenderJob->m_variant );
 
+    std::map<const BOARD_ITEM*, BBOX_3D> focusItems;
+
+    for( const wxString& ref : aRenderJob->m_focusRefs )
+    {
+        const FOOTPRINT* match = nullptr;
+
+        for( const FOOTPRINT* fp : brd->Footprints() )
+        {
+            if( fp->GetReference() != ref )
+                continue;
+
+            if( match )
+            {
+                m_reporter->Report( wxString::Format( _( "Ambiguous focus reference '%s'." ), ref ),
+                                    RPT_SEVERITY_ERROR );
+                return CLI::EXIT_CODES::ERR_ARGS;
+            }
+
+            match = fp;
+        }
+
+        if( !match )
+        {
+            m_reporter->Report( wxString::Format( _( "Unknown focus reference '%s'." ), ref ),
+                                RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::ERR_ARGS;
+        }
+
+        focusItems.try_emplace( match );
+    }
+
     if( aRenderJob->GetConfiguredOutputPath().IsEmpty() )
     {
         wxFileName fn = brd->GetFileName();
@@ -1594,6 +1631,58 @@ int PCBNEW_JOBS_HANDLER::JobExportRender( JOB* aJob )
 
             camera.Interpolate( 1.0f );
             camera.SetT0_and_T1_current_T();
+            if( !focusItems.empty() || aRenderJob->m_focusBox )
+            {
+                const float scale = boardAdapter.BiuTo3dUnits();
+                const float mm = cmTo3D / 10.0f;
+                const float front = boardAdapter.GetFootprintZPos( false );
+                const float back = boardAdapter.GetFootprintZPos( true );
+                RENDER_FOCUS focus( glm::mat3( camera.GetRotationMatrix() ) );
+
+                if( aRenderJob->m_focusBox )
+                {
+                    const auto& box = *aRenderJob->m_focusBox;
+                    focus.Add( { box[0] * mm, -box[3] * mm, back },
+                               { box[2] * mm, -box[1] * mm, front } );
+                }
+                else
+                {
+                    for( auto& [item, bounds] : focusItems )
+                    {
+                        const BOX2I box = static_cast<const FOOTPRINT*>( item )->GetBoundingBox( false );
+                        bounds.Set( { box.GetLeft() * scale, -box.GetBottom() * scale, back },
+                                    { box.GetRight() * scale, -box.GetTop() * scale, front } );
+                    }
+
+                    raytrace.ExpandItemBounds( focusItems );
+
+                    for( const auto& [item, bounds] : focusItems )
+                        focus.Add( bounds.Min(), bounds.Max() );
+                }
+
+                // The ray tracer crops to complete packets. Fit the actual output viewport.
+                const wxSize size = raytrace.GetRealBufferSize();
+                const CAMERA_FRUSTUM& frustum = camera.GetFrustum();
+                const float pixel = frustum.tang / windowSize.y;
+                const float distance = focus.Distance( pixel * size.x, pixel * size.y,
+                                                        aRenderJob->m_focusMargin * mm,
+                                                        frustum.nearD );
+                const float zoom = distance / -camera.GetCameraInitPos().z;
+
+                if( !std::isfinite( zoom ) || zoom <= 0 || zoom > camera.GetMaxZoom()
+                    || !std::isfinite( glm::length( focus.Center() ) ) )
+                {
+                    m_reporter->Report( _( "Focus area is outside camera limits." ), RPT_SEVERITY_ERROR );
+                    return CLI::EXIT_CODES::ERR_ARGS;
+                }
+
+                camera.SetLookAtPos_T1( focus.Center() );
+                camera.SetMinZoom( std::min( zoom, camera.GetMinZoom() ) );
+                camera.Zoom_T1( camera.GetZoom() / zoom );
+                camera.Interpolate( 1.0f );
+                camera.SetT0_and_T1_current_T();
+            }
+
             camera.ParametersChanged();
         }
     }
@@ -2420,6 +2509,94 @@ int PCBNEW_JOBS_HANDLER::JobExportStackup( JOB* aJob )
     m_reporter->Report( wxString::Format( _( "Wrote board stackup to '%s'.\n" ), outPath ), RPT_SEVERITY_ACTION );
 
     stackupJob->AddOutput( outPath );
+
+    return CLI::EXIT_CODES::OK;
+}
+
+
+int PCBNEW_JOBS_HANDLER::JobExportCopperJson( JOB* aJob )
+{
+    JOB_EXPORT_PCB_COPPER_JSON* copperJob = dynamic_cast<JOB_EXPORT_PCB_COPPER_JSON*>( aJob );
+
+    if( copperJob == nullptr )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    BOARD* brd = getBoard( copperJob->m_filename );
+
+    if( !brd )
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+    if( copperJob->m_checkZonesBeforeExport )
+    {
+        TOOL_MANAGER* toolManager = getToolManager( brd );
+
+        if( toolManager )
+        {
+            if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
+                toolManager->RegisterTool( new ZONE_FILLER_TOOL );
+
+            toolManager->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, m_progressReporter,
+                                                                    true );
+        }
+    }
+
+    COPPER_JSON_EXPORT_PARAMS params;
+    params.mergePolygons = copperJob->m_mergePolygons;
+    params.maxErrorMm = copperJob->m_maxErrorMm;
+
+    if( copperJob->m_argLayers && !copperJob->m_argLayers->IsEmpty() )
+    {
+        wxString layerArg = copperJob->m_argLayers.value();
+        LSEQ     parsed = convertLayerArg( layerArg, brd );
+        LSET     enabledCu = brd->GetEnabledLayers() & LSET::AllCuMask();
+
+        for( PCB_LAYER_ID layer : parsed )
+        {
+            if( IsCopperLayer( layer ) && enabledCu.Contains( layer ) )
+                params.layers.push_back( layer );
+        }
+
+        if( params.layers.empty() )
+        {
+            m_reporter->Report( _( "No valid enabled copper layers specified\n" ),
+                                RPT_SEVERITY_ERROR );
+            return CLI::EXIT_CODES::ERR_ARGS;
+        }
+    }
+
+    if( copperJob->m_argNets && !copperJob->m_argNets->IsEmpty() )
+    {
+        wxArrayString tokens = wxSplit( copperJob->m_argNets.value(), ',' );
+
+        for( wxString& tok : tokens )
+        {
+            tok.Trim( true ).Trim( false );
+
+            if( !tok.IsEmpty() )
+                params.nets.push_back( tok );
+        }
+    }
+
+    wxFileName boardFile = brd->GetFileName();
+
+    if( boardFile.GetName().IsEmpty() )
+        boardFile = wxFileName( copperJob->m_filename );
+
+    if( copperJob->GetConfiguredOutputPath().IsEmpty()
+        && copperJob->GetWorkingOutputPath().IsEmpty() )
+    {
+        copperJob->SetDefaultOutputPath( boardFile.GetFullPath() );
+    }
+
+    wxString outPath = resolveJobOutputPath( aJob, brd );
+
+    if( !ExportCopperJsonToFile( *brd, params, outPath, m_reporter ) )
+        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+
+    m_reporter->Report( wxString::Format( _( "Wrote copper JSON to '%s'.\n" ), outPath ),
+                        RPT_SEVERITY_ACTION );
+
+    copperJob->AddOutput( outPath );
 
     return CLI::EXIT_CODES::OK;
 }

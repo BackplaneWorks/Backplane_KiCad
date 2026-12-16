@@ -48,6 +48,9 @@
 #define ARG_PAN "--pan"
 #define ARG_PIVOT "--pivot"
 #define ARG_ROTATE "--rotate"
+#define ARG_FOCUS "--focus"
+#define ARG_FOCUS_BBOX "--focus-bbox"
+#define ARG_MARGIN "--margin-mm"
 #define ARG_ZOOM "--zoom"
 #define ARG_PERSPECTIVE "--perspective"
 #define ARG_FLOOR "--floor"
@@ -275,6 +278,22 @@ CLI::PCB_RENDER_COMMAND::PCB_RENDER_COMMAND() : COMMAND( "render" )
             .flag()
             .help( UTF8STDSTR( _( "Use perspective projection instead of orthogonal" ) ) );
 
+    m_argParser.add_argument( ARG_FOCUS )
+            .default_value( std::string() )
+            .metavar( "REF[,REF...]" )
+            .help( UTF8STDSTR( _( "Frame footprints by reference instead of using zoom, pan or pivot" ) ) );
+
+    m_argParser.add_argument( ARG_FOCUS_BBOX )
+            .default_value( std::string() )
+            .metavar( "X0,Y0,X1,Y1" )
+            .help( UTF8STDSTR( _( "Frame a board rectangle in absolute millimeters" ) ) );
+
+    m_argParser.add_argument( ARG_MARGIN )
+            .default_value( 0.0 )
+            .scan<'g', double>()
+            .metavar( "MM" )
+            .help( UTF8STDSTR( _( "Extra margin around the projected focus area in millimeters" ) ) );
+
     m_argParser.add_argument( ARG_ZOOM )
             .default_value( 1.0 )
             .scan<'g', double>()
@@ -349,6 +368,67 @@ int CLI::PCB_RENDER_COMMAND::doPerform( KIWAY& aKiway )
 
     renderJob->m_width = m_argParser.get<int>( ARG_WIDTH );
     renderJob->m_height = m_argParser.get<int>( ARG_HEIGHT );
+    const bool refs = m_argParser.is_used( ARG_FOCUS );
+    const bool box = m_argParser.is_used( ARG_FOCUS_BBOX );
+
+    if( ( refs && box ) || ( !refs && !box && m_argParser.is_used( ARG_MARGIN ) )
+        || ( ( refs || box ) && ( m_argParser.is_used( ARG_ZOOM ) || m_argParser.is_used( ARG_PAN )
+                                  || m_argParser.is_used( ARG_PIVOT ) ) ) )
+    {
+        wxFprintf( stderr, _( "Use --focus or --focus-bbox with optional --margin-mm, without zoom, pan or pivot.\n" ) );
+        return EXIT_CODES::ERR_ARGS;
+    }
+
+    renderJob->m_focusMargin = m_argParser.get<double>( ARG_MARGIN );
+
+    if( !std::isfinite( renderJob->m_focusMargin ) || renderJob->m_focusMargin < 0 )
+    {
+        wxFprintf( stderr, _( "Focus margin must be finite and non-negative.\n" ) );
+        return EXIT_CODES::ERR_ARGS;
+    }
+
+    if( refs || box )
+    {
+        wxString input = From_UTF8( m_argParser.get<std::string>( refs ? ARG_FOCUS : ARG_FOCUS_BBOX ) );
+        wxArrayString fields = wxSplit( input, ',', 0 );
+
+        if( refs )
+        {
+            if( input.empty() || input.EndsWith( "," ) )
+            {
+                wxFprintf( stderr, _( "Empty focus reference.\n" ) );
+                return EXIT_CODES::ERR_ARGS;
+            }
+
+            for( wxString ref : fields )
+            {
+                if( ref.Trim().Trim( false ).empty() )
+                {
+                    wxFprintf( stderr, _( "Empty focus reference.\n" ) );
+                    return EXIT_CODES::ERR_ARGS;
+                }
+
+                renderJob->m_focusRefs.push_back( ref );
+            }
+        }
+        else
+        {
+            std::array<double, 4> coords{};
+            bool valid = fields.size() == coords.size() && !input.EndsWith( "," );
+
+            for( size_t i = 0; valid && i < coords.size(); ++i )
+                valid = fields[i].Trim().ToCDouble( &coords[i] ) && std::isfinite( coords[i] );
+
+            if( !valid || coords[0] >= coords[2] || coords[1] >= coords[3] )
+            {
+                wxFprintf( stderr, _( "Expected focus box x0,y0,x1,y1 with x0 < x1 and y0 < y1.\n" ) );
+                return EXIT_CODES::ERR_ARGS;
+            }
+
+            renderJob->m_focusBox = coords;
+        }
+    }
+
     renderJob->m_zoom = m_argParser.get<double>( ARG_ZOOM );
     renderJob->m_perspective = m_argParser.get<bool>( ARG_PERSPECTIVE );
     renderJob->m_floor = m_argParser.get<bool>( ARG_FLOOR );

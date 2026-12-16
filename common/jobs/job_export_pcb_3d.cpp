@@ -172,6 +172,10 @@ JOB_EXPORT_PCB_3D::JOB_EXPORT_PCB_3D() :
                                                     m_3dparams.m_NetFilter ) );
     m_params.emplace_back( new JOB_PARAM<wxString>( "component_filter", &m_3dparams.m_ComponentFilter,
                                                     m_3dparams.m_ComponentFilter ) );
+    m_params.emplace_back( new JOB_PARAM<wxString>( "model_report", &m_3dparams.m_ModelReportFile,
+                                                    m_3dparams.m_ModelReportFile ) );
+    m_params.emplace_back( new JOB_PARAM<wxString>( "require_refs", &m_3dparams.m_RequireRefs,
+                                                    m_3dparams.m_RequireRefs ) );
     m_params.emplace_back( new JOB_PARAM<wxString>( "vrml_model_dir", &m_vrmlModelDir, m_vrmlModelDir ) );
     m_params.emplace_back( new JOB_PARAM<bool>( "vrml_relative_paths", &m_vrmlRelativePaths,
                                                 m_vrmlRelativePaths ) );

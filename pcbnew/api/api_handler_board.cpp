@@ -23,6 +23,9 @@
 #include <fmt/ranges.h>
 #include <magic_enum.hpp>
 
+#include <wx/dir.h>
+#include <wx/filename.h>
+
 #include <common.h>
 #include <api/api_handler_board.h>
 #include <api/api_pcb_utils.h>
@@ -31,11 +34,16 @@
 #include <board_commit.h>
 #include <board_design_settings.h>
 #include <footprint.h>
+#include <footprint_library_adapter.h>
 #include <kicad_clipboard.h>
+#include <libraries/library_manager.h>
 #include <pad.h>
 #include <pcb_base_edit_frame.h>
 #include <pcb_field.h>
 #include <pcb_group.h>
+#include <pcb_io/pcb_io_mgr.h>
+#include <project_pcb.h>
+#include <wildcards_and_files_ext.h>
 #include <tools/generator_tool.h>
 #include <pcb_track.h>
 #include <board_tables/generated_table_refresh.h>
@@ -109,6 +117,9 @@ API_HANDLER_BOARD::API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext,
     registerHandler<SetVisibleLayers, Empty>( &API_HANDLER_BOARD::handleSetVisibleLayers );
     registerHandler<GetActiveLayer, BoardLayerResponse>( &API_HANDLER_BOARD::handleGetActiveLayer );
     registerHandler<SetActiveLayer, Empty>( &API_HANDLER_BOARD::handleSetActiveLayer );
+    registerHandler<kiapi::backplane::SaveFootprintToLibrary,
+                    kiapi::backplane::SaveFootprintToLibraryResponse>(
+            &API_HANDLER_BOARD::handleSaveFootprintToLibrary );
 }
 
 
@@ -1780,4 +1791,278 @@ HANDLER_RESULT<Empty> API_HANDLER_BOARD::handleSetActiveLayer(
     PCB_BASE_EDIT_FRAME* editFrame = static_cast<PCB_BASE_EDIT_FRAME*>( m_frame );
     editFrame->SetActiveLayer( layer );
     return Empty();
+}
+
+
+HANDLER_RESULT<kiapi::backplane::SaveFootprintToLibraryResponse>
+API_HANDLER_BOARD::handleSaveFootprintToLibrary(
+        const HANDLER_CONTEXT<kiapi::backplane::SaveFootprintToLibrary>& aCtx )
+{
+    auto badRequest =
+            []( const std::string& aMessage )
+            {
+                ApiResponseStatus e;
+                e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                e.set_error_message( aMessage );
+                return tl::unexpected( e );
+            };
+
+    if( !aCtx.Request.has_board() )
+        return badRequest( "SaveFootprintToLibrary needs `board` (the board's DocumentSpecifier)" );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    if( !aCtx.Request.has_footprint_id() || aCtx.Request.footprint_id().value().empty() )
+        return badRequest( "footprint_id is required" );
+
+    const KIID fpId( aCtx.Request.footprint_id().value() );
+
+    if( fpId == niluuid )
+        return badRequest( fmt::format( "invalid footprint_id '{}'", aCtx.Request.footprint_id().value() ) );
+
+    std::optional<BOARD_ITEM*> optItem = getItemById( fpId );
+
+    if( !optItem )
+        return badRequest( fmt::format( "footprint '{}' not found on board", aCtx.Request.footprint_id().value() ) );
+
+    if( ( *optItem )->Type() != PCB_FOOTPRINT_T )
+    {
+        return badRequest( fmt::format( "item '{}' is not a footprint (type {})",
+                                        aCtx.Request.footprint_id().value(),
+                                        magic_enum::enum_name( ( *optItem )->Type() ) ) );
+    }
+
+    FOOTPRINT* srcFp = static_cast<FOOTPRINT*>( *optItem );
+
+    wxString libSpec = wxString::FromUTF8( aCtx.Request.library() );
+    libSpec.Trim( true ).Trim( false );
+
+    if( libSpec.IsEmpty() )
+        return badRequest( "library nickname or path is required" );
+
+    wxString fpName = wxString::FromUTF8( aCtx.Request.name() );
+    fpName.Trim( true ).Trim( false );
+
+    if( fpName.IsEmpty() )
+        fpName = srcFp->GetFPID().GetUniStringLibItemName();
+
+    if( fpName.IsEmpty() )
+        fpName = srcFp->GetValue();
+
+    if( fpName.IsEmpty() )
+        return badRequest( "footprint name is required" );
+
+    if( fpName.Contains( wxS( '/' ) ) || fpName.Contains( wxS( '\\' ) ) || fpName.Contains( wxS( ':' ) )
+        || fpName == wxS( "." ) || fpName == wxS( ".." ) || fpName.Contains( wxS( ".." ) ) )
+    {
+        return badRequest( fmt::format( "invalid footprint name '{}'", fpName.ToStdString() ) );
+    }
+
+    // Clone and strip all board-instance state while preserving pads, graphics, zones, fields, and 3D models.
+    std::unique_ptr<FOOTPRINT> fpCopy( static_cast<FOOTPRINT*>( srcFp->Clone() ) );
+    fpCopy->SetParent( nullptr );
+    fpCopy->SetParentGroup( nullptr );
+    fpCopy->SetLink( niluuid );
+    fpCopy->ClearFlags();
+    fpCopy->SetLocked( false );
+    fpCopy->SetIsPlaced( false );
+    fpCopy->SetNeedsPlaced( false );
+    fpCopy->RunOnChildren(
+            []( BOARD_ITEM* aChild )
+            {
+                aChild->ClearFlags();
+            },
+            RECURSE_MODE::RECURSE );
+
+    fpCopy->ClearAllNets();
+    fpCopy->SetPath( KIID_PATH() );
+    fpCopy->SetSheetname( wxEmptyString );
+    fpCopy->SetSheetfile( wxEmptyString );
+    fpCopy->SetUnitInfo( {} );
+    fpCopy->SetVariants( {} );
+
+    fpCopy->SetTransformScale( 1.0, 1.0 );
+    fpCopy->SetPosition( VECTOR2I( 0, 0 ) );
+
+    if( fpCopy->GetLayer() != F_Cu )
+        fpCopy->Flip( VECTOR2I( 0, 0 ), FLIP_DIRECTION::LEFT_RIGHT );
+
+    fpCopy->SetOrientation( ANGLE_0 );
+
+    fpCopy->RunOnChildren(
+            []( BOARD_ITEM* aChild )
+            {
+                if( aChild->Type() == PCB_TEXT_T || aChild->Type() == PCB_FIELD_T )
+                    static_cast<PCB_TEXT*>( aChild )->KeepUpright();
+            },
+            RECURSE_MODE::RECURSE );
+
+    fpCopy->SetReference( wxS( "REF**" ) );
+    fpCopy->SetValue( fpName );
+    fpCopy->Reference().SetTextAngle( ANGLE_0 );
+    fpCopy->Value().SetTextAngle( ANGLE_0 );
+
+    if( PCB_FIELD* fpField = fpCopy->GetField( FIELD_T::FOOTPRINT ) )
+        fpField->SetText( wxEmptyString );
+
+    fpCopy->SetFPID( LIB_ID( wxEmptyString, fpName ) );
+
+    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &project() );
+
+    if( adapter )
+        adapter->Manager().ReloadChangedTables( LIBRARY_TABLE_TYPE::FOOTPRINT );
+
+    const wxString prettyExt = wxString::FromUTF8( FILEEXT::KiCadFootprintLibPathExtension );
+    const bool     looksLikePath = libSpec.Contains( wxS( '/' ) ) || libSpec.Contains( wxS( '\\' ) )
+                               || libSpec.Contains( wxS( "${" ) )
+                               || wxFileName( libSpec ).GetExt().CmpNoCase( prettyExt ) == 0;
+
+    wxString resolvedNickname;
+    wxString libPath;
+
+    if( !looksLikePath )
+    {
+        if( !adapter )
+            return badRequest( "footprint library adapter is not available" );
+
+        std::optional<LIBRARY_TABLE_ROW*> row = adapter->GetRow( libSpec );
+
+        if( !row )
+        {
+            return badRequest( fmt::format(
+                    "footprint library '{}' not found in library tables (add it with AddLibraryTableEntry or pass a .pretty path)",
+                    libSpec.ToStdString() ) );
+        }
+
+        if( ( *row )->Disabled() )
+            return badRequest( fmt::format( "footprint library '{}' is disabled", libSpec.ToStdString() ) );
+
+        resolvedNickname = ( *row )->Nickname();
+        libPath = LIBRARY_MANAGER::ExpandURI( ( *row )->URI(), project() );
+    }
+    else
+    {
+        wxString expanded = ExpandEnvVarSubstitutions( libSpec, &project() );
+        wxFileName dirFn( expanded );
+
+        if( !dirFn.IsAbsolute() && !project().GetProjectDirectory().IsEmpty() )
+            dirFn.MakeAbsolute( project().GetProjectDirectory() );
+        else
+            dirFn.MakeAbsolute();
+
+        libPath = dirFn.GetFullPath();
+
+        if( adapter )
+        {
+            if( std::optional<LIBRARY_TABLE_ROW*> row = adapter->FindRowByURI( libPath );
+                row && !( *row )->Disabled() )
+            {
+                resolvedNickname = ( *row )->Nickname();
+            }
+        }
+    }
+
+    if( PCB_IO_MGR::GuessPluginTypeFromLibPath( libPath ) == PCB_IO_MGR::LEGACY )
+    {
+        return badRequest( fmt::format( "legacy footprint library '{}' is read-only", libSpec.ToStdString() ) );
+    }
+
+    if( !wxDir::Exists( libPath ) )
+    {
+        if( aCtx.Request.create_library_if_missing() )
+        {
+            if( !wxFileName::Mkdir( libPath, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
+            {
+                return badRequest( fmt::format( "failed to create footprint library directory '{}'",
+                                                libPath.ToStdString() ) );
+            }
+        }
+        else
+        {
+            return badRequest( fmt::format( "footprint library directory '{}' does not exist",
+                                            libPath.ToStdString() ) );
+        }
+    }
+
+    wxFileName outFile( libPath, fpName, wxString::FromUTF8( FILEEXT::KiCadFootprintFileExtension ) );
+    const bool overwrite = aCtx.Request.overwrite();
+
+    kiapi::backplane::SaveFootprintToLibraryResponse response;
+    response.mutable_lib_id()->set_library_nickname( resolvedNickname.ToUTF8() );
+    response.mutable_lib_id()->set_entry_name( fpName.ToUTF8() );
+    response.set_file_path( outFile.GetFullPath().ToUTF8() );
+
+    if( !overwrite && outFile.FileExists() )
+    {
+        response.set_saved( false );
+        response.set_already_exists( true );
+        return response;
+    }
+
+    try
+    {
+        if( !resolvedNickname.IsEmpty() && adapter )
+        {
+            adapter->LoadLibraryEntry( resolvedNickname );
+
+            if( !adapter->IsFootprintLibWritable( resolvedNickname ) )
+            {
+                return badRequest( fmt::format( "footprint library '{}' is read-only",
+                                                resolvedNickname.ToStdString() ) );
+            }
+
+            FOOTPRINT_LIBRARY_ADAPTER::SAVE_T saveResult =
+                    adapter->SaveFootprint( resolvedNickname, fpCopy.get(), overwrite );
+
+            if( saveResult == FOOTPRINT_LIBRARY_ADAPTER::SAVE_SKIPPED )
+            {
+                if( !overwrite && ( outFile.FileExists() || adapter->FootprintExists( resolvedNickname, fpName ) ) )
+                {
+                    response.set_saved( false );
+                    response.set_already_exists( true );
+                    return response;
+                }
+
+                return badRequest( fmt::format( "failed to save footprint '{}' to library '{}'",
+                                                fpName.ToStdString(), resolvedNickname.ToStdString() ) );
+            }
+        }
+        else
+        {
+            IO_RELEASER<PCB_IO> plugin( PCB_IO_MGR::FindPlugin( PCB_IO_MGR::KICAD_SEXP ) );
+
+            if( !plugin )
+                return badRequest( "KiCad S-expression footprint plugin is not available" );
+
+            if( !plugin->IsLibraryWritable( libPath ) )
+                return badRequest( fmt::format( "footprint library '{}' is read-only", libPath.ToStdString() ) );
+
+            plugin->FootprintSave( libPath, fpCopy.get() );
+        }
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        return badRequest( fmt::format( "failed to save footprint '{}': {}", fpName.ToStdString(),
+                                        ioe.What().ToStdString() ) );
+    }
+
+    if( aCtx.Request.relink_board_footprint() && !resolvedNickname.IsEmpty() )
+    {
+        BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );
+        commit->Modify( srcFp );
+        srcFp->SetFPID( LIB_ID( resolvedNickname, fpName ) );
+
+        if( !m_activeClients.count( aCtx.ClientName ) )
+            pushCurrentCommit( aCtx.ClientName, _( "Relinked footprint to library via API" ) );
+    }
+
+    response.set_saved( true );
+    response.set_already_exists( false );
+    return response;
 }

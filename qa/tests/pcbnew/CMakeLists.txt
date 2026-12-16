@@ -176,6 +176,7 @@ set( QA_PCBNEW_SRCS
     test_specctra_export.cpp
     test_step_model_color_transfer.cpp
     test_step_export_embedded_alternates.cpp
+    test_step_export_report.cpp
     test_step_export_degenerate_bspline.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
@@ -197,6 +198,7 @@ set( QA_PCBNEW_SRCS
     test_tuning_pattern_layer.cpp
     test_via_stitch.cpp
     test_multichannel.cpp
+    test_api_replicate_layout.cpp
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
     test_pns_via_layer_span.cpp
@@ -360,6 +362,7 @@ set( QA_PCBNEW_SRCS
     pcb_io/odbpp/test_odbpp_rout.cpp
     test_fab_pin.cpp
     test_fab_stackup.cpp
+    test_export_copper_json.cpp
     test_fab_pad_geometry.cpp
     pcb_io/odbpp/odb_test_utils.cpp
 

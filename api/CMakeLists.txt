@@ -58,6 +58,8 @@ set( KIAPI_PROTO_SRCS
     backplane/structure.proto
     backplane/sketch_route.proto
     backplane/optimize_tracks.proto
+    backplane/footprint_library.proto
+    backplane/replicate_layout.proto
 
     schematic/schematic_types.proto
     schematic/schematic_commands.proto
