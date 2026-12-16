@@ -2807,7 +2807,7 @@ void LIBRARY_MANAGER_ADAPTER::asyncLoadLocked( const std::set<wxString>* aOnly )
     workQueue->reserve( rows.size() );
 
 #if defined( __GLIBC__ )
-    bool nativeFiles = Type() == LIBRARY_TABLE_TYPE::FOOTPRINT || Type() == LIBRARY_TABLE_TYPE::SYMBOL;
+    bool nativeFiles = m_limitBulkFileConcurrency;
 #endif
 
     for( const LIBRARY_TABLE_ROW* row : rows )

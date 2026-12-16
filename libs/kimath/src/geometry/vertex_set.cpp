@@ -135,6 +135,22 @@ void VERTEX_SET::buildReflexIndex( VERTEX* aStart )
                    return aLhs.z < aRhs.z;
                } );
 
+    m_reflexBlocks.clear();
+
+    for( size_t i = 0; i < m_reflexIndex.size(); ++i )
+    {
+        const auto& entry = m_reflexIndex[i];
+
+        if( i % REFLEX_BLOCK_SIZE == 0 )
+            m_reflexBlocks.push_back( { entry.x, entry.y, entry.x, entry.y } );
+
+        auto& block = m_reflexBlocks.back();
+        block.minX = std::min( block.minX, entry.x );
+        block.minY = std::min( block.minY, entry.y );
+        block.maxX = std::max( block.maxX, entry.x );
+        block.maxY = std::max( block.maxY, entry.y );
+    }
+
     m_reflexIndexValid = true;
 }
 
@@ -343,21 +359,46 @@ bool VERTEX::isEar( bool aMatchUserData ) const
                                         return aEntry.z < aZ;
                                     } );
 
-        for( ; it != index.end() && it->z <= maxZ; ++it )
+        constexpr size_t stride = VERTEX_SET::REFLEX_BLOCK_SIZE;
+
+        while( it != index.end() && it->z <= maxZ )
         {
-            // Same test as inTriangle(), on the copy held in the index to skip the dereference
-            if( ( c->x - it->x ) * ( a->y - it->y ) - ( a->x - it->x ) * ( c->y - it->y ) < 0
-                || ( a->x - it->x ) * ( b->y - it->y ) - ( b->x - it->x ) * ( a->y - it->y ) < 0
-                || ( b->x - it->x ) * ( c->y - it->y ) - ( c->x - it->x ) * ( b->y - it->y ) < 0 )
+            const size_t block = ( it - index.begin() ) / stride;
+            const auto&  box = parent->m_reflexBlocks[block];
+            auto         end = index.begin() + std::min( index.size(), ( block + 1 ) * stride );
+
+            if( box.maxX < minTX || box.maxY < minTY || box.minX > maxTX || box.minY > maxTY )
             {
-                continue;
+                // insertVertex takes integer points. When these bounds hold,
+                // all products and differences in the three original tests
+                // are exact doubles. For larger spans keep the original
+                // floating-point predicates even outside the bounding box.
+                double dx = std::max( maxTX, box.maxX ) - std::min( minTX, box.minX );
+                double dy = std::max( maxTY, box.maxY ) - std::min( minTY, box.minY );
+
+                if( dx * dy < 0x1p52 )
+                {
+                    it = end;
+                    continue;
+                }
             }
 
-            // Entries of clipped ears stay behind with a null link
-            if( it->v->next && blocksEar( it->v ) )
+            for( ; it != end && it->z <= maxZ; ++it )
             {
-                m_earBlocker = it->v;
-                return false;
+                // Same test as inTriangle(), on the copy held in the index to skip the dereference
+                if( ( c->x - it->x ) * ( a->y - it->y ) - ( a->x - it->x ) * ( c->y - it->y ) < 0
+                    || ( a->x - it->x ) * ( b->y - it->y ) - ( b->x - it->x ) * ( a->y - it->y ) < 0
+                    || ( b->x - it->x ) * ( c->y - it->y ) - ( c->x - it->x ) * ( b->y - it->y ) < 0 )
+                {
+                    continue;
+                }
+
+                // Entries of clipped ears stay behind with a null link
+                if( it->v->next && blocksEar( it->v ) )
+                {
+                    m_earBlocker = it->v;
+                    return false;
+                }
             }
         }
 

@@ -2429,8 +2429,9 @@ bool DRC_ENGINE::IsErrorLimitExceeded( int error_code )
     assert( error_code >= 0 && error_code <= DRCE_LAST );
     flushOnRunTestsThread();
 
-    std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
-    return m_errorLimits[ error_code ] <= 0;
+    // During a run the vector has fixed storage. The provider only needs the
+    // count here. ReportViolation still serializes admission and sorted flush.
+    return std::atomic_ref( m_errorLimits[error_code] ).load( std::memory_order_relaxed ) <= 0;
 }
 
 
@@ -2450,8 +2451,7 @@ int DRC_ENGINE::GetErrorLimit( int error_code )
     assert( error_code >= 0 && error_code <= DRCE_LAST );
     flushOnRunTestsThread();
 
-    std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
-    return std::max( 0, m_errorLimits[ error_code ] );
+    return std::max( 0, std::atomic_ref( m_errorLimits[error_code] ).load( std::memory_order_relaxed ) );
 }
 
 
@@ -2477,15 +2477,16 @@ void DRC_ENGINE::ReportViolation( const std::shared_ptr<DRC_ITEM>& aItem, const 
         // are processed in parallel, letting many threads slip past the cap and overshoot
         // it.  Enforce the per-code limit atomically here so the reported count is exact
         // and reproducible regardless of worker scheduling.
-        if( m_errorLimits[ code ] <= 0 )
+        std::atomic_ref remaining( m_errorLimits[code] );
+        limit = remaining.load( std::memory_order_relaxed );
+
+        if( limit <= 0 )
             return;
 
         // Deferred violations count against the limit when flushed, in sorted order, so the
         // kept subset does not depend on which thread found its violations first
         if( !m_deferViolations )
-            m_errorLimits[ code ] -= 1;
-
-        limit = m_errorLimits[ code ];
+            remaining.store( --limit, std::memory_order_relaxed );
     }
 
     if( !m_deferViolations )
@@ -2562,12 +2563,13 @@ void DRC_ENGINE::flushPendingViolations()
 
             {
                 std::lock_guard<std::mutex> lock( m_errorLimitsMutex );
-                int&                        limit = m_errorLimits[ code ];
+                std::atomic_ref             remaining( m_errorLimits[code] );
+                int                         limit = remaining.load( std::memory_order_relaxed );
 
                 if( limit <= 0 )
                     break;
 
-                limit -= 1;
+                remaining.store( limit - 1, std::memory_order_relaxed );
             }
 
             emitViolation( pending->item, pending->pos, pending->layer,

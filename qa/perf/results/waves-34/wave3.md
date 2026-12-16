@@ -1,5 +1,7 @@
 # Wave 3 library loading
 
+The subsequent full QA run exposed a cancellation regression in the initial concurrency policy. [Wave 4](wave4.md) includes the correction and reruns every library workload. See the [adapter scheduling evidence](diagnostics.md) for the failing case and the focused retest.
+
 [Timings, CPU, p95 and fingerprints](library-delta.csv) cover 60 fresh processes against Phase 1.
 [Separate phase timers](library-phases.csv) use the previous wave, the UUID change alone and the combined patch, in that order. Library teardown is outside the timed search. CLI stages include startup and teardown.
 

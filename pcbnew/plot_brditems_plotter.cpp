@@ -680,18 +680,34 @@ void BRDITEMS_PLOTTER::PlotFootprintGraphicItems( const FOOTPRINT* aFootprint ) 
     const wxString variantName = m_board ? m_board->GetCurrentVariant() : wxString();
     const bool     dnp = aFootprint->GetDNPForVariant( variantName );
 
+    const LSET privateLayers = aFootprint->GetPrivateLayers();
+
     for( const BOARD_ITEM* item : aFootprint->GraphicalItems() )
     {
         PCB_LAYER_ID itemLayer = item->GetLayer();
 
-        if( aFootprint->GetPrivateLayers().test( itemLayer ) )
+        if( privateLayers.test( itemLayer ) )
             continue;
 
         if( dnp && hideDNPItems( itemLayer ) )
             continue;
 
-        if( !( m_layerMask & item->GetLayerSet() ).any() )
+        // A shape's only secondary layer is a solder mask opening.
+        // Avoid materializing a layer set for every shape on every plot.
+        if( item->Type() == PCB_SHAPE_T )
+        {
+            if( !m_layerMask.test( itemLayer )
+                && !( ( ( itemLayer == F_Cu && m_layerMask.test( F_Mask ) )
+                        || ( itemLayer == B_Cu && m_layerMask.test( B_Mask ) ) )
+                      && static_cast<const PCB_SHAPE*>( item )->HasSolderMask() ) )
+            {
+                continue;
+            }
+        }
+        else if( !( m_layerMask & item->GetLayerSet() ).any() )
+        {
             continue;
+        }
 
         m_plotter->MarkFootprintPlotted( aFootprint );
 

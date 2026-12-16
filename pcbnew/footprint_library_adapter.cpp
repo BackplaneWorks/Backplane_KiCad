@@ -54,6 +54,7 @@ LEAK_AT_EXIT<std::map<FOOTPRINT_LIBRARY_ADAPTER::PRELOAD_KEY, long long>>
 FOOTPRINT_LIBRARY_ADAPTER::FOOTPRINT_LIBRARY_ADAPTER( LIBRARY_MANAGER& aManager ) :
         LIBRARY_MANAGER_ADAPTER( aManager )
 {
+    m_limitBulkFileConcurrency = true;
 }
 
 

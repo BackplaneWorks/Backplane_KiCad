@@ -93,13 +93,13 @@ def compare_routes(base, run, key, before, after):
     return row
 
 
-def table(dest, timings):
+def table(dest, timings, label):
     rows = ["# Combined before and after timings", "",
             "All times are median wall milliseconds. Each cell uses three fresh processes. "
             "Speedup divides the Phase 1 median by the combined median. "
             "Negative reductions indicate slower measurements. "
-            "[CPU times, p95, move tails and assertions](wave2.csv) accompany the table. "
-            "The [verification notes](wave2.md) describe the output checks and their limits.", ""]
+            f"[CPU times, p95, move tails and assertions]({label}.csv) accompany the table. "
+            f"The [verification notes]({label}.md) describe the output checks and their limits.", ""]
     for mode in ("warm", "cold"):
         rows.extend([f"## {mode.title()} input files", "",
                      "| Board | Operation | Before ms | After ms | Speedup | Reduction | Check |",
@@ -118,6 +118,7 @@ def main():
     parser.add_argument("name")
     parser.add_argument("dest", type=Path)
     parser.add_argument("--plot-control", default="plot-control")
+    parser.add_argument("--wave", type=int, default=2, help="wave number for filenames and links")
     args = parser.parse_args()
     base, run = args.root / "baseline", args.root / args.name
     args.dest.mkdir(exist_ok=True, parents=True)
@@ -189,9 +190,10 @@ def main():
             row["before_"+field] = a[field]
             row["after_"+field] = b[field]
         timings.append(row)
-    table(args.dest, timings)
-    (args.dest / "wave2-measurements.csv").write_bytes((run / "measurements.csv").read_bytes())
-    write(args.dest / "wave2.csv", timings)
+    label = f"wave{args.wave}"
+    table(args.dest, timings, label)
+    (args.dest / f"{label}-measurements.csv").write_bytes((run / "measurements.csv").read_bytes())
+    write(args.dest / f"{label}.csv", timings)
     write(args.dest / "equivalence.csv", list(checks.values()))
     write(args.dest / "routes.csv", routes)
     write(args.dest / "images.csv", frames)

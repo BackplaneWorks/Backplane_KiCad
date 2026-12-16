@@ -562,7 +562,13 @@ protected:
      *               a lot of things, but for the moment we only handle page content.
      * @return The object handle opened
      */
-    int startPdfStream( int aHandle = -1 );
+    int startPdfStream( int aHandle = -1, bool aPage = false );
+
+    int emitPageObject( std::string aBody );
+    void flushPages( bool aAll );
+
+    struct PAGE_QUEUE;
+    std::shared_ptr<PAGE_QUEUE> m_pendingPages;
 
     /**
      * Finish the current PDF stream (writes the deferred length, too).

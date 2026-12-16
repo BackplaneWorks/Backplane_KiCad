@@ -25,6 +25,7 @@
 #include <wx/utils.h>
 #include <wx/image.h>
 #include <zlib.h>
+#include <sstream>
 
 #include <plotters/plotters_pslike.h>
 #include <advanced_config.h>
@@ -1163,5 +1164,62 @@ BOOST_AUTO_TEST_CASE( SetDashNonZeroWidthKeepsDashArray )
     BOOST_CHECK_MESSAGE( dashArray != "[]",
                          "A non-zero pen width must not fall back to the solid line" );
 }
+
+BOOST_AUTO_TEST_CASE( MultipageStreamOffsets )
+{
+    KI_TEST::SCOPED_TEMP_DIR tempDir( "kicad_pdf_pages" );
+    const wxString           path = tempDir.CreateChildFileStr( "output.pdf" );
+    SIMPLE_RENDER_SETTINGS  settings;
+    PDF_PLOTTER             plot;
+
+    plot.SetRenderSettings( &settings );
+    BOOST_REQUIRE( plot.OpenFile( path ) );
+    plot.SetViewport( VECTOR2I( 0, 0 ), 1.0, 1.0, false );
+    BOOST_REQUIRE( plot.StartPlot( wxS( "1" ), wxS( "Page" ) ) );
+
+    for( int page = 1; page <= 10; ++page )
+    {
+        if( page > 1 )
+        {
+            plot.ClosePage();
+            plot.StartPage( wxString::Format( wxS( "%d" ), page ) );
+        }
+
+        // Mix large and small streams so completion order can differ.
+        for( int i = 0; i < ( page % 2 ? 1000 : 1 ); ++i )
+            plot.Rect( VECTOR2I( i, page ), VECTOR2I( i + 10, page + 30 ), FILL_T::FILLED_SHAPE, 0 );
+    }
+
+    BOOST_REQUIRE( plot.EndPlot() );
+    wxFFile file( path, wxS( "rb" ) );
+    BOOST_REQUIRE( file.IsOpened() );
+    std::string bytes( file.Length(), '\0' );
+    BOOST_REQUIRE_EQUAL( file.Read( bytes.data(), bytes.size() ), bytes.size() );
+
+    // Every cross-reference, including each indirect stream length, must
+    // point to the correct object after all pages have been written.
+    size_t pos = bytes.rfind( "\nxref\n" );
+    BOOST_REQUIRE( pos != std::string::npos );
+    std::istringstream xref( bytes.substr( pos + 6 ) );
+    size_t first, count;
+    BOOST_REQUIRE( bool( xref >> first >> count ) );
+    BOOST_REQUIRE_EQUAL( first, 0u );
+    BOOST_REQUIRE_GT( count, 30u );
+
+    for( size_t id = 0; id < count; ++id )
+    {
+        size_t offset, generation;
+        char   state;
+        BOOST_REQUIRE( bool( xref >> offset >> generation >> state ) );
+
+        if( id == 0 )
+            continue;
+
+        BOOST_REQUIRE_EQUAL( state, 'n' );
+        std::string header = std::to_string( id ) + " 0 obj\n";
+        BOOST_CHECK_EQUAL( bytes.substr( offset, header.size() ), header );
+    }
+}
+
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -500,16 +500,15 @@ bool PCB_SHAPE::IsOnLayer( PCB_LAYER_ID aLayer ) const
 
 LSET PCB_SHAPE::GetLayerSet() const
 {
-    LSET layermask( { m_layer } );
+    LSET layermask;
 
-    if( m_hasSolderMask )
-    {
-        if( layermask.test( F_Cu ) )
-            layermask.set( F_Mask );
+    if( m_layer >= 0 )
+        layermask.set( m_layer );
 
-        if( layermask.test( B_Cu ) )
-            layermask.set( B_Mask );
-    }
+    if( m_layer == F_Cu && m_hasSolderMask )
+        layermask.set( F_Mask );
+    else if( m_layer == B_Cu && m_hasSolderMask )
+        layermask.set( B_Mask );
 
     return layermask;
 }

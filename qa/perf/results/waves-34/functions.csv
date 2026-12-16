@@ -1,0 +1,201 @@
+run,project,stage,profile,samples,function,count,inclusive_pct
+i3base,hubble,drc_cli,profile1,1015,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,470,46.305
+i3base,hubble,drc_cli,profile1,1015,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",5,0.493
+i3base,hubble,drc_cli,profile1,1015,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",22,2.167
+i3base,hubble,drc_cli,profile1,1015,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",21,2.069
+i3base,hubble,drc_cli,profile1,1015,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",21,2.069
+i3base,hubble,drc_cli,profile1,1015,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",21,2.069
+i3base,jetson,drc_cli,profile1,2727,DRC_ENGINE::IsErrorLimitExceeded(int),318,11.661
+i3base,jetson,drc_cli,profile1,2727,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,3,0.11
+i3base,jetson,drc_cli,profile1,2727,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",205,7.517
+i3base,jetson,drc_cli,profile1,2727,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",140,5.134
+i3base,jetson,drc_cli,profile1,2727,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",101,3.704
+i3base,jetson,drc_cli,profile1,2727,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",67,2.457
+i3base,jetson,drc_cli,profile1,2727,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",67,2.457
+i3base,jetson,drc_cli,profile1,2727,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",6,0.22
+i3base,libraries,fp_search,profile1,7900,KIID::KIID(),3678,46.557
+i3base,libraries,fp_search,profile1,7900,mprotect,2403,30.418
+i3base,libraries,fp_search,profile1,7900,DSNLEXER::NextTok(),434,5.494
+i3base,libraries,sym_search,profile1,5462,KIID::KIID(),3849,70.469
+i3base,libraries,sym_search,profile1,5462,mprotect,924,16.917
+i3base,libraries,sym_search,profile1,5462,DSNLEXER::NextTok(),261,4.778
+i3base,miner,drc_cli,profile1,1075,DRC_ENGINE::IsErrorLimitExceeded(int),1,0.093
+i3base,miner,drc_cli,profile1,1075,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,332,30.884
+i3base,miner,drc_cli,profile1,1075,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",10,0.93
+i3base,miner,drc_cli,profile1,1075,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",15,1.395
+i3base,miner,drc_cli,profile1,1075,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",9,0.837
+i3base,miner,drc_cli,profile1,1075,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",6,0.558
+i3base,miner,drc_cli,profile1,1075,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",6,0.558
+i3uuid,libraries,fp_search,profile1,4436,KIID::KIID(),20,0.451
+i3uuid,libraries,fp_search,profile1,4436,mprotect,2616,58.972
+i3uuid,libraries,fp_search,profile1,4436,DSNLEXER::NextTok(),409,9.22
+i3uuid,libraries,sym_search,profile1,1947,KIID::KIID(),31,1.592
+i3uuid,libraries,sym_search,profile1,1947,mprotect,1241,63.739
+i3uuid,libraries,sym_search,profile1,1947,DSNLEXER::NextTok(),252,12.943
+i4pre,hubble,drc_cli,profile1,679,DRC_ENGINE::IsErrorLimitExceeded(int),1,0.147
+i4pre,hubble,drc_cli,profile1,679,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,420,61.856
+i4pre,hubble,drc_cli,profile1,679,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",3,0.442
+i4pre,hubble,drc_cli,profile1,679,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",18,2.651
+i4pre,hubble,drc_cli,profile1,679,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",18,2.651
+i4pre,hubble,drc_cli,profile1,679,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",16,2.356
+i4pre,hubble,drc_cli,profile1,679,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",16,2.356
+i4pre,hubble,drc_engine,profile1,66,DRC_ENGINE::IsErrorLimitExceeded(int),14,21.212
+i4pre,hubble,drc_engine,profile1,66,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",7,10.606
+i4pre,hubble,drc_engine,profile1,66,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",30,45.455
+i4pre,hubble,drc_engine,profile1,66,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",30,45.455
+i4pre,hubble,drc_engine,profile1,66,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",17,25.758
+i4pre,hubble,drc_engine,profile1,66,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",17,25.758
+i4pre,hubble,pcb_load,profile1,3,DSNLEXER::NextTok(),1,33.333
+i4pre,hubble,pcb_load,profile1,3,FILE_LINE_READER::ReadLine(),1,33.333
+i4pre,hubble,pcb_load,profile1,3,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),2,66.667
+i4pre,hubble,pdf,profile1,41,deflate,9,21.951
+i4pre,hubble,sch_load,profile1,13,DSNLEXER::NextTok(),2,15.385
+i4pre,hubble,sch_load,profile1,13,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",10,76.923
+i4pre,hubble,step,profile1,533,"STEP_PCB_MODEL::readSTEP(opencascade::handle<TDocStd_Document>&, char const*)",374,70.169
+i4pre,jetson,drc_cli,profile1,2539,DRC_ENGINE::IsErrorLimitExceeded(int),125,4.923
+i4pre,jetson,drc_cli,profile1,2539,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,2,0.079
+i4pre,jetson,drc_cli,profile1,2539,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",245,9.649
+i4pre,jetson,drc_cli,profile1,2539,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",124,4.884
+i4pre,jetson,drc_cli,profile1,2539,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",101,3.978
+i4pre,jetson,drc_cli,profile1,2539,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",63,2.481
+i4pre,jetson,drc_cli,profile1,2539,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",63,2.481
+i4pre,jetson,drc_cli,profile1,2539,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",1,0.039
+i4pre,jetson,drc_engine,profile1,2477,DRC_ENGINE::IsErrorLimitExceeded(int),1158,46.75
+i4pre,jetson,drc_engine,profile1,2477,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",197,7.953
+i4pre,jetson,drc_engine,profile1,2477,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",159,6.419
+i4pre,jetson,drc_engine,profile1,2477,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",112,4.522
+i4pre,jetson,drc_engine,profile1,2477,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",66,2.665
+i4pre,jetson,drc_engine,profile1,2477,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",66,2.665
+i4pre,jetson,drc_engine,profile1,2477,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",4,0.161
+i4pre,jetson,fill,profile1,830,"Clipper2Lib::ClipperBase::ExecuteInternal(Clipper2Lib::ClipType, Clipper2Lib::FillRule, bool)",225,27.108
+i4pre,jetson,fill,profile1,830,"SHAPE_POLY_SET::inflate2(int, int, CORNER_STRATEGY, bool)",207,24.94
+i4pre,jetson,gerbers,profile1,587,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,45,7.666
+i4pre,jetson,pcb_load,profile1,228,DSNLEXER::NextTok(),51,22.368
+i4pre,jetson,pcb_load,profile1,228,FILE_LINE_READER::ReadLine(),19,8.333
+i4pre,jetson,pcb_load,profile1,228,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),186,81.579
+i4pre,jetson,pdf,profile1,948,deflate,307,32.384
+i4pre,jetson,pdf,profile1,948,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,39,4.114
+i4pre,jetson,sch_load,profile1,123,DSNLEXER::NextTok(),12,9.756
+i4pre,jetson,sch_load,profile1,123,FILE_LINE_READER::ReadLine(),6,4.878
+i4pre,jetson,sch_load,profile1,123,inflate,23,18.699
+i4pre,jetson,sch_load,profile1,123,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",83,67.48
+i4pre,jetson,svg,profile1,570,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,37,6.491
+i4pre,libraries,fp_search,profile1,814,KIID::KIID(),4,0.491
+i4pre,libraries,fp_search,profile1,814,mprotect,139,17.076
+i4pre,libraries,fp_search,profile1,814,DSNLEXER::NextTok(),156,19.165
+i4pre,libraries,sym_search,profile1,575,KIID::KIID(),5,0.87
+i4pre,libraries,sym_search,profile1,575,mprotect,47,8.174
+i4pre,libraries,sym_search,profile1,575,DSNLEXER::NextTok(),207,36.0
+i4pre,miner,drc_cli,profile1,745,DRC_ENGINE::IsErrorLimitExceeded(int),6,0.805
+i4pre,miner,drc_cli,profile1,745,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,286,38.389
+i4pre,miner,drc_cli,profile1,745,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",8,1.074
+i4pre,miner,drc_cli,profile1,745,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",8,1.074
+i4pre,miner,drc_cli,profile1,745,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",6,0.805
+i4pre,miner,drc_cli,profile1,745,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",6,0.805
+i4pre,miner,drc_cli,profile1,745,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",6,0.805
+i4pre,miner,drc_engine,profile1,197,DRC_ENGINE::IsErrorLimitExceeded(int),30,15.228
+i4pre,miner,drc_engine,profile1,197,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",6,3.046
+i4pre,miner,drc_engine,profile1,197,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",20,10.152
+i4pre,miner,drc_engine,profile1,197,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",20,10.152
+i4pre,miner,drc_engine,profile1,197,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",8,4.061
+i4pre,miner,drc_engine,profile1,197,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",8,4.061
+i4pre,miner,fill,profile1,204,"Clipper2Lib::ClipperBase::ExecuteInternal(Clipper2Lib::ClipType, Clipper2Lib::FillRule, bool)",59,28.922
+i4pre,miner,fill,profile1,204,"SHAPE_POLY_SET::inflate2(int, int, CORNER_STRATEGY, bool)",73,35.784
+i4pre,miner,pcb_load,profile1,9,DSNLEXER::NextTok(),1,11.111
+i4pre,miner,pcb_load,profile1,9,FILE_LINE_READER::ReadLine(),1,11.111
+i4pre,miner,pcb_load,profile1,9,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),9,100.0
+i4pre,miner,pdf,profile1,130,deflate,56,43.077
+i4pre,miner,sch_load,profile1,15,DSNLEXER::NextTok(),2,13.333
+i4pre,miner,sch_load,profile1,15,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",10,66.667
+i4pre,miner,step,profile1,423,"STEP_PCB_MODEL::readSTEP(opencascade::handle<TDocStd_Document>&, char const*)",259,61.229
+i4pre,miner,svg,profile1,271,deflate,54,19.926
+i4a,jetson,drc_engine,profile1,1496,DRC_ENGINE::IsErrorLimitExceeded(int),3,0.201
+i4a,jetson,drc_engine,profile1,1496,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",303,20.254
+i4a,jetson,drc_engine,profile1,1496,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",182,12.166
+i4a,jetson,drc_engine,profile1,1496,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",140,9.358
+i4a,jetson,drc_engine,profile1,1496,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",85,5.682
+i4a,jetson,drc_engine,profile1,1496,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",85,5.682
+i4a,jetson,drc_engine,profile1,1496,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",6,0.401
+i4a,jetson,pcb_load,profile1,230,DSNLEXER::NextTok(),59,25.652
+i4a,jetson,pcb_load,profile1,230,FILE_LINE_READER::ReadLine(),23,10.0
+i4a,jetson,pcb_load,profile1,230,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),186,80.87
+i4a,jetson,pdf,profile1,945,deflate,307,32.487
+i4a,jetson,pdf,profile1,945,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,39,4.127
+i4a,jetson,sch_load,profile1,126,DSNLEXER::NextTok(),7,5.556
+i4a,jetson,sch_load,profile1,126,FILE_LINE_READER::ReadLine(),4,3.175
+i4a,jetson,sch_load,profile1,126,inflate,28,22.222
+i4a,jetson,sch_load,profile1,126,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",84,66.667
+i4post,hubble,drc_cli,profile1,286,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,10,3.497
+i4post,hubble,drc_cli,profile1,286,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",2,0.699
+i4post,hubble,drc_cli,profile1,286,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",26,9.091
+i4post,hubble,drc_cli,profile1,286,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",25,8.741
+i4post,hubble,drc_cli,profile1,286,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",22,7.692
+i4post,hubble,drc_cli,profile1,286,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",22,7.692
+i4post,hubble,drc_engine,profile1,47,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",2,4.255
+i4post,hubble,drc_engine,profile1,47,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",23,48.936
+i4post,hubble,drc_engine,profile1,47,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",21,44.681
+i4post,hubble,drc_engine,profile1,47,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",11,23.404
+i4post,hubble,drc_engine,profile1,47,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",11,23.404
+i4post,hubble,gerbers,profile1,34,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,1,2.941
+i4post,hubble,pcb_load,profile1,3,DSNLEXER::NextTok(),1,33.333
+i4post,hubble,pcb_load,profile1,3,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),2,66.667
+i4post,hubble,pdf,profile1,40,deflate,4,10.0
+i4post,hubble,sch_load,profile1,13,DSNLEXER::NextTok(),1,7.692
+i4post,hubble,sch_load,profile1,13,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",8,61.538
+i4post,hubble,step,profile1,582,"STEP_PCB_MODEL::readSTEP(opencascade::handle<TDocStd_Document>&, char const*)",391,67.182
+i4post,jetson,drc_cli,profile1,2483,DRC_ENGINE::IsErrorLimitExceeded(int),5,0.201
+i4post,jetson,drc_cli,profile1,2483,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,2,0.081
+i4post,jetson,drc_cli,profile1,2483,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",148,5.961
+i4post,jetson,drc_cli,profile1,2483,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",140,5.638
+i4post,jetson,drc_cli,profile1,2483,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",113,4.551
+i4post,jetson,drc_cli,profile1,2483,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",74,2.98
+i4post,jetson,drc_cli,profile1,2483,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",72,2.9
+i4post,jetson,drc_cli,profile1,2483,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",3,0.121
+i4post,jetson,drc_engine,profile1,1403,DRC_ENGINE::IsErrorLimitExceeded(int),6,0.428
+i4post,jetson,drc_engine,profile1,1403,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",175,12.473
+i4post,jetson,drc_engine,profile1,1403,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",184,13.115
+i4post,jetson,drc_engine,profile1,1403,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",149,10.62
+i4post,jetson,drc_engine,profile1,1403,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",93,6.629
+i4post,jetson,drc_engine,profile1,1403,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",93,6.629
+i4post,jetson,drc_engine,profile1,1403,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_2::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",2,0.143
+i4post,jetson,fill,profile1,799,"Clipper2Lib::ClipperBase::ExecuteInternal(Clipper2Lib::ClipType, Clipper2Lib::FillRule, bool)",213,26.658
+i4post,jetson,fill,profile1,799,"SHAPE_POLY_SET::inflate2(int, int, CORNER_STRATEGY, bool)",181,22.653
+i4post,jetson,gerbers,profile1,524,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,23,4.389
+i4post,jetson,pcb_load,profile1,213,DSNLEXER::NextTok(),50,23.474
+i4post,jetson,pcb_load,profile1,213,FILE_LINE_READER::ReadLine(),13,6.103
+i4post,jetson,pcb_load,profile1,213,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),186,87.324
+i4post,jetson,pdf,profile1,920,deflate,320,34.783
+i4post,jetson,pdf,profile1,920,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,26,2.826
+i4post,jetson,sch_load,profile1,126,DSNLEXER::NextTok(),8,6.349
+i4post,jetson,sch_load,profile1,126,FILE_LINE_READER::ReadLine(),1,0.794
+i4post,jetson,sch_load,profile1,126,inflate,24,19.048
+i4post,jetson,sch_load,profile1,126,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",90,71.429
+i4post,jetson,svg,profile1,524,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,19,3.626
+i4post,libraries,fp_search,profile1,1042,KIID::KIID(),5,0.48
+i4post,libraries,fp_search,profile1,1042,mprotect,262,25.144
+i4post,libraries,fp_search,profile1,1042,DSNLEXER::NextTok(),163,15.643
+i4post,libraries,sym_search,profile1,610,KIID::KIID(),3,0.492
+i4post,libraries,sym_search,profile1,610,mprotect,67,10.984
+i4post,libraries,sym_search,profile1,610,DSNLEXER::NextTok(),185,30.328
+i4post,miner,drc_cli,profile1,516,NETLIST_EXPORTER_BASE::footprintPads(wxString const&) const,7,1.357
+i4post,miner,drc_cli,profile1,516,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",5,0.969
+i4post,miner,drc_cli,profile1,516,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",11,2.132
+i4post,miner,drc_cli,profile1,516,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",6,1.163
+i4post,miner,drc_cli,profile1,516,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",6,1.163
+i4post,miner,drc_cli,profile1,516,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",6,1.163
+i4post,miner,drc_engine,profile1,171,"DRC_TEST_PROVIDER::forEachGeometryItem(std::vector<KICAD_T, std::allocator<KICAD_T>> const&, LSET const&, std::function<bool (BOARD_ITEM*)> const&)",5,2.924
+i4post,miner,drc_engine,profile1,171,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)",25,14.62
+i4post,miner,drc_engine,profile1,171,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_4::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*) const",21,12.281
+i4post,miner,drc_engine,profile1,171,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const",9,5.263
+i4post,miner,drc_engine,profile1,171,"DRC_ENGINE::EvalRules(DRC_CONSTRAINT_T, BOARD_ITEM const*, BOARD_ITEM const*, PCB_LAYER_ID, REPORTER*, DRC_GEOMETRY_INVARIANT_CONDITIONS*)::$_3::operator()(DRC_ENGINE::DRC_ENGINE_CONSTRAINT const*, REPORTER*) const::'lambda'()::operator()() const",9,5.263
+i4post,miner,fill,profile1,205,"Clipper2Lib::ClipperBase::ExecuteInternal(Clipper2Lib::ClipType, Clipper2Lib::FillRule, bool)",60,29.268
+i4post,miner,fill,profile1,205,"SHAPE_POLY_SET::inflate2(int, int, CORNER_STRATEGY, bool)",60,29.268
+i4post,miner,pcb_load,profile1,8,DSNLEXER::NextTok(),4,50.0
+i4post,miner,pcb_load,profile1,8,FILE_LINE_READER::ReadLine(),1,12.5
+i4post,miner,pcb_load,profile1,8,PCB_IO_KICAD_SEXPR_PARSER::parseBOARD(),8,100.0
+i4post,miner,pdf,profile1,127,deflate,55,43.307
+i4post,miner,sch_load,profile1,15,DSNLEXER::NextTok(),3,20.0
+i4post,miner,sch_load,profile1,15,"SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic(SCH_SHEET*, bool, int)",10,66.667
+i4post,miner,step,profile1,481,"STEP_PCB_MODEL::readSTEP(opencascade::handle<TDocStd_Document>&, char const*)",288,59.875
+i4post,miner,svg,profile1,277,deflate,66,23.827
+i4post,miner,svg,profile1,277,BRDITEMS_PLOTTER::PlotFootprintGraphicItems(FOOTPRINT const*) const,1,0.361

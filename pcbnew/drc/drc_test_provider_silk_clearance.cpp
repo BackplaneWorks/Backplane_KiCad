@@ -108,12 +108,21 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
     LSET      silkLayers = LSET( { F_SilkS, B_SilkS } );
     LSET      targetLayers = LSET::FrontMask() | LSET::BackMask() | LSET( { Edge_Cuts, Margin } );
 
-    auto countItems =
-            [&]( BOARD_ITEM* item ) -> bool
+    // Keep the exact provider order, including through holes and tables.
+    // Reuse the progress count traversal instead of scanning the board twice.
+    std::vector<BOARD_ITEM*> features;
+
+    auto collect =
+            [&]( BOARD_ITEM* item )
             {
-                ++items;
+                features.push_back( item );
                 return true;
             };
+
+    forEachGeometryItem( s_allBasicItems, silkLayers, collect );
+    const size_t silkCount = features.size();
+    forEachGeometryItem( s_allBasicItems, targetLayers, collect );
+    items = features.size();
 
     // Rule areas are purely logical (no physical copper, mask, or silk) so they must never
     // participate in silk-clearance collisions.  Their effective shape now follows the
@@ -158,11 +167,11 @@ bool DRC_TEST_PROVIDER_SILK_CLEARANCE::Run()
                 return true;
             };
 
-    forEachGeometryItem( s_allBasicItems, silkLayers, countItems );
-    forEachGeometryItem( s_allBasicItems, targetLayers, countItems );
-
-    forEachGeometryItem( s_allBasicItems, silkLayers, addToSilkTree );
-    forEachGeometryItem( s_allBasicItems, targetLayers, addToTargetTree );
+    for( size_t idx = 0; idx < features.size(); ++idx )
+    {
+        if( !( idx < silkCount ? addToSilkTree( features[idx] ) : addToTargetTree( features[idx] ) ) )
+            return false;
+    }
 
     silkTree.Build();
     targetTree.Build();

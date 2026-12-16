@@ -55,6 +55,7 @@
 #include <import_net_map.h>
 #include <schematic_settings.h>
 #include <sch_screen.h>
+#include <sch_symbol.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
 #include <sch_commit.h>
@@ -1521,7 +1522,35 @@ int EESCHEMA_JOBS_HANDLER::JobSchErc( JOB* aJob )
 
     // Running ERC requires libraries be loaded, so make sure they have been
     SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &sch->Project() );
-    adapter->AsyncLoad();
+    if( Pgm().IsGUI() )
+    {
+        adapter->AsyncLoad();
+    }
+    else
+    {
+        // ERC compares every sheet's symbols, including alternate symbols
+        // from inactive variants. Unqualified IDs require the full search.
+        std::set<wxString> used;
+        SCH_SCREENS        screens( sch->Root() );
+
+        for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+        {
+            for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+            {
+                auto* symbol = static_cast<SCH_SYMBOL*>( item );
+                used.insert( symbol->GetLibId().GetLibNickname().wx_str() );
+
+                for( const LIB_ID& id : symbol->GetVariantSymbolOverrides() )
+                    used.insert( id.GetLibNickname().wx_str() );
+            }
+        }
+
+        if( used.contains( wxEmptyString ) )
+            adapter->AsyncLoad();
+        else
+            adapter->AsyncLoad( used );
+    }
+
     adapter->BlockUntilLoaded();
 
     ERC_TESTER ercTester( sch );

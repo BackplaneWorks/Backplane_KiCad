@@ -66,7 +66,7 @@ def build_one(spec):
             ("for( const wxString& lib : libs )", "wait"), ("BOOST_REQUIRE( !libs.empty()", "names")])
     elif module == "eeschema":
         text = checkpoints(text, "::JobSchErc( JOB*", [
-            ("if( !sch )", "schematic"), ("adapter->AsyncLoad", "setup"),
+            ("if( !sch )", "schematic"), ("SYMBOL_LIBRARY_ADAPTER* adapter", "setup"),
             ("ERC_TESTER ercTester", "libraries"), ("markersProvider->SetSeverities", "tests")])
     else:
         text = checkpoints(text, "::JobExportDrc( JOB*", [

@@ -21,6 +21,9 @@ def main():
     ap.add_argument("build", type=Path)
     ap.add_argument("name")
     ap.add_argument("dest", type=Path)
+    ap.add_argument("--all-slow", action="store_true",
+                    help="repeat every median above baseline, including increases of 10%% or less")
+    ap.add_argument("--also", nargs="+", default=[], help="repeat these stages on every applicable board")
     args = ap.parse_args()
     root, build = args.root.resolve(), args.build.resolve()
     primary = root / args.name
@@ -28,9 +31,10 @@ def main():
     fields = ("project", "stage", "cache")
     old, new = [keyed(folder / "timings.csv", fields) for folder in (root / "baseline", primary)]
     selected = defaultdict(set)
+    threshold = 1.0 if args.all_slow else 1.1
     for key, reference in old.items():
         board, stage, _ = key
-        if float(new[key]["wall_ms"]) > float(reference["wall_ms"]) * 1.1:
+        if stage in args.also or float(new[key]["wall_ms"]) > float(reference["wall_ms"]) * threshold:
             selected[board].add(stage)
     selected["miner"].add("render")
     results = []

@@ -52,6 +52,7 @@ LEAK_AT_EXIT<std::shared_mutex> SYMBOL_LIBRARY_ADAPTER::GlobalLibraryMutex;
 SYMBOL_LIBRARY_ADAPTER::SYMBOL_LIBRARY_ADAPTER( LIBRARY_MANAGER& aManager ) :
             LIBRARY_MANAGER_ADAPTER( aManager )
 {
+    m_limitBulkFileConcurrency = true;
 }
 
 

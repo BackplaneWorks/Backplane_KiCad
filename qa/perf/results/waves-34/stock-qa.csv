@@ -1,0 +1,14 @@
+suite,result,seconds
+qa_cli,passed,219.087
+qa_common,passed,103.087
+qa_eeschema,passed,52.248
+qa_pcbnew_zone,passed,3.67972
+qa_pcbnew_allegro,passed,36.0408
+qa_pcbnew_creepage,passed,8.19192
+qa_pcbnew_ipc2581,passed,6.82784
+qa_pcbnew_tracks_cleaner,passed,0.964583
+qa_pcbnew_multichannel,passed,6.27814
+qa_pcbnew_drc_regression,passed,0.836931
+qa_pcbnew_drc_solder_mask,passed,0.623919
+qa_pcbnew_constraints,passed,0.322983
+qa_pcbnew_other,passed,62.4278

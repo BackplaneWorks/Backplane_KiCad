@@ -21,6 +21,8 @@ def main():
     ap.add_argument("--projects", nargs="+", default=["jetson", "miner", "hubble"])
     ap.add_argument("--stages", nargs="+", default=["render", "shove", "walkaround"])
     ap.add_argument("--timers", action="store_true")
+    ap.add_argument("--drc-profile", action="store_true",
+                    help="record provider timings in a separate --timers pass")
     ap.add_argument("--validate-pns", action="store_true")
     args = ap.parse_args()
     root, build = args.root.resolve(), args.build.resolve()
@@ -32,6 +34,10 @@ def main():
     for table in ("fp-lib-table", "sym-lib-table"):
         shutil.copyfile(root / "stock/template" / table, config / table)
     env = bench.make_env(root, build, home)
+    if args.drc_profile:
+        if not args.timers:
+            ap.error("--drc-profile requires --timers")
+        env["KICAD_DRC_PROFILE"] = "1"
     if args.validate_pns:
         env["KPERF_VALIDATE_PNS"] = "1"
     for stage in args.stages:

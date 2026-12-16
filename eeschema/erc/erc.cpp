@@ -3279,7 +3279,7 @@ int ERC_TESTER::TestFootprintLinkIssues( KIFACE* aCvPcb, PROJECT* aProject )
     if( std::optional<LIBRARY_MANAGER_ADAPTER*> adapter =
                 Pgm().GetLibraryManager().Adapter( LIBRARY_TABLE_TYPE::FOOTPRINT ) )
     {
-        if( ( *adapter )->FullLoadDeferred() )
+        if( ( *adapter )->FullLoadDeferred() || !Pgm().IsGUI() )
         {
             // An embedded KiCad's deferred full load (DeferFullLoad) is not needed here: only the
             // libraries the symbols' footprints name are read

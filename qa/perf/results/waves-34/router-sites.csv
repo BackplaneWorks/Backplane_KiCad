@@ -1,0 +1,961 @@
+board,mode,run,group,location,caller,count,samples,inclusive_pct
+jetson,shove,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,5518,5724,96.401
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,5511,5724,96.279
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,5507,5724,96.209
+jetson,shove,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,4153,5724,72.554
+jetson,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,4144,5724,72.397
+jetson,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",4093,5724,71.506
+jetson,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",4049,5724,70.737
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,3951,5724,69.025
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,3613,5724,63.12
+jetson,shove,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,3422,5724,59.783
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,3248,5724,56.744
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,2772,5724,48.428
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,2520,5724,44.025
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,2461,5724,42.994
+jetson,shove,base,all,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,2434,5724,42.523
+jetson,shove,base,all,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,2433,5724,42.505
+jetson,shove,base,all,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,2405,5724,42.016
+jetson,shove,base,all,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,2343,5724,40.933
+jetson,shove,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2073,5724,36.216
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,1669,5724,29.158
+jetson,shove,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,1575,5724,27.516
+jetson,shove,base,all,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,1538,5724,26.869
+jetson,shove,base,all,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,1537,5724,26.852
+jetson,shove,base,all,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,1528,5724,26.695
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,1459,5724,25.489
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:632,PNS::LINE_PLACER::rhWalkBase,1444,5724,25.227
+jetson,shove,base,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,1401,5724,24.476
+jetson,shove,base,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,1215,5724,21.226
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,1046,5724,18.274
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,1030,5724,17.994
+jetson,shove,base,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,899,5724,15.706
+jetson,shove,base,all,pcbnew/router/pns_line_placer.cpp:653,PNS::LINE_PLACER::rhWalkBase,860,5724,15.024
+jetson,shove,base,all,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,830,5724,14.5
+jetson,shove,base,all,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,793,5724,13.854
+jetson,shove,base,all,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,777,5724,13.574
+jetson,shove,base,all,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,777,5724,13.574
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,739,5724,12.911
+jetson,shove,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,693,5724,12.107
+jetson,shove,base,all,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,616,5724,10.762
+jetson,shove,base,all,pcbnew/router/pns_node.cpp:307,PNS::NODE::QueryColliding,547,5724,9.556
+jetson,shove,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,5188,5381,96.413
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,5187,5381,96.395
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,5184,5381,96.339
+jetson,shove,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,3917,5381,72.793
+jetson,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,3908,5381,72.626
+jetson,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",3858,5381,71.697
+jetson,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",3826,5381,71.102
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,3733,5381,69.374
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,3419,5381,63.538
+jetson,shove,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,3249,5381,60.379
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,3085,5381,57.331
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,2610,5381,48.504
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,2408,5381,44.75
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,2348,5381,43.635
+jetson,shove,base,slow,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,2342,5381,43.524
+jetson,shove,base,slow,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,2341,5381,43.505
+jetson,shove,base,slow,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,2314,5381,43.003
+jetson,shove,base,slow,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,2304,5381,42.817
+jetson,shove,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,1891,5381,35.142
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,1575,5381,29.27
+jetson,shove,base,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,1513,5381,28.117
+jetson,shove,base,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,1512,5381,28.099
+jetson,shove,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,1503,5381,27.932
+jetson,shove,base,slow,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,1457,5381,27.077
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:632,PNS::LINE_PLACER::rhWalkBase,1432,5381,26.612
+jetson,shove,base,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,1335,5381,24.81
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,1280,5381,23.787
+jetson,shove,base,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,1159,5381,21.539
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,997,5381,18.528
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,981,5381,18.231
+jetson,shove,base,slow,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,853,5381,15.852
+jetson,shove,base,slow,pcbnew/router/pns_line_placer.cpp:653,PNS::LINE_PLACER::rhWalkBase,852,5381,15.833
+jetson,shove,base,slow,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,825,5381,15.332
+jetson,shove,base,slow,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,750,5381,13.938
+jetson,shove,base,slow,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,716,5381,13.306
+jetson,shove,base,slow,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,716,5381,13.306
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,680,5381,12.637
+jetson,shove,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,627,5381,11.652
+jetson,shove,base,slow,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,613,5381,11.392
+jetson,shove,base,slow,pcbnew/router/pns_node.cpp:307,PNS::NODE::QueryColliding,505,5381,9.385
+jetson,shove,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,2066,2255,91.619
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,2059,2255,91.308
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,2059,2255,91.308
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,1357,2255,60.177
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,1305,2255,57.871
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,1305,2255,57.871
+jetson,shove,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1089,2255,48.293
+jetson,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1082,2255,47.982
+jetson,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1077,2255,47.761
+jetson,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1011,2255,44.834
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,854,2255,37.871
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,828,2255,36.718
+jetson,shove,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,682,2255,30.244
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,609,2255,27.007
+jetson,shove,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,537,2255,23.814
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,460,2255,20.399
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,421,2255,18.67
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,379,2255,16.807
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:1673,PNS::SHOVE::shoveIteration,372,2255,16.497
+jetson,shove,w4,all,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,370,2255,16.408
+jetson,shove,w4,all,pcbnew/router/pns_optimizer.cpp:677,PNS::OPTIMIZER::mergeFull,362,2255,16.053
+jetson,shove,w4,all,pcbnew/router/pns_optimizer.cpp:1383,PNS::OPTIMIZER::Optimize,354,2255,15.698
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,338,2255,14.989
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,315,2255,13.969
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:460,PNS::NODE::NearestObstacleByPriority,307,2255,13.614
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:778,PNS::NODE::CheckColliding,298,2255,13.215
+jetson,shove,w4,all,pcbnew/router/pns_optimizer.cpp:939,PNS::OPTIMIZER::mergeStep,291,2255,12.905
+jetson,shove,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,282,2255,12.506
+jetson,shove,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,254,2255,11.264
+jetson,shove,w4,all,pcbnew/router/pns_node.cpp:378,PNS::NODE::QueryColliding,241,2255,10.687
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,238,2255,10.554
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,235,2255,10.421
+jetson,shove,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,230,2255,10.2
+jetson,shove,w4,all,pcbnew/router/pns_line_placer.cpp:632,PNS::LINE_PLACER::rhWalkBase,222,2255,9.845
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:627,PNS::SHOVE::ShoveObstacleLine,219,2255,9.712
+jetson,shove,w4,all,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,186,2255,8.248
+jetson,shove,w4,all,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,183,2255,8.115
+jetson,shove,w4,all,pcbnew/router/pns_shove.cpp:419,PNS::SHOVE::shoveLineToHullSet,177,2255,7.849
+jetson,shove,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,177,2255,7.849
+jetson,shove,w4,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,163,2255,7.228
+jetson,shove,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,1669,1773,94.134
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,1668,1773,94.078
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,1668,1773,94.078
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,1220,1773,68.81
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,1206,1773,68.02
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,1206,1773,68.02
+jetson,shove,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,841,1773,47.434
+jetson,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,836,1773,47.152
+jetson,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",834,1773,47.039
+jetson,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",784,1773,44.219
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,638,1773,35.984
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,636,1773,35.871
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,578,1773,32.6
+jetson,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,500,1773,28.201
+jetson,shove,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,424,1773,23.914
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,354,1773,19.966
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,328,1773,18.5
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:1673,PNS::SHOVE::shoveIteration,322,1773,18.161
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,316,1773,17.823
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:460,PNS::NODE::NearestObstacleByPriority,280,1773,15.792
+jetson,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,277,1773,15.623
+jetson,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:1383,PNS::OPTIMIZER::Optimize,276,1773,15.567
+jetson,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:677,PNS::OPTIMIZER::mergeFull,269,1773,15.172
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,235,1773,13.254
+jetson,shove,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,218,1773,12.296
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:778,PNS::NODE::CheckColliding,216,1773,12.183
+jetson,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:939,PNS::OPTIMIZER::mergeStep,209,1773,11.788
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:378,PNS::NODE::QueryColliding,206,1773,11.619
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:627,PNS::SHOVE::ShoveObstacleLine,201,1773,11.337
+jetson,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,189,1773,10.66
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:632,PNS::LINE_PLACER::rhWalkBase,188,1773,10.603
+jetson,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,169,1773,9.532
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:419,PNS::SHOVE::shoveLineToHullSet,160,1773,9.024
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,155,1773,8.742
+jetson,shove,w4,slow,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,143,1773,8.065
+jetson,shove,w4,slow,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,140,1773,7.896
+jetson,shove,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,133,1773,7.501
+jetson,shove,w4,slow,pcbnew/router/pns_shove.cpp:1735,PNS::SHOVE::shoveIteration,133,1773,7.501
+jetson,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,132,1773,7.445
+jetson,shove,w4,slow,pcbnew/router/pns_node.cpp:1213,PNS::NODE::Replace,131,1773,7.389
+jetson,walkaround,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,1949,2283,85.37
+jetson,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,1948,2283,85.326
+jetson,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,1947,2283,85.283
+jetson,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,1763,2283,77.223
+jetson,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,1623,2283,71.091
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,1622,2283,71.047
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,1402,2283,61.41
+jetson,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1401,2283,61.367
+jetson,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1401,2283,61.367
+jetson,walkaround,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1401,2283,61.367
+jetson,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1356,2283,59.396
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,1327,2283,58.125
+jetson,walkaround,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,996,2283,43.627
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,956,2283,41.875
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,956,2283,41.875
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,916,2283,40.123
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,882,2283,38.633
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,471,2283,20.631
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,315,2283,13.798
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,315,2283,13.798
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,296,2283,12.965
+jetson,walkaround,base,all,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,286,2283,12.527
+jetson,walkaround,base,all,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,278,2283,12.177
+jetson,walkaround,base,all,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,278,2283,12.177
+jetson,walkaround,base,all,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,271,2283,11.87
+jetson,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,259,2283,11.345
+jetson,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,251,2283,10.994
+jetson,walkaround,base,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,232,2283,10.162
+jetson,walkaround,base,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,207,2283,9.067
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,205,2283,8.979
+jetson,walkaround,base,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,191,2283,8.366
+jetson,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:819,PNS::LINE_PLACER::rhWalkOnly,182,2283,7.972
+jetson,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,165,2283,7.227
+jetson,walkaround,base,all,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,164,2283,7.184
+jetson,walkaround,base,all,pcbnew/router/pns_node.cpp:571,std::_Function_handler<void ,163,2283,7.14
+jetson,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:995,PNS_PCBNEW_RULE_RESOLVER::Clearance,162,2283,7.096
+jetson,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,151,2283,6.614
+jetson,walkaround,base,all,pcbnew/router/pns_utils.cpp:413,PNS::HullIntersection,147,2283,6.439
+jetson,walkaround,base,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,144,2283,6.307
+jetson,walkaround,base,all,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,139,2283,6.088
+jetson,walkaround,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,1253,1444,86.773
+jetson,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,1252,1444,86.704
+jetson,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,1252,1444,86.704
+jetson,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,1086,1444,75.208
+jetson,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,969,1444,67.105
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,969,1444,67.105
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,944,1444,65.374
+jetson,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",943,1444,65.305
+jetson,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,943,1444,65.305
+jetson,walkaround,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,943,1444,65.305
+jetson,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",914,1444,63.296
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,893,1444,61.842
+jetson,walkaround,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,691,1444,47.853
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,611,1444,42.313
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,607,1444,42.036
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,607,1444,42.036
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,579,1444,40.097
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,276,1444,19.114
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,276,1444,19.114
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,263,1444,18.213
+jetson,walkaround,base,slow,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,248,1444,17.175
+jetson,walkaround,base,slow,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,248,1444,17.175
+jetson,walkaround,base,slow,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,248,1444,17.175
+jetson,walkaround,base,slow,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,242,1444,16.759
+jetson,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,178,1444,12.327
+jetson,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,172,1444,11.911
+jetson,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:819,PNS::LINE_PLACER::rhWalkOnly,165,1444,11.427
+jetson,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,160,1444,11.08
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,147,1444,10.18
+jetson,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,130,1444,9.003
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,129,1444,8.934
+jetson,walkaround,base,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,128,1444,8.864
+jetson,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:995,PNS_PCBNEW_RULE_RESOLVER::Clearance,109,1444,7.548
+jetson,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,96,1444,6.648
+jetson,walkaround,base,slow,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,88,1444,6.094
+jetson,walkaround,base,slow,pcbnew/router/pns_node.cpp:571,std::_Function_handler<void ,87,1444,6.025
+jetson,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,86,1444,5.956
+jetson,walkaround,base,slow,pcbnew/router/pns_utils.cpp:413,PNS::HullIntersection,86,1444,5.956
+jetson,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,85,1444,5.886
+jetson,walkaround,base,slow,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,85,1444,5.886
+jetson,walkaround,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,447,681,65.639
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,444,681,65.198
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,443,681,65.051
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,407,681,59.765
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,352,681,51.689
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,345,681,50.661
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,233,681,34.214
+jetson,walkaround,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,232,681,34.068
+jetson,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,232,681,34.068
+jetson,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",231,681,33.921
+jetson,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",215,681,31.571
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,176,681,25.844
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,141,681,20.705
+jetson,walkaround,w4,all,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,119,681,17.474
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:666,std::_Function_handler<void ,117,681,17.181
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,95,681,13.95
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,95,681,13.95
+jetson,walkaround,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,95,681,13.95
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:659,std::_Function_handler<void ,94,681,13.803
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,85,681,12.482
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,85,681,12.482
+jetson,walkaround,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,84,681,12.335
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,81,681,11.894
+jetson,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,80,681,11.747
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,68,681,9.985
+jetson,walkaround,w4,all,libs/kimath/include/math/util.h:219,SHAPE_LINE_CHAIN::PathLength,58,681,8.517
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,58,681,8.517
+jetson,walkaround,w4,all,pcbnew/router/pns_optimizer.cpp:1383,PNS::OPTIMIZER::Optimize,50,681,7.342
+jetson,walkaround,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,46,681,6.755
+jetson,walkaround,w4,all,pcbnew/router/pns_optimizer.cpp:677,PNS::OPTIMIZER::mergeFull,45,681,6.608
+jetson,walkaround,w4,all,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,45,681,6.608
+jetson,walkaround,w4,all,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,44,681,6.461
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:764,PNS::NODE::CheckColliding,44,681,6.461
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:420,PNS::LINE_PLACER::clipAndCheckCollisions,39,681,5.727
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:546,PNS::LINE_PLACER::cursorDistMinimum,37,681,5.433
+jetson,walkaround,w4,all,pcbnew/router/pns_node.cpp:778,PNS::NODE::CheckColliding,36,681,5.286
+jetson,walkaround,w4,all,pcbnew/router/pns_optimizer.cpp:939,PNS::OPTIMIZER::mergeStep,36,681,5.286
+jetson,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:819,PNS::LINE_PLACER::rhWalkOnly,34,681,4.993
+jetson,walkaround,w4,all,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,27,681,3.965
+jetson,walkaround,w4,all,pcbnew/router/pns_line.cpp:365,PNS::LINE::Walkaround,27,681,3.965
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,102,155,65.806
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,102,155,65.806
+jetson,walkaround,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,102,155,65.806
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,83,155,53.548
+jetson,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",77,155,49.677
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,77,155,49.677
+jetson,walkaround,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,77,155,49.677
+jetson,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,77,155,49.677
+jetson,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",72,155,46.452
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,58,155,37.419
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,52,155,33.548
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,45,155,29.032
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,44,155,28.387
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:420,PNS::LINE_PLACER::clipAndCheckCollisions,37,155,23.871
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:764,PNS::NODE::CheckColliding,37,155,23.871
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:546,PNS::LINE_PLACER::cursorDistMinimum,36,155,23.226
+jetson,walkaround,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,31,155,20.0
+jetson,walkaround,w4,slow,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,28,155,18.065
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:659,std::_Function_handler<void ,26,155,16.774
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:666,std::_Function_handler<void ,21,155,13.548
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:690,PNS::LINE_PLACER::rhWalkBase,21,155,13.548
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_optimizer.cpp:677,PNS::OPTIMIZER::mergeFull,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:819,PNS::LINE_PLACER::rhWalkOnly,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_optimizer.cpp:1383,PNS::OPTIMIZER::Optimize,18,155,11.613
+jetson,walkaround,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,17,155,10.968
+jetson,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:702,PNS::LINE_PLACER::rhWalkBase,17,155,10.968
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,15,155,9.677
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,14,155,9.032
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:778,PNS::NODE::CheckColliding,14,155,9.032
+jetson,walkaround,w4,slow,pcbnew/router/pns_optimizer.cpp:939,PNS::OPTIMIZER::mergeStep,14,155,9.032
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,14,155,9.032
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,12,155,7.742
+jetson,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,11,155,7.097
+jetson,walkaround,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,11,155,7.097
+jetson,walkaround,w4,slow,libs/kimath/include/math/util.h:219,SHAPE_LINE_CHAIN::PathLength,10,155,6.452
+jetson,walkaround,w4,slow,pcbnew/router/pns_node.cpp:345,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,8,155,5.161
+jetson,walkaround,w4,slow,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,8,155,5.161
+hubble,shove,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,3166,3328,95.132
+hubble,shove,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,3163,3328,95.042
+hubble,shove,base,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,3159,3328,94.922
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2999,3328,90.114
+hubble,shove,base,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,2970,3328,89.243
+hubble,shove,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,2895,3328,86.989
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1512,3328,45.433
+hubble,shove,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1437,3328,43.179
+hubble,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1435,3328,43.119
+hubble,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1431,3328,42.999
+hubble,shove,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,1409,3328,42.338
+hubble,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1399,3328,42.037
+hubble,shove,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,1377,3328,41.376
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,936,3328,28.125
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,860,3328,25.841
+hubble,shove,base,all,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,842,3328,25.3
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,693,3328,20.823
+hubble,shove,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,679,3328,20.403
+hubble,shove,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,652,3328,19.591
+hubble,shove,base,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,601,3328,18.059
+hubble,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,569,3328,17.097
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,453,3328,13.612
+hubble,shove,base,all,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,453,3328,13.612
+hubble,shove,base,all,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,438,3328,13.161
+hubble,shove,base,all,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,366,3328,10.998
+hubble,shove,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,339,3328,10.186
+hubble,shove,base,all,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,292,3328,8.774
+hubble,shove,base,all,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,280,3328,8.413
+hubble,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,269,3328,8.083
+hubble,shove,base,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,260,3328,7.812
+hubble,shove,base,all,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,234,3328,7.031
+hubble,shove,base,all,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,228,3328,6.851
+hubble,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,216,3328,6.49
+hubble,shove,base,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,213,3328,6.4
+hubble,shove,base,all,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,190,3328,5.709
+hubble,shove,base,all,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,179,3328,5.379
+hubble,shove,base,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,175,3328,5.258
+hubble,shove,base,all,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,146,3328,4.387
+hubble,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:881,SHAPE_LINE_CHAIN::Collide,142,3328,4.267
+hubble,shove,base,all,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,141,3328,4.237
+hubble,shove,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,2557,2704,94.564
+hubble,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,2556,2704,94.527
+hubble,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,2554,2704,94.453
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2507,2704,92.714
+hubble,shove,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,2411,2704,89.164
+hubble,shove,base,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,2410,2704,89.127
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1271,2704,47.004
+hubble,shove,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1107,2704,40.939
+hubble,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1105,2704,40.865
+hubble,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1104,2704,40.828
+hubble,shove,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,1082,2704,40.015
+hubble,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1072,2704,39.645
+hubble,shove,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,1057,2704,39.09
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,809,2704,29.919
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,717,2704,26.516
+hubble,shove,base,slow,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,701,2704,25.925
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,550,2704,20.34
+hubble,shove,base,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,499,2704,18.454
+hubble,shove,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,475,2704,17.567
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,469,2704,17.345
+hubble,shove,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,440,2704,16.272
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,375,2704,13.868
+hubble,shove,base,slow,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,375,2704,13.868
+hubble,shove,base,slow,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,362,2704,13.388
+hubble,shove,base,slow,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,325,2704,12.019
+hubble,shove,base,slow,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,241,2704,8.913
+hubble,shove,base,slow,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,231,2704,8.543
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,221,2704,8.173
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,197,2704,7.286
+hubble,shove,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,186,2704,6.879
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,186,2704,6.879
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,180,2704,6.657
+hubble,shove,base,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,136,2704,5.03
+hubble,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:881,SHAPE_LINE_CHAIN::Collide,121,2704,4.475
+hubble,shove,base,slow,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,116,2704,4.29
+hubble,shove,base,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,106,2704,3.92
+hubble,shove,base,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,105,2704,3.883
+hubble,shove,base,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,105,2704,3.883
+hubble,shove,base,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,105,2704,3.883
+hubble,shove,base,slow,pcbnew/router/pns_utils.cpp:413,PNS::HullIntersection,98,2704,3.624
+hubble,shove,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,647,657,98.478
+hubble,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,645,657,98.174
+hubble,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,645,657,98.174
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,571,657,86.91
+hubble,shove,w4,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,528,657,80.365
+hubble,shove,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,489,657,74.429
+hubble,shove,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,294,657,44.749
+hubble,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,293,657,44.597
+hubble,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",292,657,44.444
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,292,657,44.444
+hubble,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",276,657,42.009
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,254,657,38.661
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,206,657,31.355
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,202,657,30.746
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,178,657,27.093
+hubble,shove,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,173,657,26.332
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,167,657,25.419
+hubble,shove,w4,all,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,158,657,24.049
+hubble,shove,w4,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,153,657,23.288
+hubble,shove,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,138,657,21.005
+hubble,shove,w4,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,129,657,19.635
+hubble,shove,w4,all,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,125,657,19.026
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,116,657,17.656
+hubble,shove,w4,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,102,657,15.525
+hubble,shove,w4,all,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,100,657,15.221
+hubble,shove,w4,all,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,96,657,14.612
+hubble,shove,w4,all,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,96,657,14.612
+hubble,shove,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,91,657,13.851
+hubble,shove,w4,all,pcbnew/router/pns_kicad_iface.cpp:903,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,85,657,12.938
+hubble,shove,w4,all,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,84,657,12.785
+hubble,shove,w4,all,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,84,657,12.785
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:399,PNS::WALKAROUND::singleStep,80,657,12.177
+hubble,shove,w4,all,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,73,657,11.111
+hubble,shove,w4,all,pcbnew/drc/drc_rule_condition.cpp:107,DRC_RULE_CONDITION::EvaluateFor,64,657,9.741
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,59,657,8.98
+hubble,shove,w4,all,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,59,657,8.98
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,52,657,7.915
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,52,657,7.915
+hubble,shove,w4,all,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,47,657,7.154
+hubble,shove,w4,all,pcbnew/router/pns_node.cpp:764,PNS::NODE::CheckColliding,45,657,6.849
+hubble,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,187,188,99.468
+hubble,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,187,188,99.468
+hubble,shove,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,187,188,99.468
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,172,188,91.489
+hubble,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,102,188,54.255
+hubble,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,96,188,51.064
+hubble,shove,w4,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,85,188,45.213
+hubble,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,85,188,45.213
+hubble,shove,w4,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,85,188,45.213
+hubble,shove,w4,slow,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,76,188,40.426
+hubble,shove,w4,slow,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,76,188,40.426
+hubble,shove,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,65,188,34.574
+hubble,shove,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,64,188,34.043
+hubble,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,63,188,33.511
+hubble,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",62,188,32.979
+hubble,shove,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,62,188,32.979
+hubble,shove,w4,slow,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,59,188,31.383
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,59,188,31.383
+hubble,shove,w4,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,58,188,30.851
+hubble,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",54,188,28.723
+hubble,shove,w4,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,47,188,25.0
+hubble,shove,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,46,188,24.468
+hubble,shove,w4,slow,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,46,188,24.468
+hubble,shove,w4,slow,pcbnew/router/pns_kicad_iface.cpp:903,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,46,188,24.468
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:399,PNS::WALKAROUND::singleStep,45,188,23.936
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,44,188,23.404
+hubble,shove,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,43,188,22.872
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,40,188,21.277
+hubble,shove,w4,slow,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,35,188,18.617
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,32,188,17.021
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:510,PNS::WALKAROUND::singleStep,31,188,16.489
+hubble,shove,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,22,188,11.702
+hubble,shove,w4,slow,pcbnew/drc/drc_rule_condition.cpp:107,DRC_RULE_CONDITION::EvaluateFor,20,188,10.638
+hubble,shove,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,18,188,9.574
+hubble,shove,w4,slow,pcbnew/drc/drc_rule_condition.cpp:115,DRC_RULE_CONDITION::EvaluateFor,16,188,8.511
+hubble,shove,w4,slow,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,14,188,7.447
+hubble,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:509,PNS::WALKAROUND::singleStep,13,188,6.915
+hubble,shove,w4,slow,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,12,188,6.383
+hubble,shove,w4,slow,pcbnew/router/pns_line.cpp:395,PNS::LINE::Walkaround,10,188,5.319
+hubble,shove,w4,slow,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,10,188,5.319
+hubble,walkaround,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,4285,4578,93.6
+hubble,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,4282,4578,93.534
+hubble,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,4278,4578,93.447
+hubble,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,4241,4578,92.639
+hubble,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,4133,4578,90.28
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,4130,4578,90.214
+hubble,walkaround,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,2232,4578,48.755
+hubble,walkaround,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,2231,4578,48.733
+hubble,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,2228,4578,48.668
+hubble,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",2227,4578,48.646
+hubble,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",2168,4578,47.357
+hubble,walkaround,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,2134,4578,46.614
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1735,4578,37.899
+hubble,walkaround,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,1176,4578,25.688
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,1141,4578,24.924
+hubble,walkaround,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,1124,4578,24.552
+hubble,walkaround,base,all,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,1111,4578,24.268
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,1024,4578,22.368
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,1024,4578,22.368
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,993,4578,21.691
+hubble,walkaround,base,all,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,978,4578,21.363
+hubble,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,972,4578,21.232
+hubble,walkaround,base,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,769,4578,16.798
+hubble,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,610,4578,13.325
+hubble,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,504,4578,11.009
+hubble,walkaround,base,all,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,426,4578,9.305
+hubble,walkaround,base,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,378,4578,8.257
+hubble,walkaround,base,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,319,4578,6.968
+hubble,walkaround,base,all,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,312,4578,6.815
+hubble,walkaround,base,all,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,302,4578,6.597
+hubble,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,295,4578,6.444
+hubble,walkaround,base,all,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,286,4578,6.247
+hubble,walkaround,base,all,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,285,4578,6.225
+hubble,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,280,4578,6.116
+hubble,walkaround,base,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,268,4578,5.854
+hubble,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,241,4578,5.264
+hubble,walkaround,base,all,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,221,4578,4.827
+hubble,walkaround,base,all,pcbnew/router/pns_node.cpp:571,std::_Function_handler<void ,179,4578,3.91
+hubble,walkaround,base,all,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,174,4578,3.801
+hubble,walkaround,base,all,pcbnew/drc/drc_rule_condition.cpp:107,DRC_RULE_CONDITION::EvaluateFor,154,4578,3.364
+hubble,walkaround,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,3592,3875,92.697
+hubble,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,3591,3875,92.671
+hubble,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,3590,3875,92.645
+hubble,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,3579,3875,92.361
+hubble,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,3538,3875,91.303
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,3535,3875,91.226
+hubble,walkaround,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,1877,3875,48.439
+hubble,walkaround,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1876,3875,48.413
+hubble,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1874,3875,48.361
+hubble,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1873,3875,48.335
+hubble,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1818,3875,46.916
+hubble,walkaround,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,1789,3875,46.168
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1439,3875,37.135
+hubble,walkaround,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,984,3875,25.394
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,978,3875,25.239
+hubble,walkaround,base,slow,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,953,3875,24.594
+hubble,walkaround,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,940,3875,24.258
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,920,3875,23.742
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,920,3875,23.742
+hubble,walkaround,base,slow,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,875,3875,22.581
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,820,3875,21.161
+hubble,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,817,3875,21.084
+hubble,walkaround,base,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,633,3875,16.335
+hubble,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,495,3875,12.774
+hubble,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,378,3875,9.755
+hubble,walkaround,base,slow,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,355,3875,9.161
+hubble,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,287,3875,7.406
+hubble,walkaround,base,slow,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,251,3875,6.477
+hubble,walkaround,base,slow,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,247,3875,6.374
+hubble,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,235,3875,6.065
+hubble,walkaround,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,221,3875,5.703
+hubble,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,220,3875,5.677
+hubble,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,211,3875,5.445
+hubble,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:825,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,209,3875,5.394
+hubble,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,203,3875,5.239
+hubble,walkaround,base,slow,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,192,3875,4.955
+hubble,walkaround,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,181,3875,4.671
+hubble,walkaround,base,slow,pcbnew/router/pns_node.cpp:571,std::_Function_handler<void ,179,3875,4.619
+hubble,walkaround,base,slow,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,137,3875,3.535
+hubble,walkaround,base,slow,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,119,3875,3.071
+hubble,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,711,795,89.434
+hubble,walkaround,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,711,795,89.434
+hubble,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,710,795,89.308
+hubble,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,701,795,88.176
+hubble,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,652,795,82.013
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,651,795,81.887
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,327,795,41.132
+hubble,walkaround,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,327,795,41.132
+hubble,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,327,795,41.132
+hubble,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",325,795,40.881
+hubble,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",317,795,39.874
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,291,795,36.604
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,233,795,29.308
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,224,795,28.176
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,212,795,26.667
+hubble,walkaround,w4,all,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,182,795,22.893
+hubble,walkaround,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,175,795,22.013
+hubble,walkaround,w4,all,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,171,795,21.509
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,163,795,20.503
+hubble,walkaround,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,162,795,20.377
+hubble,walkaround,w4,all,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,142,795,17.862
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,141,795,17.736
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,134,795,16.855
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,134,795,16.855
+hubble,walkaround,w4,all,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,128,795,16.101
+hubble,walkaround,w4,all,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,115,795,14.465
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,113,795,14.214
+hubble,walkaround,w4,all,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,102,795,12.83
+hubble,walkaround,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,91,795,11.447
+hubble,walkaround,w4,all,pcbnew/router/pns_kicad_iface.cpp:903,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,84,795,10.566
+hubble,walkaround,w4,all,pcbnew/drc/drc_rule_condition.cpp:107,DRC_RULE_CONDITION::EvaluateFor,76,795,9.56
+hubble,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:399,PNS::WALKAROUND::singleStep,68,795,8.553
+hubble,walkaround,w4,all,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,64,795,8.05
+hubble,walkaround,w4,all,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,56,795,7.044
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,51,795,6.415
+hubble,walkaround,w4,all,pcbnew/router/pns_line.cpp:395,PNS::LINE::Walkaround,51,795,6.415
+hubble,walkaround,w4,all,pcbnew/drc/drc_rule_condition.cpp:115,DRC_RULE_CONDITION::EvaluateFor,47,795,5.912
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:666,std::_Function_handler<void ,46,795,5.786
+hubble,walkaround,w4,all,pcbnew/router/pns_node.cpp:764,PNS::NODE::CheckColliding,45,795,5.66
+hubble,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:546,PNS::LINE_PLACER::cursorDistMinimum,41,795,5.157
+hubble,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,124,146,84.932
+hubble,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,124,146,84.932
+hubble,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,124,146,84.932
+hubble,walkaround,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,124,146,84.932
+hubble,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,121,146,82.877
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,121,146,82.877
+hubble,walkaround,w4,slow,pcbnew/router/pns_kicad_iface.cpp:1311,PNS_PCBNEW_RULE_RESOLVER::Clearance,60,146,41.096
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,59,146,40.411
+hubble,walkaround,w4,slow,pcbnew/drc/drc_engine.cpp:2073,DRC_ENGINE::EvalRules,54,146,36.986
+hubble,walkaround,w4,slow,pcbnew/router/pns_kicad_iface.cpp:903,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,50,146,34.247
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,47,146,32.192
+hubble,walkaround,w4,slow,pcbnew/drc/drc_engine.cpp:1726,DRC_ENGINE::EvalRules,44,146,30.137
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:399,PNS::WALKAROUND::singleStep,42,146,28.767
+hubble,walkaround,w4,slow,pcbnew/drc/drc_engine.cpp:1969,DRC_ENGINE::EvalRules,42,146,28.767
+hubble,walkaround,w4,slow,pcbnew/drc/drc_engine.cpp:1709,DRC_ENGINE::EvalRules,37,146,25.342
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,36,146,24.658
+hubble,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",33,146,22.603
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,33,146,22.603
+hubble,walkaround,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,33,146,22.603
+hubble,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,33,146,22.603
+hubble,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",33,146,22.603
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,32,146,21.918
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,32,146,21.918
+hubble,walkaround,w4,slow,pcbnew/drc/drc_rule_condition.cpp:107,DRC_RULE_CONDITION::EvaluateFor,28,146,19.178
+hubble,walkaround,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,21,146,14.384
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,21,146,14.384
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,21,146,14.384
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,17,146,11.644
+hubble,walkaround,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,17,146,11.644
+hubble,walkaround,w4,slow,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,15,146,10.274
+hubble,walkaround,w4,slow,pcbnew/drc/drc_rule_condition.cpp:115,DRC_RULE_CONDITION::EvaluateFor,13,146,8.904
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,13,146,8.904
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:659,std::_Function_handler<void ,11,146,7.534
+hubble,walkaround,w4,slow,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,10,146,6.849
+hubble,walkaround,w4,slow,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,10,146,6.849
+hubble,walkaround,w4,slow,pcbnew/router/pns_line.cpp:395,PNS::LINE::Walkaround,8,146,5.479
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:436,PNS::NODE::NearestObstacle,8,146,5.479
+hubble,walkaround,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::nearestObstacleFromSet,8,146,5.479
+hubble,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:424,PNS::WALKAROUND::singleStep,8,146,5.479
+hubble,walkaround,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,8,146,5.479
+miner,shove,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,2668,2694,99.035
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,2662,2694,98.812
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,2661,2694,98.775
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2066,2694,76.689
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,1653,2694,61.359
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,1471,2694,54.603
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1430,2694,53.081
+miner,shove,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1018,2694,37.788
+miner,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,1017,2694,37.751
+miner,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",1006,2694,37.342
+miner,shove,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",995,2694,36.934
+miner,shove,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,971,2694,36.043
+miner,shove,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,874,2694,32.442
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,809,2694,30.03
+miner,shove,base,all,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,775,2694,28.768
+miner,shove,base,all,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,775,2694,28.768
+miner,shove,base,all,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,658,2694,24.425
+miner,shove,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,651,2694,24.165
+miner,shove,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,620,2694,23.014
+miner,shove,base,all,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,597,2694,22.16
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,590,2694,21.901
+miner,shove,base,all,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,553,2694,20.527
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,541,2694,20.082
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,435,2694,16.147
+miner,shove,base,all,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,432,2694,16.036
+miner,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,429,2694,15.924
+miner,shove,base,all,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,413,2694,15.33
+miner,shove,base,all,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,400,2694,14.848
+miner,shove,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,394,2694,14.625
+miner,shove,base,all,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,385,2694,14.291
+miner,shove,base,all,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,384,2694,14.254
+miner,shove,base,all,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,378,2694,14.031
+miner,shove,base,all,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,368,2694,13.66
+miner,shove,base,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,295,2694,10.95
+miner,shove,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,227,2694,8.426
+miner,shove,base,all,pcbnew/router/../drc/drc_rule.h:162,PNS_PCBNEW_RULE_RESOLVER::QueryConstraint,226,2694,8.389
+miner,shove,base,all,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,219,2694,8.129
+miner,shove,base,all,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,213,2694,7.906
+miner,shove,base,all,pcbnew/router/pns_walkaround.cpp:337,PNS::WALKAROUND::singleStep,209,2694,7.758
+miner,shove,base,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,187,2694,6.941
+miner,shove,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,2411,2428,99.3
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,2409,2428,99.217
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,2409,2428,99.217
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,1885,2428,77.636
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,1444,2428,59.473
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,1367,2428,56.301
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,1290,2428,53.13
+miner,shove,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,840,2428,34.596
+miner,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,839,2428,34.555
+miner,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",835,2428,34.39
+miner,shove,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",818,2428,33.69
+miner,shove,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,799,2428,32.908
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,772,2428,31.796
+miner,shove,base,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,766,2428,31.549
+miner,shove,base,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,766,2428,31.549
+miner,shove,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,714,2428,29.407
+miner,shove,base,slow,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,658,2428,27.1
+miner,shove,base,slow,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,597,2428,24.588
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,545,2428,22.446
+miner,shove,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,543,2428,22.364
+miner,shove,base,slow,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,540,2428,22.241
+miner,shove,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,513,2428,21.129
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,511,2428,21.046
+miner,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,413,2428,17.01
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,358,2428,14.745
+miner,shove,base,slow,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,356,2428,14.662
+miner,shove,base,slow,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,354,2428,14.58
+miner,shove,base,slow,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,342,2428,14.086
+miner,shove,base,slow,pcbnew/router/pns_optimizer.cpp:758,PNS::OPTIMIZER::Optimize,341,2428,14.044
+miner,shove,base,slow,pcbnew/router/pns_optimizer.cpp:650,PNS::OPTIMIZER::mergeFull,341,2428,14.044
+miner,shove,base,slow,pcbnew/router/pns_optimizer.cpp:1333,PNS::OPTIMIZER::Optimize,340,2428,14.003
+miner,shove,base,slow,pcbnew/router/pns_optimizer.cpp:512,PNS::OPTIMIZER::mergeStep,336,2428,13.839
+miner,shove,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,325,2428,13.386
+miner,shove,base,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,234,2428,9.638
+miner,shove,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,218,2428,8.979
+miner,shove,base,slow,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,211,2428,8.69
+miner,shove,base,slow,pcbnew/router/pns_walkaround.cpp:337,PNS::WALKAROUND::singleStep,209,2428,8.608
+miner,shove,base,slow,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,205,2428,8.443
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,187,2428,7.702
+miner,shove,base,slow,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,187,2428,7.702
+miner,shove,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,1124,1142,98.424
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,1123,1142,98.336
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,1123,1142,98.336
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,829,1142,72.592
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,646,1142,56.567
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,632,1142,55.342
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,632,1142,55.342
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,512,1142,44.834
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,443,1142,38.792
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,432,1142,37.828
+miner,shove,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,413,1142,36.165
+miner,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,412,1142,36.077
+miner,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",406,1142,35.552
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,402,1142,35.201
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,397,1142,34.764
+miner,shove,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",381,1142,33.363
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,339,1142,29.685
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,328,1142,28.722
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,262,1142,22.942
+miner,shove,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,261,1142,22.855
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,163,1142,14.273
+miner,shove,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,154,1142,13.485
+miner,shove,w4,all,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,152,1142,13.31
+miner,shove,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,151,1142,13.222
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:509,PNS::WALKAROUND::singleStep,134,1142,11.734
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,129,1142,11.296
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,121,1142,10.595
+miner,shove,w4,all,pcbnew/router/pns_walkaround.cpp:510,PNS::WALKAROUND::singleStep,119,1142,10.42
+miner,shove,w4,all,pcbnew/router/pns_line.cpp:365,PNS::LINE::Walkaround,82,1142,7.18
+miner,shove,w4,all,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,81,1142,7.093
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,78,1142,6.83
+miner,shove,w4,all,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,78,1142,6.83
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:378,PNS::NODE::QueryColliding,74,1142,6.48
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:1673,PNS::SHOVE::shoveIteration,72,1142,6.305
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:627,PNS::SHOVE::ShoveObstacleLine,70,1142,6.13
+miner,shove,w4,all,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,65,1142,5.692
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:460,PNS::NODE::NearestObstacleByPriority,65,1142,5.692
+miner,shove,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,64,1142,5.604
+miner,shove,w4,all,pcbnew/router/pns_shove.cpp:419,PNS::SHOVE::shoveLineToHullSet,62,1142,5.429
+miner,shove,w4,all,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,60,1142,5.254
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,742,753,98.539
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1057,PNS::LINE_PLACER::routeStep,742,753,98.539
+miner,shove,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,742,753,98.539
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:982,PNS::LINE_PLACER::rhShoveOnly,611,753,81.142
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:1913,PNS::SHOVE::shoveMainLoop,608,753,80.744
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:2571,PNS::SHOVE::Run,608,753,80.744
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:1851,PNS::SHOVE::shoveIteration,499,753,66.268
+miner,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,497,753,66.003
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:842,PNS::SHOVE::onCollidingSolid,420,753,55.777
+miner,shove,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,289,753,38.38
+miner,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,289,753,38.38
+miner,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",288,753,38.247
+miner,shove,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",270,753,35.857
+miner,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,256,753,33.997
+miner,shove,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,230,753,30.544
+miner,shove,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,226,753,30.013
+miner,shove,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,173,753,22.975
+miner,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,171,753,22.709
+miner,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:509,PNS::WALKAROUND::singleStep,131,753,17.397
+miner,shove,w4,slow,pcbnew/router/pns_walkaround.cpp:510,PNS::WALKAROUND::singleStep,116,753,15.405
+miner,shove,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,112,753,14.874
+miner,shove,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,106,753,14.077
+miner,shove,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,92,753,12.218
+miner,shove,w4,slow,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,91,753,12.085
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,79,753,10.491
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:627,PNS::SHOVE::ShoveObstacleLine,67,753,8.898
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,67,753,8.898
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:1041,PNS::LINE_PLACER::rhShoveOnly,67,753,8.898
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:1673,PNS::SHOVE::shoveIteration,64,753,8.499
+miner,shove,w4,slow,pcbnew/router/pns_line_placer.cpp:947,PNS::LINE_PLACER::rhShoveOnly,63,753,8.367
+miner,shove,w4,slow,pcbnew/router/pns_node.cpp:378,PNS::NODE::QueryColliding,63,753,8.367
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:419,PNS::SHOVE::shoveLineToHullSet,59,753,7.835
+miner,shove,w4,slow,pcbnew/router/pns_node.cpp:460,PNS::NODE::NearestObstacleByPriority,57,753,7.57
+miner,shove,w4,slow,pcbnew/router/pns_line.cpp:365,PNS::LINE::Walkaround,52,753,6.906
+miner,shove,w4,slow,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,51,753,6.773
+miner,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:785,PNS::OPTIMIZER::Optimize,48,753,6.375
+miner,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:1383,PNS::OPTIMIZER::Optimize,48,753,6.375
+miner,shove,w4,slow,pcbnew/router/pns_optimizer.cpp:677,PNS::OPTIMIZER::mergeFull,47,753,6.242
+miner,shove,w4,slow,pcbnew/router/pns_shove.cpp:862,PNS::SHOVE::onCollidingSolid,46,753,6.109
+miner,shove,w4,slow,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,45,753,5.976
+miner,walkaround,base,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,3027,3103,97.551
+miner,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,3024,3103,97.454
+miner,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,3020,3103,97.325
+miner,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,2978,3103,95.972
+miner,walkaround,base,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,2898,3103,93.393
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2896,3103,93.329
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,2120,3103,68.321
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,1200,3103,38.672
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,999,3103,32.195
+miner,walkaround,base,all,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,958,3103,30.873
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,802,3103,25.846
+miner,walkaround,base,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,800,3103,25.782
+miner,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,799,3103,25.749
+miner,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",797,3103,25.685
+miner,walkaround,base,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",768,3103,24.75
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,757,3103,24.396
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,536,3103,17.274
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,373,3103,12.021
+miner,walkaround,base,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,366,3103,11.795
+miner,walkaround,base,all,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,357,3103,11.505
+miner,walkaround,base,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,341,3103,10.989
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,324,3103,10.442
+miner,walkaround,base,all,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,324,3103,10.442
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,322,3103,10.377
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,320,3103,10.313
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2215,SHAPE_LINE_CHAIN::SelfIntersecting,298,3103,9.604
+miner,walkaround,base,all,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,275,3103,8.862
+miner,walkaround,base,all,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,267,3103,8.605
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,263,3103,8.476
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2196,SHAPE_LINE_CHAIN::SelfIntersecting,197,3103,6.349
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,191,3103,6.155
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:2210,SHAPE_LINE_CHAIN::SelfIntersecting,181,3103,5.833
+miner,walkaround,base,all,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,169,3103,5.446
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,166,3103,5.35
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:669,PNS::NODE::CheckColliding,123,3103,3.964
+miner,walkaround,base,all,pcbnew/router/pns_node.cpp:649,PNS::NODE::CheckColliding,123,3103,3.964
+miner,walkaround,base,all,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,117,3103,3.771
+miner,walkaround,base,all,pcbnew/router/pns_utils.cpp:413,PNS::HullIntersection,112,3103,3.609
+miner,walkaround,base,all,pcbnew/router/pns_line.cpp:404,PNS::LINE::Walkaround,107,3103,3.448
+miner,walkaround,base,all,libs/kimath/src/geometry/shape_line_chain.cpp:881,SHAPE_LINE_CHAIN::Collide,106,3103,3.416
+miner,walkaround,base,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,2777,2845,97.61
+miner,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1277,PNS::LINE_PLACER::Move,2776,2845,97.575
+miner,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,2775,2845,97.54
+miner,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,2742,2845,96.38
+miner,walkaround,base,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,2701,2845,94.938
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:467,PNS::WALKAROUND::Route,2699,2845,94.868
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:298,PNS::WALKAROUND::singleStep,2028,2845,71.283
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:320,PNS::WALKAROUND::singleStep,1147,2845,40.316
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:327,PNS::WALKAROUND::singleStep,955,2845,33.568
+miner,walkaround,base,slow,pcbnew/router/pns_line.cpp:355,PNS::LINE::Walkaround,929,2845,32.654
+miner,walkaround,base,slow,pcbnew/router/pns_node.cpp:313,PNS::NODE::QueryColliding,655,2845,23.023
+miner,walkaround,base,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,654,2845,22.988
+miner,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,653,2845,22.953
+miner,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",651,2845,22.882
+miner,walkaround,base,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",627,2845,22.039
+miner,walkaround,base,slow,pcbnew/router/pns_node.cpp:278,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,617,2845,21.687
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2123,SHAPE_LINE_CHAIN_BASE::PointOnEdge,511,2845,17.961
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:195,PNS::WALKAROUND::singleStep,306,2845,10.756
+miner,walkaround,base,slow,pcbnew/router/pns_topology.cpp:1289,PNS::TOPOLOGY::AssembleCluster,294,2845,10.334
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:151,PNS::WALKAROUND::singleStep,291,2845,10.228
+miner,walkaround,base,slow,pcbnew/router/pns_walkaround.cpp:88,PNS::WALKAROUND::nearestObstacle,291,2845,10.228
+miner,walkaround,base,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,288,2845,10.123
+miner,walkaround,base,slow,pcbnew/router/pns_node.cpp:332,PNS::NODE::NearestObstacle,287,2845,10.088
+miner,walkaround,base,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,284,2845,9.982
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2215,SHAPE_LINE_CHAIN::SelfIntersecting,283,2845,9.947
+miner,walkaround,base,slow,pcbnew/router/pns_line.cpp:403,PNS::LINE::Walkaround,263,2845,9.244
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2152,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,254,2845,8.928
+miner,walkaround,base,slow,pcbnew/router/pns_line.cpp:374,PNS::LINE::Walkaround,253,2845,8.893
+miner,walkaround,base,slow,pcbnew/router/pns_node.cpp:164,PNS::NODE::GetClearance,243,2845,8.541
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2196,SHAPE_LINE_CHAIN::SelfIntersecting,195,2845,6.854
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2147,SHAPE_LINE_CHAIN_BASE::EdgeContainingPoint,176,2845,6.186
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2210,SHAPE_LINE_CHAIN::SelfIntersecting,174,2845,6.116
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,147,2845,5.167
+miner,walkaround,base,slow,pcbnew/router/pns_kicad_iface.cpp:1056,PNS_PCBNEW_RULE_RESOLVER::Clearance,110,2845,3.866
+miner,walkaround,base,slow,libs/kimath/include/geometry/shape_line_chain.h:388,SHAPE_LINE_CHAIN::GetSegment,107,2845,3.761
+miner,walkaround,base,slow,pcbnew/router/pns_utils.cpp:413,PNS::HullIntersection,107,2845,3.761
+miner,walkaround,base,slow,pcbnew/router/pns_line.cpp:404,PNS::LINE::Walkaround,99,2845,3.48
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_line_chain.cpp:881,SHAPE_LINE_CHAIN::Collide,97,2845,3.409
+miner,walkaround,base,slow,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,87,2845,3.058
+miner,walkaround,base,slow,pcbnew/router/pns_line.cpp:336,PNS::LINE::Walkaround,78,2845,2.742
+miner,walkaround,w4,all,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,858,918,93.464
+miner,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,855,918,93.137
+miner,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,852,918,92.81
+miner,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,847,918,92.266
+miner,walkaround,w4,all,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,821,918,89.434
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,817,918,88.998
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,525,918,57.19
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,340,918,37.037
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,281,918,30.61
+miner,walkaround,w4,all,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,254,918,27.669
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,214,918,23.312
+miner,walkaround,w4,all,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,212,918,23.094
+miner,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,210,918,22.876
+miner,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",208,918,22.658
+miner,walkaround,w4,all,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",195,918,21.242
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,170,918,18.519
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,156,918,16.993
+miner,walkaround,w4,all,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,152,918,16.558
+miner,walkaround,w4,all,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,90,918,9.804
+miner,walkaround,w4,all,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,90,918,9.804
+miner,walkaround,w4,all,pcbnew/router/pns_line.cpp:365,PNS::LINE::Walkaround,70,918,7.625
+miner,walkaround,w4,all,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,60,918,6.536
+miner,walkaround,w4,all,pcbnew/router/pns_line.cpp:396,PNS::LINE::Walkaround,59,918,6.427
+miner,walkaround,w4,all,libs/kimath/src/geometry/shape_line_chain.cpp:1255,SHAPE_LINE_CHAIN::Split,49,918,5.338
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:424,PNS::WALKAROUND::singleStep,49,918,5.338
+miner,walkaround,w4,all,libs/kimath/src/geometry/shape_line_chain.cpp:2295,SHAPE_LINE_CHAIN::SelfIntersecting,47,918,5.12
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,46,918,5.011
+miner,walkaround,w4,all,pcbnew/router/pns_line.cpp:395,PNS::LINE::Walkaround,44,918,4.793
+miner,walkaround,w4,all,libs/kimath/src/geometry/shape_line_chain.cpp:3131,SHAPE_LINE_CHAIN::Simplify2,42,918,4.575
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,40,918,4.357
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,40,918,4.357
+miner,walkaround,w4,all,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,34,918,3.704
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:744,PNS::NODE::CheckColliding,29,918,3.159
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,28,918,3.05
+miner,walkaround,w4,all,pcbnew/router/pns_walkaround.cpp:450,PNS::WALKAROUND::singleStep,26,918,2.832
+miner,walkaround,w4,all,libs/kimath/src/geometry/shape_collisions.cpp:513,Collide,25,918,2.723
+miner,walkaround,w4,all,pcbnew/router/pns_node.cpp:666,std::_Function_handler<void ,25,918,2.723
+miner,walkaround,w4,all,libs/kimath/include/math/util.h:219,SHAPE_LINE_CHAIN::Find,24,918,2.614
+miner,walkaround,w4,all,libs/kimath/src/geometry/seg.cpp:595,SEG::Contains,21,918,2.288
+miner,walkaround,w4,all,pcbnew/router/pns_kicad_iface.cpp:916,PNS_PCBNEW_RULE_RESOLVER::queryConstraint,21,918,2.288
+miner,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1055,PNS::LINE_PLACER::routeStep,266,273,97.436
+miner,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:1266,PNS::LINE_PLACER::Move,266,273,97.436
+miner,walkaround,w4,slow,pcbnew/router/pns_router.cpp:872,PNS::ROUTER::movePlacing,266,273,97.436
+miner,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:761,PNS::LINE_PLACER::rhWalkOnly,265,273,97.07
+miner,walkaround,w4,slow,pcbnew/router/pns_line_placer.cpp:608,PNS::LINE_PLACER::rhWalkBase,262,273,95.971
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:640,PNS::WALKAROUND::Route,261,273,95.604
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:465,PNS::WALKAROUND::singleStep,197,273,72.161
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:499,PNS::WALKAROUND::singleStep,117,273,42.857
+miner,walkaround,w4,slow,pcbnew/router/pns_line.cpp:312,PNS::LINE::Walkaround,111,273,40.659
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:492,PNS::WALKAROUND::singleStep,108,273,39.56
+miner,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:850,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",37,273,13.553
+miner,walkaround,w4,slow,pcbnew/router/pns_node.cpp:384,PNS::NODE::QueryColliding,37,273,13.553
+miner,walkaround,w4,slow,pcbnew/router/pns_index.h:186,int PNS::INDEX::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,37,273,13.553
+miner,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:225,int SHAPE_INDEX<PNS::ITEM*>::Query<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>,37,273,13.553
+miner,walkaround,w4,slow,pcbnew/router/../../libs/kimath/include/geometry/rtree/dynamic_rtree_cow.h:840,"bool KIRTREE::COW_RTREE<PNS::ITEM*, int, 2, 16>::searchImpl<PNS::NODE::DEFAULT_OBSTACLE_VISITOR>",33,273,12.088
+miner,walkaround,w4,slow,pcbnew/router/pns_utils.cpp:428,PNS::HullIntersection,32,273,11.722
+miner,walkaround,w4,slow,pcbnew/router/pns_node.cpp:349,PNS::NODE::DEFAULT_OBSTACLE_VISITOR::operator,30,273,10.989
+miner,walkaround,w4,slow,pcbnew/router/pns_line.cpp:365,PNS::LINE::Walkaround,28,273,10.256
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:288,PNS::WALKAROUND::singleStep,27,273,9.89
+miner,walkaround,w4,slow,pcbnew/router/pns_topology.cpp:1321,PNS::TOPOLOGY::AssembleCluster,27,273,9.89
+miner,walkaround,w4,slow,pcbnew/router/pns_line.cpp:396,PNS::LINE::Walkaround,20,273,7.326
+miner,walkaround,w4,slow,libs/kimath/src/geometry/shape_line_chain.cpp:1255,SHAPE_LINE_CHAIN::Split,17,273,6.227
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:424,PNS::WALKAROUND::singleStep,15,273,5.495
+miner,walkaround,w4,slow,pcbnew/router/pns_item.cpp:245,PNS::ITEM::collideSimple,15,273,5.495
+miner,walkaround,w4,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2295,SHAPE_LINE_CHAIN::SelfIntersecting,15,273,5.495
+miner,walkaround,w4,slow,pcbnew/router/pns_line.cpp:395,PNS::LINE::Walkaround,13,273,4.762
+miner,walkaround,w4,slow,libs/kimath/src/geometry/shape_line_chain.cpp:3131,SHAPE_LINE_CHAIN::Simplify2,12,273,4.396
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:450,PNS::WALKAROUND::singleStep,11,273,4.029
+miner,walkaround,w4,slow,pcbnew/router/pns_item.cpp:312,PNS::ITEM::collideSimple,10,273,3.663
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:227,PNS::WALKAROUND::singleStep,9,273,3.297
+miner,walkaround,w4,slow,pcbnew/router/pns_walkaround.cpp:89,PNS::WALKAROUND::nearestObstacle,9,273,3.297
+miner,walkaround,w4,slow,libs/kimath/src/geometry/seg.cpp:676,SEG::Distance,7,273,2.564
+miner,walkaround,w4,slow,pcbnew/router/pns_item.cpp:228,PNS::ITEM::collideSimple,7,273,2.564
+miner,walkaround,w4,slow,pcbnew/router/pns_node.cpp:165,PNS::NODE::GetClearance,7,273,2.564
+miner,walkaround,w4,slow,libs/kimath/src/geometry/seg.cpp:595,SEG::Contains,7,273,2.564
+miner,walkaround,w4,slow,libs/kimath/include/math/util.h:219,SHAPE_LINE_CHAIN::Find,6,273,2.198
+miner,walkaround,w4,slow,pcbnew/router/pns_node.cpp:414,PNS::NODE::NearestObstacle,6,273,2.198
+miner,walkaround,w4,slow,pcbnew/router/pns_line.cpp:457,PNS::LINE::Walkaround,5,273,1.832
+miner,walkaround,w4,slow,libs/kimath/src/geometry/shape_collisions.cpp:756,Collide,5,273,1.832
+miner,walkaround,w4,slow,libs/kimath/src/geometry/shape_line_chain.cpp:2309,SHAPE_LINE_CHAIN::SelfIntersecting,5,273,1.832
