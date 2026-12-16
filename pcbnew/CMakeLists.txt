@@ -544,6 +544,14 @@ set( PCBNEW_CLASS_SRCS
     tools/block_drag_validation.cpp
     tools/board_editor_control.cpp
     tools/board_inspection_tool.cpp
+    openems/openems_settings.cpp
+    openems/openems_gpu_backend.cpp
+    openems/openems_board_extractor.cpp
+    openems/openems_csxcad_xml.cpp
+    openems/openems_fdtd_solver.cpp
+    openems/openems_field_canvas.cpp
+    openems/panel_openems_settings.cpp
+    openems/openems_simulator_frame.cpp
     tools/board_reannotate_tool.cpp
     tools/convert_tool.cpp
     tools/diff_phase_skew_tool.cpp

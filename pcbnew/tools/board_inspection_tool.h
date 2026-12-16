@@ -49,6 +49,12 @@ public:
      */
     int ShowBoardStatistics( const TOOL_EVENT& aEvent );
 
+    /**
+     * Launch the openEMS EM simulator window (full board or current selection).
+     */
+    int ShowEmSimulator( const TOOL_EVENT& aEvent );
+    int SimulateSelectedInEmSim( const TOOL_EVENT& aEvent );
+
     /// Highlight net belonging to the item under the cursor.
     int HighlightNet( const TOOL_EVENT& aEvent );
     int HighlightNetChain( const TOOL_EVENT& aEvent );

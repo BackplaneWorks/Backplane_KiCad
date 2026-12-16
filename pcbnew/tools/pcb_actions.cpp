@@ -1045,6 +1045,22 @@ TOOL_ACTION PCB_ACTIONS::runDRC( TOOL_ACTION_ARGS()
         .Tooltip( _( "Show the design rules checker window" ) )
         .Icon( BITMAPS::erc ) );
 
+// openEMS EM Simulator
+//
+TOOL_ACTION PCB_ACTIONS::showEmSimulator( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InspectionTool.showEmSimulator" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "EM Simulator (openEMS)..." ) )
+        .Tooltip( _( "Launch the openEMS electromagnetic FDTD simulator (CPU / GPU accelerated)" ) )
+        .Icon( BITMAPS::simulator ) );
+
+TOOL_ACTION PCB_ACTIONS::simulateSelectedInEmSim( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InspectionTool.simulateSelectedInEmSim" )
+        .Scope( AS_CONTEXT )
+        .FriendlyName( _( "Simulate Selected Items in openEMS..." ) )
+        .Tooltip( _( "Open the EM Simulator scoped to the currently selected PCB items" ) )
+        .Icon( BITMAPS::simulator ) );
+
 // PCB_DESIGN_BLOCK_CONTROL
 TOOL_ACTION PCB_ACTIONS::placeDesignBlock( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveDrawing.placeDesignBlock" )
