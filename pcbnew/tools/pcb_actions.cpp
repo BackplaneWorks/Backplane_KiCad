@@ -1291,6 +1291,18 @@ TOOL_ACTION PCB_ACTIONS::rotateCcw( TOOL_ACTION_ARGS()
         .Flags( AF_NONE )
         .Parameter( 1 ) );
 
+TOOL_ACTION PCB_ACTIONS::rotateInteractive( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveEdit.rotateInteractive" )
+        .Scope( AS_GLOBAL )
+#if defined( __WXMAC__ )
+        .DefaultHotkey( MD_ALT + 'R' )
+#else
+        .DefaultHotkey( MD_CTRL + 'R' )
+#endif
+        .FriendlyName( _( "Rotate Interactively" ) )
+        .Tooltip( _( "Rotate the selection to an arbitrary angle using the mouse" ) )
+        .Icon( BITMAPS::rotate_ccw ) );
+
 TOOL_ACTION PCB_ACTIONS::flip( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveEdit.flip" )
         .Scope( AS_GLOBAL )

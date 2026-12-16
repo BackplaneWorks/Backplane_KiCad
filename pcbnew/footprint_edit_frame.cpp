@@ -2868,6 +2868,8 @@ void FOOTPRINT_EDIT_FRAME::setupUIConditions()
                                                              .HotkeyEnable( editableCond && cond.HasItems() ) );
     mgr->SetConditions( PCB_ACTIONS::rotateCcw,          ENABLE( editableCond && SELECTION_CONDITIONS::NotEmpty )
                                                              .HotkeyEnable( editableCond && cond.HasItems() ) );
+    mgr->SetConditions( PCB_ACTIONS::rotateInteractive,  ENABLE( editableCond && SELECTION_CONDITIONS::NotEmpty )
+                                                             .HotkeyEnable( editableCond && cond.HasItems() ) );
     mgr->SetConditions( PCB_ACTIONS::mirrorH,            ENABLE( editableCond && SELECTION_CONDITIONS::NotEmpty )
                                                              .HotkeyEnable( editableCond && cond.HasItems() ) );
     mgr->SetConditions( PCB_ACTIONS::mirrorV,            ENABLE( editableCond && SELECTION_CONDITIONS::NotEmpty )

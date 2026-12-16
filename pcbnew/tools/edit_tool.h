@@ -36,6 +36,7 @@ class BOARD_COMMIT;
 class BOARD_ITEM;
 class CONNECTIVITY_DATA;
 class PCB_SHAPE;
+class INTERACTIVE_ROTATION;
 class STATUS_TEXT_POPUP;
 
 namespace KIGFX::PREVIEW
@@ -225,6 +226,9 @@ private:
     /// Return the right modification point (e.g. for rotation), depending on the number of
     /// selected items.
     bool updateModificationPoint( PCB_SELECTION& aSelection );
+
+    bool rotateInteractively( const TOOL_EVENT& aEvent, PCB_SELECTION& aSelection,
+                              INTERACTIVE_ROTATION& aRotation );
 
     bool invokeInlineRouter( int aDragMode );
     bool isRouterActive() const;
