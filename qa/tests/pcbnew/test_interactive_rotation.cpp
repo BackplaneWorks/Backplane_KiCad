@@ -312,4 +312,168 @@ BOOST_AUTO_TEST_CASE( NoOpAndUnsafeRotationsNeverStagePartialEdits )
     BOOST_CHECK( rect->GetShape() == SHAPE_T::RECTANGLE );
 }
 
+using RESULT = INTERACTIVE_ROTATION::RESULT;
+
+
+BOOST_AUTO_TEST_CASE( TypedOrientationPreviewsWithoutModifyingThenAppliesOnce )
+{
+    FOOTPRINT* fp = AddFootprint( pivot, 90 );
+    INTERACTIVE_ROTATION rotation( selection, pivot );
+    rotation.Start( Ray( 20 ) );
+    rotation.Update( Ray( 30 ) );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "100" );
+
+    BOOST_CHECK( rotation.Key( '3' ) == RESULT::EDIT );
+    checkAngle( rotation.Orientation(), 3 );
+    rotation.Key( '7' );
+    rotation.Key( '.' );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "37." );
+    checkAngle( rotation.Orientation(), 37 );
+    rotation.Key( '5' );
+    rotation.Update( Ray( 30.01 ) );
+    rotation.Update( Ray( 135 ) );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "37.5" );
+    checkAngle( rotation.Orientation(), 37.5 );
+    checkAngle( rotation.Delta(), -52.5 );
+    checkAngle( fp->GetOrientation(), 90 );
+
+    BOOST_REQUIRE( rotation.Key( WXK_RETURN ) == RESULT::ACCEPT );
+    BOARD_COMMIT commit( &manager, true, false );
+    BOOST_REQUIRE( rotation.Apply( commit ) );
+    checkAngle( fp->GetOrientation(), 37.5 );
+    commit.Revert();
+    checkAngle( fp->GetOrientation(), 90 );
+}
+
+
+BOOST_AUTO_TEST_CASE( PartialNumbersCannotCommitAndEscapeDiscardsPreview )
+{
+    FOOTPRINT* fp = AddFootprint( pivot, -15 );
+    BOARD_COMMIT commit( &manager, true, false );
+
+    for( const std::string& partial : { "-", "+", ".", "-.", "+." } )
+    {
+        INTERACTIVE_ROTATION rotation( selection, pivot );
+        rotation.Start( Ray( 0 ) );
+        rotation.Update( Ray( 40 ) );
+
+        for( char c : partial )
+            rotation.Key( c );
+
+        BOOST_CHECK( rotation.Typing() );
+        BOOST_CHECK( !rotation.CanAccept() );
+        BOOST_CHECK( rotation.Key( WXK_RETURN ) == RESULT::EDIT );
+        BOOST_CHECK( !rotation.Apply( commit ) );
+        checkAngle( rotation.Orientation(), 25 );
+
+        rotation.Key( '5' );
+        BOOST_CHECK( rotation.CanAccept() );
+        const double magnitude = partial.back() == '.' ? 0.5 : 5.0;
+        checkAngle( rotation.Orientation(), partial.front() == '-' ? -magnitude : magnitude );
+        BOOST_CHECK( rotation.Key( WXK_ESCAPE ) == RESULT::CANCEL );
+    }
+
+    BOOST_CHECK( commit.Empty() );
+    checkAngle( fp->GetOrientation(), -15 );
+}
+
+
+BOOST_AUTO_TEST_CASE( BackspaceDeleteAndReplacementRestorePointerTracking )
+{
+    AddFootprint( pivot, 0 );
+    INTERACTIVE_ROTATION rotation( selection, pivot );
+    rotation.Start( Ray( 0 ) );
+    rotation.Key( '-' );
+    rotation.Key( '9' );
+    rotation.Key( '.' );
+    rotation.Key( '.' );
+    rotation.Key( '+' );
+    rotation.Key( '4' );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "-9.4" );
+    rotation.Key( WXK_BACK );
+    checkAngle( rotation.Orientation(), -9 );
+    rotation.Key( WXK_BACK );
+    rotation.Key( WXK_BACK );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "-" );
+    BOOST_CHECK( !rotation.CanAccept() );
+    rotation.Update( Ray( 11.25 ) );
+    rotation.Key( WXK_BACK );
+    BOOST_CHECK( !rotation.Typing() );
+    checkAngle( rotation.Orientation(), 11.25 );
+    rotation.Update( Ray( 30 ) );
+    checkAngle( rotation.Orientation(), 30 );
+
+    rotation.SelectAll();
+    rotation.Key( '1' );
+    rotation.Key( '2' );
+    rotation.Key( '3' );
+    rotation.Key( WXK_LEFT, true );
+    rotation.Key( '4' );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "124" );
+    rotation.Key( WXK_HOME );
+    rotation.Key( WXK_DELETE );
+    checkAngle( rotation.Orientation(), 24 );
+    rotation.Key( WXK_CONTROL_A );
+    rotation.Key( '+' );
+    rotation.Key( '6' );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "+6" );
+    rotation.Key( WXK_DELETE );
+    BOOST_CHECK( !rotation.Typing() );
+    BOOST_CHECK( rotation.Key( WXK_DELETE ) == RESULT::EDIT );
+    checkAngle( rotation.Orientation(), 30 );
+    BOOST_CHECK( rotation.Key( WXK_RETURN ) == RESULT::ACCEPT );
+}
+
+
+BOOST_AUTO_TEST_CASE( NumpadEntryRotatesMultipleItemsAboutOnePivot )
+{
+    FOOTPRINT* a = AddFootprint( pivot + VECTOR2I( 5000000, 0 ), 30 );
+    FOOTPRINT* b = AddFootprint( pivot - VECTOR2I( 5000000, 0 ), -15 );
+    INTERACTIVE_ROTATION rotation( selection, pivot );
+    rotation.Start( pivot );
+    rotation.Key( WXK_NUMPAD_SUBTRACT );
+    rotation.Key( WXK_NUMPAD1 );
+    rotation.Key( WXK_NUMPAD5 );
+    rotation.Key( WXK_NUMPAD_DECIMAL );
+    rotation.Key( WXK_NUMPAD5 );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "-15.5" );
+    checkAngle( rotation.Delta(), -45.5 );
+    BOOST_REQUIRE( rotation.Key( WXK_NUMPAD_ENTER ) == RESULT::ACCEPT );
+
+    BOARD_COMMIT commit( &manager, true, false );
+    BOOST_REQUIRE( rotation.Apply( commit ) );
+    checkAngle( a->GetOrientation(), -15.5 );
+    checkAngle( b->GetOrientation(), -60.5 );
+    BOOST_CHECK_LE( ( VECTOR2D( a->GetPosition() ) - Ray( -45.5 ) ).EuclideanNorm(), 2 );
+    BOOST_CHECK_LE( ( VECTOR2D( b->GetPosition() ) - Ray( 134.5 ) ).EuclideanNorm(), 2 );
+    commit.Revert();
+    checkAngle( a->GetOrientation(), 30 );
+    checkAngle( b->GetOrientation(), -15 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RotationHotkeysSnapFromTypedOrientationAndExitEntry )
+{
+    AddFootprint( pivot, -20 );
+    INTERACTIVE_ROTATION rotation( selection, pivot );
+    rotation.Start( Ray( 0 ) );
+    rotation.Key( '3' );
+    rotation.Key( '7' );
+    BOOST_CHECK( rotation.Key( 'R' ) == RESULT::PASS );
+    rotation.Step( ANGLE_45 );
+    BOOST_CHECK( !rotation.Typing() );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "45" );
+    rotation.Key( '-' );
+    rotation.Key( '1' );
+    BOOST_CHECK( rotation.Key( 'R', true ) == RESULT::PASS );
+    rotation.Step( -ANGLE_45 );
+    checkAngle( rotation.Orientation(), -45 );
+    rotation.Key( '.' );
+    rotation.Step( ANGLE_45 );
+    BOOST_CHECK_EQUAL( rotation.Readout(), "0" );
+    BOOST_CHECK( rotation.Key( WXK_RETURN ) == RESULT::ACCEPT );
+    rotation.Update( Ray( 30 ) );
+    checkAngle( rotation.Orientation(), 10 );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

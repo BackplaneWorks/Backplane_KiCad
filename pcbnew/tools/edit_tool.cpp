@@ -68,7 +68,9 @@
 #include <view/view_controls.h>
 #include <view/view.h>
 #include <preview_items/draw_context.h>
-#include <preview_items/preview_utils.h>
+#include <font/font.h>
+#include <render_settings.h>
+#include <widgets/ui_common.h>
 #include <preview_items/mirror_axis_item.h>
 #include <preview_items/two_point_geom_manager.h>
 #include <gal/graphics_abstraction_layer.h>
@@ -2536,12 +2538,33 @@ void EDIT_TOOL::reSolveConstraintsAfterEdit( const PCB_SELECTION& aSelection )
 
 namespace
 {
-class ROTATION_PREVIEW : public KIGFX::VIEW_ITEM
+class ROTATION_PREVIEW : public KIGFX::VIEW_ITEM, public wxEvtHandler
 {
 public:
-    ROTATION_PREVIEW( const PCB_SELECTION& aSelection, const INTERACTIVE_ROTATION& aRotation ) :
-            m_selection( aSelection ), m_rotation( aRotation )
-    {}
+    ROTATION_PREVIEW( PCB_BASE_EDIT_FRAME& aFrame, const PCB_SELECTION& aSelection,
+                      INTERACTIVE_ROTATION& aRotation ) :
+            m_frame( aFrame ), m_selection( aSelection ), m_rotation( aRotation )
+    {
+        // A fixed radius keeps the field still while the preview rotates.
+        const VECTOR2D corner = aSelection.GetBoundingBox().FarthestPointTo( aRotation.Pivot() );
+        m_radius = ( corner - aRotation.Pivot() ).EuclideanNorm();
+
+        // The dispatcher runs global hotkeys (Delete, layer numbers, etc.) before Wait().
+        // Bind only for the lifetime of this preview. wxEvtHandler disconnects its method
+        // bindings on destruction, including when the manager unwinds the tool on shutdown.
+        wxWindow* canvas = aFrame.GetCanvas();
+
+        for( wxWindow* window : { canvas, static_cast<wxWindow*>( &aFrame ) } )
+        {
+            window->Bind( wxEVT_CHAR_HOOK, &ROTATION_PREVIEW::onKey, this );
+            window->Bind( wxEVT_CHAR, &ROTATION_PREVIEW::onKey, this );
+        }
+
+        canvas->Bind( wxEVT_SIZE, &ROTATION_PREVIEW::cancel, this );
+        canvas->Bind( wxEVT_KILL_FOCUS, &ROTATION_PREVIEW::cancel, this );
+        aFrame.Bind( wxEVT_CLOSE_WINDOW, &ROTATION_PREVIEW::cancel, this );
+        aFrame.Bind( wxEVT_ACTIVATE, &ROTATION_PREVIEW::onActivate, this );
+    }
 
     wxString GetClass() const override { return "ROTATION_PREVIEW"; }
 
@@ -2582,6 +2605,7 @@ public:
             gal->Translate( -pivot );
             m_selection.ViewDraw( aLayer, aView );
             gal->Restore();
+            return;
         }
 
         KIGFX::PREVIEW::DRAW_CONTEXT context( *aView );
@@ -2601,31 +2625,185 @@ public:
         if( !delta.IsZero() )
             gal->DrawArc( pivot, 32 * pixel, -start, -delta );
 
-        gal->ResetTextAttributes();
-        wxArrayString labels;
-        labels.Add( wxString::Format( wxString::FromUTF8( "θ %.2f°" ), m_rotation.Orientation().AsDegrees() ) );
-        labels.Add( wxString::Format( wxString::FromUTF8( "Δθ %+.2f°" ), delta.AsDegrees() ) );
+        drawInput( *aView );
+    }
 
-        // Keep the readout inside the viewport near an edge.
-        VECTOR2D quadrant = pivot - m_cursor;
-        VECTOR2D screen = aView->ToScreen( m_cursor );
-        VECTOR2I size = aView->GetScreenPixelSize();
+    bool HitsInput( const VECTOR2D& aPosition ) const
+    {
+        return m_box.Contains( m_frame.GetCanvas()->GetView()->ToScreen( aPosition ) );
+    }
 
-        if( screen.x < 170 || screen.x > size.x - 170 )
-            quadrant.x = ( screen.x < size.x / 2 ) != gal->IsFlippedX() ? -1 : 1;
-
-        if( screen.y < 80 || screen.y > size.y - 80 )
-            quadrant.y = screen.y < size.y / 2 ? -1 : 1;
-
-        KIGFX::PREVIEW::DrawTextNextToCursor( aView, m_cursor, quadrant, labels,
-                                              aLayer == LAYER_SELECT_OVERLAY );
+    void Update()
+    {
+        m_frame.GetCanvas()->GetView()->Update( this, KIGFX::GEOMETRY );
+        m_frame.SetStatusText( Label() );
+        m_frame.GetCanvas()->Refresh();
     }
 
     VECTOR2D m_cursor;
 
 private:
-    const PCB_SELECTION&        m_selection;
-    const INTERACTIVE_ROTATION& m_rotation;
+    void cancel( wxEvent& aEvent )
+    {
+        aEvent.Skip();
+        m_frame.GetToolManager()->ProcessEvent( TOOL_EVENT( TC_COMMAND, TA_CANCEL_TOOL ) );
+    }
+
+    void onActivate( wxActivateEvent& aEvent )
+    {
+        if( !aEvent.GetActive() )
+            cancel( aEvent );
+        else
+            aEvent.Skip();
+    }
+
+    void onKey( wxKeyEvent& aEvent )
+    {
+        if( KIUI::IsInputControlFocused() )
+        {
+            aEvent.Skip();
+            return;
+        }
+
+        int key = aEvent.GetKeyCode();
+
+        if( aEvent.GetModifiers() == wxMOD_CONTROL && ( key == 'A' || key == WXK_CONTROL_A ) )
+            key = WXK_CONTROL_A;
+        else if( aEvent.GetModifiers() & ~wxMOD_SHIFT )
+        {
+            aEvent.Skip();
+            return;
+        }
+        else if( aEvent.GetEventType() == wxEVT_CHAR_HOOK && aEvent.ShiftDown() && key < 128 )
+        {
+            // Wait for the translated character (e.g. Shift+= on a US keyboard).
+            aEvent.Skip();
+            return;
+        }
+
+        using RESULT = INTERACTIVE_ROTATION::RESULT;
+
+        // Dispatch can resume and finish the coroutine, destroying this preview.
+        switch( m_rotation.Key( key, aEvent.ShiftDown() ) )
+        {
+        case RESULT::PASS:
+            aEvent.Skip();
+            break;
+
+        case RESULT::EDIT:
+            Update();
+            break;
+
+        case RESULT::ACCEPT:
+            m_frame.GetToolManager()->ProcessEvent( ACTIONS::cursorClick.MakeEvent() );
+            break;
+
+        case RESULT::CANCEL:
+            m_frame.GetToolManager()->ProcessEvent( TOOL_EVENT( TC_COMMAND, TA_CANCEL_TOOL ) );
+            break;
+        }
+    }
+
+    void drawInput( KIGFX::VIEW& aView ) const
+    {
+        using KIGFX::COLOR4D;
+
+        KIGFX::GAL* gal = aView.GetGAL();
+        const auto* settings = aView.GetPainter()->GetSettings();
+        const COLOR4D bg = settings->GetBackgroundColor().WithAlpha( 1 );
+        const bool light = bg.GetBrightness() > 0.5;
+        const COLOR4D ink = light ? COLOR4D::BLACK : COLOR4D::WHITE;
+        const COLOR4D accent = light ? COLOR4D( 0.0, 0.35, 0.75, 1 ) : COLOR4D( 0.35, 0.8, 1.0, 1 );
+        const bool editing = m_rotation.Typing();
+        const wxString label = m_rotation.Readout() + wxString::FromUTF8( "°" );
+
+        // Lay out in screen pixels. Only convert to world coordinates at the GAL boundary,
+        // so the same box works at any zoom and in a flipped board view.
+        const VECTOR2D size = aView.GetScreenPixelSize();
+        const double pixel = aView.ToWorld( 1.0 ); // ToScreen(length) is signed in a flipped view.
+        const double scale = std::min( { 1.0, ( size.x - 4 ) / std::max( 88.0, 20 + 12.0 * label.size() ),
+                                        ( size.y - 4 ) / 28 } );
+
+        if( scale <= 0 )
+            return;
+
+        TEXT_ATTRIBUTES attrs;
+        attrs.m_Mirrored = gal->IsFlippedX();
+        attrs.m_Size = VECTOR2I( aView.ToWorld( 10 * scale ), aView.ToWorld( 12 * scale ) );
+        attrs.m_StrokeWidth = aView.ToWorld( 1.55 * scale );
+        KIFONT::FONT* font = KIFONT::FONT::GetFont();
+
+        auto width = [&]( const wxString& aText )
+        {
+            const VECTOR2I extents = font->StringBoundaryLimits( aText, attrs.m_Size, 0, false, false,
+                                                                  KIFONT::METRICS::Default() );
+            return extents.x / pixel;
+        };
+
+        const double textWidth = width( label );
+        const VECTOR2D boxSize( std::max( 88 * scale, textWidth + 20 * scale ), 28 * scale );
+        const VECTOR2D pivot = aView.ToScreen( m_rotation.Pivot() );
+        const double offset = std::clamp( m_radius / pixel / std::sqrt( 2.0 ) + 8, 32.0, 144.0 );
+
+        auto place = [offset]( double aPivot, double aExtent, double aViewport )
+        {
+            const double limit = std::max( 2.0, aViewport - aExtent - 2 );
+            double start = aPivot + offset;
+
+            if( start > limit && aPivot > aViewport / 2 )
+                start = aPivot - offset - aExtent;
+
+            return std::clamp( std::round( start ), 2.0, limit );
+        };
+
+        const VECTOR2D pos( place( pivot.x, boxSize.x, size.x ), place( pivot.y, boxSize.y, size.y ) );
+        m_box = BOX2D( pos, boxSize );
+
+        gal->AdvanceDepth();
+        gal->SetIsFill( true );
+        gal->SetIsStroke( true );
+        gal->SetLineWidth( aView.ToWorld( 1.0 ) );
+        gal->SetFillColor( bg.Mix( editing ? accent : ink, editing ? 0.88 : 0.94 ) );
+        gal->SetStrokeColor( editing ? accent : bg.Mix( ink, 0.45 ) );
+        gal->DrawRectangle( aView.ToWorld( pos ), aView.ToWorld( m_box.GetEnd() ) );
+
+        if( editing )
+        {
+            auto cursorX = [&]( size_t aIndex )
+            {
+                return m_box.Centre().x - textWidth / 2 + width( label.Left( aIndex ) );
+            };
+
+            const double x = cursorX( m_rotation.Caret() );
+            const double y = m_box.Centre().y;
+            const double h = 9 * scale;
+            gal->AdvanceDepth();
+
+            if( m_rotation.Caret() != m_rotation.Anchor() )
+            {
+                gal->SetIsStroke( false );
+                gal->SetFillColor( bg.Mix( accent, 0.55 ) );
+                gal->DrawRectangle( aView.ToWorld( { cursorX( m_rotation.Anchor() ), y - h } ),
+                                    aView.ToWorld( { x, y + h } ) );
+            }
+            else
+            {
+                gal->DrawLine( aView.ToWorld( { x, y - h } ), aView.ToWorld( { x, y + h } ) );
+            }
+        }
+
+        gal->AdvanceDepth();
+        gal->SetIsFill( false );
+        gal->SetIsStroke( true );
+        gal->SetStrokeColor( ink );
+        font->Draw( gal, label, aView.ToWorld( m_box.Centre() ), attrs, KIFONT::METRICS::Default() );
+    }
+
+    PCB_BASE_EDIT_FRAME&  m_frame;
+    const PCB_SELECTION&  m_selection;
+    INTERACTIVE_ROTATION& m_rotation;
+    double                m_radius;
+    mutable BOX2D         m_box;
 };
 } // namespace
 
@@ -2636,7 +2814,8 @@ bool EDIT_TOOL::rotateInteractively( const TOOL_EVENT& aEvent, PCB_SELECTION& aS
     SCOPED_TOOL_PUSHER    pusher( frame(), aEvent );
     KIGFX::VIEW*          view = getView();
     KIGFX::VIEW_CONTROLS* controls = getViewControls();
-    ROTATION_PREVIEW      preview( aSelection, aRotation );
+    ROTATION_PREVIEW      preview( *frame(), aSelection, aRotation );
+    bool                  inputClick = false;
     bool                  accepted = false;
 
     m_toolMgr->ProcessEvent( EVENTS::InhibitSelectionEditing );
@@ -2674,22 +2853,44 @@ bool EDIT_TOOL::rotateInteractively( const TOOL_EVENT& aEvent, PCB_SELECTION& aS
             evt->SetPassEvent();
             break;
         }
-        else if( evt->IsClick( BUT_LEFT ) || evt->IsMouseUp( BUT_LEFT )
-                 || evt->IsAction( &ACTIONS::cursorClick ) )
+        else if( evt->IsAction( &PCB_ACTIONS::rotateInteractive ) )
         {
-            // Keep a keyboard snap when clicking without further motion.
-            if( evt->IsMouseUp( BUT_LEFT ) && evt->Position() != preview.m_cursor )
-                aRotation.Update( evt->Position() );
-
-            accepted = true;
-            break;
+            continue; // Do not nest a second rotation on key repeat.
         }
         else if( evt->IsMouseDown( BUT_LEFT ) )
         {
+            inputClick = preview.HitsInput( evt->Position() );
             controls->CaptureCursor( true );
+        }
+        else if( evt->IsClick( BUT_LEFT ) || evt->IsMouseUp( BUT_LEFT )
+                 || evt->IsAction( &ACTIONS::cursorClick ) )
+        {
+            controls->CaptureCursor( false );
+
+            if( !evt->IsAction( &ACTIONS::cursorClick )
+                && ( inputClick || preview.HitsInput( evt->Position() ) ) )
+            {
+                inputClick = false;
+                aRotation.SelectAll();
+            }
+            else if( aRotation.CanAccept() )
+            {
+                // Keep a keyboard snap when clicking without further motion.
+                if( evt->IsMouseUp( BUT_LEFT ) && evt->Position() != preview.m_cursor )
+                    aRotation.Update( evt->Position() );
+
+                accepted = true;
+                break;
+            }
         }
         else if( evt->IsMotion() || evt->IsDrag( BUT_LEFT ) )
         {
+            const bool overInput = preview.HitsInput( evt->Position() );
+            controls->ShowCursor( !overInput );
+
+            if( inputClick || overInput )
+                continue;
+
             preview.m_cursor = evt->Position();
             aRotation.Update( preview.m_cursor );
         }
@@ -2708,11 +2909,11 @@ bool EDIT_TOOL::rotateInteractively( const TOOL_EVENT& aEvent, PCB_SELECTION& aS
             continue;
         }
 
-        view->Update( &preview, KIGFX::GEOMETRY );
-        frame()->SetStatusText( preview.Label() );
+        preview.Update();
     }
 
     controls->CaptureCursor( false );
+    controls->ShowCursor( true );
     view->Remove( &preview );
     view->SetVisible( &aSelection, wasVisible );
     frame()->SetStatusText( wxEmptyString );

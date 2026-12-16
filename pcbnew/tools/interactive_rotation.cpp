@@ -167,7 +167,10 @@ void INTERACTIVE_ROTATION::Start( const VECTOR2D& aCursor )
 void INTERACTIVE_ROTATION::Update( const VECTOR2D& aCursor )
 {
     if( aCursor != VECTOR2D( m_pivot ) )
-        m_delta = ( direction( m_pivot, aCursor ) - m_referenceRay ).Normalize180();
+        m_mouseDelta = ( direction( m_pivot, aCursor ) - m_referenceRay ).Normalize180();
+
+    if( !Typing() )
+        m_delta = m_mouseDelta;
 }
 
 
@@ -175,6 +178,10 @@ void INTERACTIVE_ROTATION::Step( EDA_ANGLE aSignedStep )
 {
     if( aSignedStep.IsZero() )
         return;
+
+    m_text.clear();
+    m_caret = m_anchor = 0;
+    m_valid = true;
 
     // In units of the signed step, both directions advance to the next integer.
     // Allow for round-off when a previously snapped angle is read back.
@@ -188,9 +195,143 @@ void INTERACTIVE_ROTATION::Step( EDA_ANGLE aSignedStep )
 }
 
 
+wxString INTERACTIVE_ROTATION::Readout() const
+{
+    if( Typing() )
+        return m_text;
+
+    const double degrees = std::round( Orientation().AsDegrees() * 100 ) / 100;
+    wxString     value = wxString::FromCDouble( degrees == 0 ? 0 : degrees, 2 );
+
+    while( value.EndsWith( "0" ) )
+        value.RemoveLast();
+
+    if( value.EndsWith( "." ) )
+        value.RemoveLast();
+
+    return value;
+}
+
+
+void INTERACTIVE_ROTATION::SelectAll()
+{
+    // Selecting the readout must not round the actual preview.
+    m_text = Readout();
+    m_anchor = 0;
+    m_caret = m_text.size();
+}
+
+
+INTERACTIVE_ROTATION::RESULT INTERACTIVE_ROTATION::Key( int aKey, bool aShift )
+{
+    if( aKey >= WXK_NUMPAD0 && aKey <= WXK_NUMPAD9 )
+        aKey = '0' + aKey - WXK_NUMPAD0;
+
+    size_t first = std::min( m_anchor, m_caret );
+    size_t last = std::max( m_anchor, m_caret );
+
+    switch( aKey )
+    {
+    case WXK_ESCAPE:
+        return RESULT::CANCEL;
+
+    case WXK_RETURN:
+    case WXK_NUMPAD_ENTER:
+        return CanAccept() ? RESULT::ACCEPT : RESULT::EDIT;
+
+    case WXK_CONTROL_A:
+        SelectAll();
+        return RESULT::EDIT;
+
+    case WXK_HOME:
+    case WXK_END:
+    case WXK_LEFT:
+    case WXK_RIGHT:
+        if( !Typing() )
+            return RESULT::PASS;
+
+        if( aKey == WXK_HOME )
+            m_caret = 0;
+        else if( aKey == WXK_END )
+            m_caret = m_text.size();
+        else if( !aShift && first != last )
+            m_caret = aKey == WXK_LEFT ? first : last;
+        else if( aKey == WXK_LEFT && m_caret > 0 )
+            --m_caret;
+        else if( aKey == WXK_RIGHT && m_caret < m_text.size() )
+            ++m_caret;
+
+        if( !aShift )
+            m_anchor = m_caret;
+
+        return RESULT::EDIT;
+
+    case WXK_ADD:
+    case WXK_NUMPAD_ADD: aKey = '+'; break;
+    case WXK_SUBTRACT:
+    case WXK_NUMPAD_SUBTRACT: aKey = '-'; break;
+    case ',':
+    case WXK_DECIMAL:
+    case WXK_NUMPAD_SEPARATOR:
+    case WXK_NUMPAD_DECIMAL: aKey = '.'; break;
+    case WXK_NUMPAD_DELETE: aKey = WXK_DELETE; break;
+    default: break;
+    }
+
+    wxString replacement;
+
+    if( aKey == WXK_BACK || aKey == WXK_DELETE )
+    {
+        if( !Typing() )
+            return RESULT::EDIT; // Never delete board items during entry.
+
+        if( first == last )
+        {
+            if( aKey == WXK_BACK && first > 0 )
+                --first;
+            else if( aKey == WXK_DELETE && last < m_text.size() )
+                ++last;
+            else if( aKey == WXK_DELETE )
+                first = 0; // Delete at the end clears the field.
+            else
+                return RESULT::EDIT;
+        }
+    }
+    else if( ( aKey >= '0' && aKey <= '9' ) || aKey == '.' || aKey == '+' || aKey == '-' )
+    {
+        replacement += static_cast<char>( aKey );
+    }
+    else
+    {
+        return RESULT::PASS;
+    }
+
+    wxString next = m_text.Left( first ) + replacement + m_text.Mid( last );
+
+    // Keep the field compact and reject misplaced signs or a second decimal.
+    if( next.size() > 16 || next.find_first_of( "+-", 1 ) != wxString::npos
+        || next.Freq( '.' ) > 1 )
+    {
+        return RESULT::EDIT;
+    }
+
+    m_text = next;
+    m_caret = m_anchor = first + replacement.size();
+    double degrees = 0;
+    m_valid = !Typing() || m_text.ToCDouble( &degrees );
+
+    if( !Typing() )
+        m_delta = m_mouseDelta;
+    else if( m_valid )
+        m_delta = ( EDA_ANGLE( degrees, DEGREES_T ).Normalize180() - m_initial ).Normalize180();
+
+    return RESULT::EDIT;
+}
+
+
 bool INTERACTIVE_ROTATION::Apply( BOARD_COMMIT& aCommit, unsigned aPadding ) const
 {
-    if( m_delta.IsZero() || m_selection.Empty() )
+    if( !CanAccept() || m_delta.IsZero() || m_selection.Empty() )
         return false;
 
     // Check every corner in double precision before modifying any member. At
