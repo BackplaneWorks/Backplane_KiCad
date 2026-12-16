@@ -25,7 +25,9 @@
 #include <footprint.h>
 #include <netinfo.h>
 #include <pad.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_track.h>
+#include <pcbnew_utils/board_test_utils.h>
 #include <zone.h>
 
 #include <openems/openems_board_extractor.h>
@@ -360,17 +362,21 @@ BOOST_AUTO_TEST_CASE( RealCpuAndGpuFdtdExecutionAndNumericalAgreement )
     BOOST_CHECK_LT( maxCpuDiffS11, 1e-3 );
     BOOST_CHECK_LT( maxCpuDiffS21, 1e-3 );
 
-    // Physics verification on 50-ohm microstrip: passive & transmitting
+    // Physics verification on 50-ohm microstrip: passive, transmitting, and reciprocal
     double maxS21Db = *std::max_element( cpu1.s21Db.begin(), cpu1.s21Db.end() );
     double minS11Db = *std::min_element( cpu1.s11Db.begin(), cpu1.s11Db.end() );
     BOOST_CHECK_GT( maxS21Db, -6.0 );
     BOOST_CHECK_LT( minS11Db, -8.0 );
+    BOOST_CHECK_LT( cpu1.reciprocityMaxErr, 0.05 );
 
     for( size_t i = 0; i < cpu1.sMatrix.size(); ++i )
     {
         double p11 = std::norm( cpu1.sMatrix[i][0] );
+        double p12 = std::norm( cpu1.sMatrix[i][1] );
         double p21 = std::norm( cpu1.sMatrix[i][2] );
-        BOOST_CHECK_LE( p11 + p21, 1.15 );
+        double p22 = std::norm( cpu1.sMatrix[i][3] );
+        BOOST_CHECK_LE( p11 + p21, 1.05 );
+        BOOST_CHECK_LE( p12 + p22, 1.05 );
     }
 
     // Export Touchstone .s2p and verify
@@ -408,8 +414,8 @@ BOOST_AUTO_TEST_CASE( RealCpuAndGpuFdtdExecutionAndNumericalAgreement )
         {
             maxGpuDiffS11Db = std::max( maxGpuDiffS11Db, std::abs( cpu1.s11Db[i] - gpuRes.s11Db[i] ) );
             maxGpuDiffS21Db = std::max( maxGpuDiffS21Db, std::abs( cpu1.s21Db[i] - gpuRes.s21Db[i] ) );
-            maxComplexDiff  = std::max( maxComplexDiff, std::abs( cpu1.sMatrix[i][0] - gpuRes.sMatrix[i][0] ) );
-            maxComplexDiff  = std::max( maxComplexDiff, std::abs( cpu1.sMatrix[i][2] - gpuRes.sMatrix[i][2] ) );
+            for( int k = 0; k < 4; ++k )
+                maxComplexDiff = std::max( maxComplexDiff, std::abs( cpu1.sMatrix[i][k] - gpuRes.sMatrix[i][k] ) );
         }
 
         std::cout << "[openEMS QA] GPU (" << gpuRes.executedDeviceName << "): "
@@ -417,11 +423,13 @@ BOOST_AUTO_TEST_CASE( RealCpuAndGpuFdtdExecutionAndNumericalAgreement )
                   << ( cpu1.elapsedMs / std::max( 0.01, gpuRes.elapsedMs ) ) << "x vs CPU-1T)\n"
                   << "[openEMS QA] CPU vs GPU max |dS11|=" << maxGpuDiffS11Db
                   << " dB, max |dS21|=" << maxGpuDiffS21Db
-                  << " dB, max |dS_complex|=" << maxComplexDiff << "\n";
+                  << " dB, max |dS_complex(4x)|=" << maxComplexDiff
+                  << ", reciprocity |S12-S21|=" << gpuRes.reciprocityMaxErr << "\n";
 
-    BOOST_CHECK_LT( maxGpuDiffS11Db, 0.05 );
+        BOOST_CHECK_LT( maxGpuDiffS11Db, 0.05 );
         BOOST_CHECK_LT( maxGpuDiffS21Db, 0.05 );
         BOOST_CHECK_LT( maxComplexDiff, 1e-3 );
+        BOOST_CHECK_LT( gpuRes.reciprocityMaxErr, 0.05 );
 
         // High-resolution FINE mesh RTX 5080 benchmark (demonstrating large-grid GPU scaling)
         OPENEMS::GLOBAL_SETTINGS fineCfg = cfg;
@@ -446,10 +454,11 @@ BOOST_AUTO_TEST_CASE( RealCpuAndGpuFdtdExecutionAndNumericalAgreement )
         double fineMaxComplexDiff = 0.0;
         for( size_t i = 0; i < fineCpu.sMatrix.size(); ++i )
         {
-            fineMaxComplexDiff = std::max( fineMaxComplexDiff, std::abs( fineCpu.sMatrix[i][0] - fineGpu.sMatrix[i][0] ) );
-            fineMaxComplexDiff = std::max( fineMaxComplexDiff, std::abs( fineCpu.sMatrix[i][2] - fineGpu.sMatrix[i][2] ) );
+            for( int k = 0; k < 4; ++k )
+                fineMaxComplexDiff = std::max( fineMaxComplexDiff, std::abs( fineCpu.sMatrix[i][k] - fineGpu.sMatrix[i][k] ) );
         }
         BOOST_CHECK_LT( fineMaxComplexDiff, 1e-3 );
+        BOOST_CHECK_LT( fineGpu.reciprocityMaxErr, 0.05 );
 
         std::cout << "[openEMS QA FINE] Mesh: " << fineGpu.nx << "x" << fineGpu.ny << "x" << fineGpu.nz
                   << " (" << fineGpu.totalCells << " cells, " << fineGpu.stepsExecuted << " steps)\n"
@@ -458,8 +467,198 @@ BOOST_AUTO_TEST_CASE( RealCpuAndGpuFdtdExecutionAndNumericalAgreement )
                   << "[openEMS QA FINE] GPU (" << fineGpu.executedDeviceName << "): "
                   << fineGpu.elapsedMs << " ms (" << fineGpu.mSamplesPerSec << " MSamples/s, "
                   << ( fineCpu.elapsedMs / std::max( 0.01, fineGpu.elapsedMs ) ) << "x vs CPU-4T)\n"
-                  << "[openEMS QA FINE] CPU vs GPU max |dS_complex|=" << fineMaxComplexDiff << "\n";
+                  << "[openEMS QA FINE] CPU vs GPU max |dS_complex(4x)|=" << fineMaxComplexDiff
+                  << ", reciprocity |S12-S21|=" << fineGpu.reciprocityMaxErr << "\n";
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( RealKiCadRepoBoardIssue6260 )
+{
+    PCB_IO_KICAD_SEXPR     io;
+    std::string            boardPath = KI_TEST::GetPcbnewTestDataDir() + "issue6260.kicad_pcb";
+    std::unique_ptr<BOARD> board( io.LoadBoard( boardPath, nullptr ) );
+    BOOST_REQUIRE_MESSAGE( board != nullptr, "Failed to load repo board: " + boardPath );
+
+    // Find a representative signal track (>= 4 mm) on the real KiCad board
+    const PCB_TRACK* chosenTrack = nullptr;
+    double           bestLenMm   = 0.0;
+
+    for( const PCB_TRACK* t : board->Tracks() )
+    {
+        if( !t || t->Type() != PCB_TRACE_T )
+            continue;
+
+        std::string net = t->GetNetname().ToStdString();
+        if( net.find( "GND" ) != std::string::npos || net.find( "gnd" ) != std::string::npos )
+            continue;
+
+        double lenMm = pcbIUScale.IUTomm( t->GetLength() );
+        if( lenMm >= 4.0 && lenMm <= 35.0 && lenMm > bestLenMm )
+        {
+            bestLenMm   = lenMm;
+            chosenTrack = t;
+        }
+    }
+
+    BOOST_REQUIRE_MESSAGE( chosenTrack != nullptr, "No suitable signal track found in issue6260.kicad_pcb" );
+
+    OPENEMS::GLOBAL_SETTINGS cfg;
+    cfg.fStartGHz        = 0.5;
+    cfg.fStopGHz         = 5.0;
+    cfg.freqPoints       = 46;
+    cfg.meshDensity      = static_cast<int>( OPENEMS::MESH_DENSITY::COARSE );
+    cfg.gradedMeshRatio  = 1.45;
+    cfg.airboxPaddingMm  = 2.0;
+    cfg.boundaryType     = static_cast<int>( OPENEMS::BOUNDARY_TYPE::PML_8 );
+    cfg.endCriteriaDb    = -35.0;
+    cfg.maxTimesteps     = 1400;
+    cfg.gpuAutoFallback  = false;
+
+    OPENEMS::PROJECT_SETUP setup;
+    setup.scope = OPENEMS::SIM_SCOPE::SELECTED_ITEMS;
+
+    OPENEMS::BOARD_EM_MODEL model;
+    std::string             err;
+    BOOST_REQUIRE_MESSAGE( OPENEMS::ExtractBoardEmModel( board.get(), setup, cfg, { chosenTrack }, model, &err ),
+                           err );
+    BOOST_CHECK_GE( model.stackup.size(), 3u );
+    BOOST_CHECK_EQUAL( model.segments.size(), 1u );
+    BOOST_REQUIRE_EQUAL( model.ports.size(), 2u );
+
+    std::string xml = OPENEMS::GenerateCsxCadXml( model, cfg );
+    BOOST_CHECK( xml.find( "<openEMS>" ) != std::string::npos );
+    BOOST_CHECK( xml.find( "<RectilinearGrid DeltaUnit=\"0.001\"" ) != std::string::npos );
+
+    cfg.backend    = static_cast<int>( OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+    cfg.cpuThreads = 4;
+    OPENEMS::SIMULATION_RESULT cpuRes = OPENEMS::RunFdtdSimulation( model, cfg );
+    BOOST_REQUIRE_MESSAGE( cpuRes.success, cpuRes.errorMessage );
+    BOOST_CHECK_LT( cpuRes.reciprocityMaxErr, 0.05 );
+
+    for( size_t i = 0; i < cpuRes.sMatrix.size(); ++i )
+    {
+        BOOST_CHECK_LE( std::norm( cpuRes.sMatrix[i][0] ) + std::norm( cpuRes.sMatrix[i][2] ), 1.05 );
+        BOOST_CHECK_LE( std::norm( cpuRes.sMatrix[i][1] ) + std::norm( cpuRes.sMatrix[i][3] ), 1.05 );
+    }
+
+    auto gpuDevs = OPENEMS::EnumerateGpuDevices();
+    if( !gpuDevs.empty() )
+    {
+        cfg.backend        = static_cast<int>( OPENEMS::COMPUTE_BACKEND::GPU_OPENCL );
+        cfg.gpuDeviceIndex = 0;
+        OPENEMS::SIMULATION_RESULT gpuRes = OPENEMS::RunFdtdSimulation( model, cfg );
+        BOOST_REQUIRE_MESSAGE( gpuRes.success, gpuRes.errorMessage );
+        BOOST_CHECK( !gpuRes.usedFallback );
+        BOOST_CHECK_LT( gpuRes.reciprocityMaxErr, 0.05 );
+
+        double maxComplexDiff = 0.0;
+        for( size_t i = 0; i < cpuRes.sMatrix.size(); ++i )
+        {
+            for( int k = 0; k < 4; ++k )
+                maxComplexDiff = std::max( maxComplexDiff, std::abs( cpuRes.sMatrix[i][k] - gpuRes.sMatrix[i][k] ) );
+        }
+
+        std::cout << "[openEMS QA issue6260] Track net=" << model.segments[0].netName
+                  << " len=" << bestLenMm << " mm, mesh=" << gpuRes.nx << "x" << gpuRes.ny << "x" << gpuRes.nz
+                  << " (" << gpuRes.totalCells << " cells)\n"
+                  << "[openEMS QA issue6260] CPU-4T: " << cpuRes.elapsedMs << " ms ("
+                  << cpuRes.mSamplesPerSec << " MSamples/s) | GPU: " << gpuRes.elapsedMs << " ms ("
+                  << gpuRes.mSamplesPerSec << " MSamples/s, "
+                  << ( cpuRes.elapsedMs / std::max( 0.01, gpuRes.elapsedMs ) ) << "x)\n"
+                  << "[openEMS QA issue6260] max |dS_complex(4x)|=" << maxComplexDiff
+                  << ", reciprocity=" << gpuRes.reciprocityMaxErr << "\n";
+
+        BOOST_CHECK_LT( maxComplexDiff, 1e-3 );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( BoundaryConditionsAndGpuFallback )
+{
+    PCB_TRACK* mainTrack = nullptr;
+    auto       board     = CreateCanonicalMicrostripBoard( &mainTrack );
+
+    OPENEMS::PROJECT_SETUP setup;
+    setup.scope = OPENEMS::SIM_SCOPE::SELECTED_ITEMS;
+
+    OPENEMS::GLOBAL_SETTINGS baseCfg;
+    baseCfg.backend         = static_cast<int>( OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+    baseCfg.cpuThreads      = 4;
+    baseCfg.fStartGHz       = 0.5;
+    baseCfg.fStopGHz        = 5.0;
+    baseCfg.freqPoints      = 21;
+    baseCfg.meshDensity     = static_cast<int>( OPENEMS::MESH_DENSITY::COARSE );
+    baseCfg.gradedMeshRatio = 1.45;
+    baseCfg.airboxPaddingMm = 2.5;
+    baseCfg.endCriteriaDb   = -80.0; // Run fixed step budget past pulse peak so energy decay comparison is direct
+    baseCfg.maxTimesteps    = 1600;
+
+    auto runWithBc = [&]( OPENEMS::BOUNDARY_TYPE aBc, OPENEMS::COMPUTE_BACKEND aBackend )
+    {
+        OPENEMS::GLOBAL_SETTINGS c = baseCfg;
+        c.boundaryType             = static_cast<int>( aBc );
+        c.backend                  = static_cast<int>( aBackend );
+        c.gpuAutoFallback          = false;
+        OPENEMS::BOARD_EM_MODEL m;
+        BOOST_REQUIRE( OPENEMS::ExtractBoardEmModel( board.get(), setup, c, { mainTrack }, m ) );
+        return OPENEMS::RunFdtdSimulation( m, c );
+    };
+
+    OPENEMS::SIMULATION_RESULT pmlCpu = runWithBc( OPENEMS::BOUNDARY_TYPE::PML_8, OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+    OPENEMS::SIMULATION_RESULT murCpu = runWithBc( OPENEMS::BOUNDARY_TYPE::MUR, OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+    OPENEMS::SIMULATION_RESULT pecCpu = runWithBc( OPENEMS::BOUNDARY_TYPE::PEC, OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+    OPENEMS::SIMULATION_RESULT pmcCpu = runWithBc( OPENEMS::BOUNDARY_TYPE::PMC, OPENEMS::COMPUTE_BACKEND::CPU_MULTI );
+
+    BOOST_REQUIRE_MESSAGE( pmlCpu.success, pmlCpu.errorMessage );
+    BOOST_REQUIRE_MESSAGE( murCpu.success, murCpu.errorMessage );
+    BOOST_REQUIRE_MESSAGE( pecCpu.success, pecCpu.errorMessage );
+    BOOST_REQUIRE_MESSAGE( pmcCpu.success, pmcCpu.errorMessage );
+
+    // Lossless PEC cavity traps more energy after fixed steps than absorbing PML_8 / MUR boundaries
+    BOOST_CHECK_GT( pecCpu.finalEnergyDb, pmlCpu.finalEnergyDb );
+    BOOST_CHECK_GT( pecCpu.finalEnergyDb, murCpu.finalEnergyDb );
+
+    // Verify GPU Mur ABC matches CPU Mur ABC algebraically
+    auto gpuDevs = OPENEMS::EnumerateGpuDevices();
+    if( !gpuDevs.empty() )
+    {
+        OPENEMS::SIMULATION_RESULT murGpu = runWithBc( OPENEMS::BOUNDARY_TYPE::MUR, OPENEMS::COMPUTE_BACKEND::GPU_OPENCL );
+        BOOST_REQUIRE_MESSAGE( murGpu.success, murGpu.errorMessage );
+        BOOST_CHECK( !murGpu.usedFallback );
+
+        double maxMurDiff = 0.0;
+        for( size_t i = 0; i < murCpu.sMatrix.size(); ++i )
+        {
+            for( int k = 0; k < 4; ++k )
+                maxMurDiff = std::max( maxMurDiff, std::abs( murCpu.sMatrix[i][k] - murGpu.sMatrix[i][k] ) );
+        }
+        std::cout << "[openEMS QA BC] PML_8=" << pmlCpu.finalEnergyDb << " dB, MUR=" << murCpu.finalEnergyDb
+                  << " dB, PEC=" << pecCpu.finalEnergyDb << " dB, PMC=" << pmcCpu.finalEnergyDb
+                  << " dB | MUR CPU vs GPU max |dS|=" << maxMurDiff << "\n";
+        BOOST_CHECK_LT( maxMurDiff, 1e-3 );
+    }
+
+    // Verify GPU unavailable / invalid device index fallback behavior
+    OPENEMS::GLOBAL_SETTINGS fbCfg = baseCfg;
+    fbCfg.backend                  = static_cast<int>( OPENEMS::COMPUTE_BACKEND::GPU_OPENCL );
+    fbCfg.gpuDeviceIndex           = 99;
+    fbCfg.maxTimesteps             = 200;
+
+    OPENEMS::BOARD_EM_MODEL fbModel;
+    BOOST_REQUIRE( OPENEMS::ExtractBoardEmModel( board.get(), setup, fbCfg, { mainTrack }, fbModel ) );
+
+    fbCfg.gpuAutoFallback = false;
+    OPENEMS::SIMULATION_RESULT noFb = OPENEMS::RunFdtdSimulation( fbModel, fbCfg );
+    BOOST_CHECK( !noFb.success );
+    BOOST_CHECK( !noFb.errorMessage.empty() );
+
+    fbCfg.gpuAutoFallback = true;
+    OPENEMS::SIMULATION_RESULT withFb = OPENEMS::RunFdtdSimulation( fbModel, fbCfg );
+    BOOST_REQUIRE_MESSAGE( withFb.success, withFb.errorMessage );
+    BOOST_CHECK( withFb.usedFallback );
+    BOOST_CHECK_EQUAL( static_cast<int>( withFb.executedBackend ),
+                       static_cast<int>( OPENEMS::COMPUTE_BACKEND::CPU_MULTI ) );
 }
 
 

@@ -3,10 +3,10 @@
  *
  * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
  *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version 3
- * of the License, or (at your option) any later version.
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 3 of the License, or (at your
+ * option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -24,8 +24,10 @@
 #include <cmath>
 #include <cstring>
 #include <iomanip>
+#include <map>
 #include <mutex>
 #include <sstream>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -39,16 +41,16 @@ namespace OPENEMS
 // Minimal OpenCL 1.2 C ABI definitions so KiCad has zero build-time OpenCL SDK dependency.
 namespace CL
 {
-using cl_int           = int32_t;
-using cl_uint          = uint32_t;
-using cl_ulong         = uint64_t;
-using cl_bool          = uint32_t;
-using cl_bitfield      = uint64_t;
-using cl_device_type   = cl_bitfield;
-using cl_mem_flags     = cl_bitfield;
-using cl_platform_info = cl_uint;
-using cl_device_info   = cl_uint;
-using cl_program_build_info = cl_uint;
+using cl_int                      = int32_t;
+using cl_uint                     = uint32_t;
+using cl_ulong                    = uint64_t;
+using cl_bool                     = uint32_t;
+using cl_bitfield                 = uint64_t;
+using cl_device_type              = cl_bitfield;
+using cl_mem_flags                = cl_bitfield;
+using cl_platform_info            = cl_uint;
+using cl_device_info              = cl_uint;
+using cl_program_build_info       = cl_uint;
 using cl_command_queue_properties = cl_bitfield;
 
 struct _cl_platform_id;
@@ -69,8 +71,8 @@ using cl_program       = _cl_program*;
 using cl_kernel        = _cl_kernel*;
 using cl_event         = _cl_event*;
 
-constexpr cl_int CL_SUCCESS = 0;
-constexpr cl_bool CL_TRUE   = 1;
+constexpr cl_int  CL_SUCCESS = 0;
+constexpr cl_bool CL_TRUE    = 1;
 
 constexpr cl_device_type CL_DEVICE_TYPE_GPU = ( 1ULL << 2 );
 
@@ -178,7 +180,7 @@ struct API
 
     static const API& Get()
     {
-        static API instance;
+        static API            instance;
         static std::once_flag once;
 
         std::call_once( once,
@@ -323,7 +325,7 @@ std::vector<GPU_DEVICE_INFO> EnumerateGpuDevices()
 }
 
 
-// OpenCL C 3D Non-uniform Rectilinear Yee FDTD Kernels.
+// OpenCL C 3D Non-uniform Rectilinear Yee FDTD Kernels + 1st-Order Mur ABC.
 // Algebraically identical to the CPU single/multi-threaded Yee implementation.
 static const char* kOpenClFdtdKernelSource = R"CLC(
 #define IDX(i, j, k, nx, ny) (((k) * (ny) + (j)) * (nx) + (i))
@@ -386,6 +388,46 @@ __kernel void fdtd_update_h(
     Hz[id] = daZ[id] * Hz[id] - dbZ[id] * curlEz;
 }
 
+__kernel void fdtd_mur_save(
+    const int nx, const int ny, const int nz,
+    __global const float* restrict Ex,
+    __global const float* restrict Ey,
+    __global const float* restrict Ez,
+    __global float* restrict murX0Ey, __global float* restrict murX0Ez,
+    __global float* restrict murX1Ey, __global float* restrict murX1Ez,
+    __global float* restrict murY0Ex, __global float* restrict murY0Ez,
+    __global float* restrict murY1Ex, __global float* restrict murY1Ez,
+    __global float* restrict murZ0Ex, __global float* restrict murZ0Ey,
+    __global float* restrict murZ1Ex, __global float* restrict murZ1Ey )
+{
+    const int u = get_global_id(0);
+    const int v = get_global_id(1);
+
+    if (u < ny && v < nz) {
+        const int off = v * ny + u;
+        murX0Ey[off] = Ey[IDX(1, u, v, nx, ny)];
+        murX0Ez[off] = Ez[IDX(1, u, v, nx, ny)];
+        murX1Ey[off] = Ey[IDX(nx - 2, u, v, nx, ny)];
+        murX1Ez[off] = Ez[IDX(nx - 2, u, v, nx, ny)];
+    }
+
+    if (u < nx && v < nz) {
+        const int off = v * nx + u;
+        murY0Ex[off] = Ex[IDX(u, 1, v, nx, ny)];
+        murY0Ez[off] = Ez[IDX(u, 1, v, nx, ny)];
+        murY1Ex[off] = Ex[IDX(u, ny - 2, v, nx, ny)];
+        murY1Ez[off] = Ez[IDX(u, ny - 2, v, nx, ny)];
+    }
+
+    if (u < nx && v < ny) {
+        const int off = v * nx + u;
+        murZ0Ex[off] = Ex[IDX(u, v, 1, nx, ny)];
+        murZ0Ey[off] = Ey[IDX(u, v, 1, nx, ny)];
+        murZ1Ex[off] = Ex[IDX(u, v, nz - 2, nx, ny)];
+        murZ1Ey[off] = Ey[IDX(u, v, nz - 2, nx, ny)];
+    }
+}
+
 __kernel void fdtd_update_e(
     const int nx, const int ny, const int nz,
     __global float* restrict Ex,
@@ -436,6 +478,64 @@ __kernel void fdtd_update_e(
     }
 }
 
+__kernel void fdtd_mur_apply(
+    const int nx, const int ny, const int nz,
+    const float cX0, const float cX1,
+    const float cY0, const float cY1,
+    const float cZ0, const float cZ1,
+    __global float* restrict Ex,
+    __global float* restrict Ey,
+    __global float* restrict Ez,
+    __global const float* restrict murX0Ey, __global const float* restrict murX0Ez,
+    __global const float* restrict murX1Ey, __global const float* restrict murX1Ez,
+    __global const float* restrict murY0Ex, __global const float* restrict murY0Ez,
+    __global const float* restrict murY1Ex, __global const float* restrict murY1Ez,
+    __global const float* restrict murZ0Ex, __global const float* restrict murZ0Ey,
+    __global const float* restrict murZ1Ex, __global const float* restrict murZ1Ey )
+{
+    const int u = get_global_id(0);
+    const int v = get_global_id(1);
+
+    if (u > 0 && u < ny - 1 && v > 0 && v < nz - 1) {
+        const int off = v * ny + u;
+        const int b0  = IDX(0, u, v, nx, ny);
+        const int i0  = IDX(1, u, v, nx, ny);
+        Ey[b0] = murX0Ey[off] + cX0 * (Ey[i0] - Ey[b0]);
+        Ez[b0] = murX0Ez[off] + cX0 * (Ez[i0] - Ez[b0]);
+
+        const int b1  = IDX(nx - 1, u, v, nx, ny);
+        const int i1  = IDX(nx - 2, u, v, nx, ny);
+        Ey[b1] = murX1Ey[off] + cX1 * (Ey[i1] - Ey[b1]);
+        Ez[b1] = murX1Ez[off] + cX1 * (Ez[i1] - Ez[b1]);
+    }
+
+    if (u > 0 && u < nx - 1 && v > 0 && v < nz - 1) {
+        const int off = v * nx + u;
+        const int b0  = IDX(u, 0, v, nx, ny);
+        const int i0  = IDX(u, 1, v, nx, ny);
+        Ex[b0] = murY0Ex[off] + cY0 * (Ex[i0] - Ex[b0]);
+        Ez[b0] = murY0Ez[off] + cY0 * (Ez[i0] - Ez[b0]);
+
+        const int b1  = IDX(u, ny - 1, v, nx, ny);
+        const int i1  = IDX(u, ny - 2, v, nx, ny);
+        Ex[b1] = murY1Ex[off] + cY1 * (Ex[i1] - Ex[b1]);
+        Ez[b1] = murY1Ez[off] + cY1 * (Ez[i1] - Ez[b1]);
+    }
+
+    if (u > 0 && u < nx - 1 && v > 0 && v < ny - 1) {
+        const int off = v * nx + u;
+        const int b0  = IDX(u, v, 0, nx, ny);
+        const int i0  = IDX(u, v, 1, nx, ny);
+        Ex[b0] = murZ0Ex[off] + cZ0 * (Ex[i0] - Ex[b0]);
+        Ey[b0] = murZ0Ey[off] + cZ0 * (Ey[i0] - Ey[b0]);
+
+        const int b1  = IDX(u, v, nz - 1, nx, ny);
+        const int i1  = IDX(u, v, nz - 2, nx, ny);
+        Ex[b1] = murZ1Ex[off] + cZ1 * (Ex[i1] - Ex[b1]);
+        Ey[b1] = murZ1Ey[off] + cZ1 * (Ey[i1] - Ey[b1]);
+    }
+}
+
 __kernel void fdtd_apply_ports_and_probe(
     const int nx, const int ny, const int nz,
     const int nPorts,
@@ -458,7 +558,6 @@ __kernel void fdtd_apply_ports_and_probe(
 
     const PortDesc pd = ports[p];
 
-    // 1. Inject soft resistive source current density J_imp = V_src / (R * A) on active port
     if (pd.active != 0 && vSrc != 0.0f) {
         const float jImp = vSrc / (pd.impedanceOhm * pd.areaM2);
         for (int k = pd.k0; k < pd.k1; ++k) {
@@ -471,7 +570,6 @@ __kernel void fdtd_apply_ports_and_probe(
         }
     }
 
-    // 2. Sample port voltage V_p = -integral_{k0}^{k1} Ez dz averaged across port cross-section
     float vSum = 0.0f;
     for (int j = pd.j0; j <= pd.j1; ++j) {
         for (int i = pd.i0; i <= pd.i1; ++i) {
@@ -484,7 +582,6 @@ __kernel void fdtd_apply_ports_and_probe(
     }
     const float vPort = vSum * pd.invCellCountXY;
 
-    // 3. Sample Ampere-loop current I_p = oint H . dl around port footprint at k = kMid
     float iLoop = 0.0f;
     const int km = pd.kMid;
     const int jm = max(pd.j0 - 1, 0);
@@ -564,6 +661,157 @@ __kernel void fdtd_reduce_energy(
 )CLC";
 
 
+struct CACHED_CL_PIPELINE
+{
+    CL::cl_context       ctx         = nullptr;
+    CL::cl_command_queue queue       = nullptr;
+    CL::cl_program       prog        = nullptr;
+    CL::cl_kernel        kUpdateH    = nullptr;
+    CL::cl_kernel        kMurSave    = nullptr;
+    CL::cl_kernel        kUpdateE    = nullptr;
+    CL::cl_kernel        kMurApply   = nullptr;
+    CL::cl_kernel        kPorts      = nullptr;
+    CL::cl_kernel        kFieldSlice = nullptr;
+    CL::cl_kernel        kReduceEng  = nullptr;
+
+    void Release( const CL::API& aApi )
+    {
+        if( kReduceEng )  aApi.ReleaseKernel( kReduceEng );
+        if( kFieldSlice ) aApi.ReleaseKernel( kFieldSlice );
+        if( kPorts )      aApi.ReleaseKernel( kPorts );
+        if( kMurApply )   aApi.ReleaseKernel( kMurApply );
+        if( kUpdateE )    aApi.ReleaseKernel( kUpdateE );
+        if( kMurSave )    aApi.ReleaseKernel( kMurSave );
+        if( kUpdateH )    aApi.ReleaseKernel( kUpdateH );
+        if( prog )        aApi.ReleaseProgram( prog );
+        if( queue )       aApi.ReleaseCommandQueue( queue );
+        if( ctx )         aApi.ReleaseContext( ctx );
+        *this = CACHED_CL_PIPELINE{};
+    }
+};
+
+
+class CL_PIPELINE_CACHE
+{
+public:
+    static CL_PIPELINE_CACHE& Get()
+    {
+        static CL_PIPELINE_CACHE instance;
+        return instance;
+    }
+
+    ~CL_PIPELINE_CACHE()
+    {
+        const CL::API& api = CL::API::Get();
+        if( !api.loaded )
+            return;
+
+        for( auto& [key, pipe] : m_cache )
+            pipe.Release( api );
+    }
+
+    std::mutex& Mutex() { return m_mutex; }
+
+    CACHED_CL_PIPELINE* AcquireLocked( const CL::API& aApi, const GPU_DEVICE_INFO& aTarget,
+                                       std::string& aErrorOut )
+    {
+        auto key = std::make_pair( aTarget.platformIndex, aTarget.deviceIndex );
+        auto it  = m_cache.find( key );
+        if( it != m_cache.end() )
+            return &it->second;
+
+        CL::cl_uint numPlatforms = 0;
+        aApi.GetPlatformIDs( 0, nullptr, &numPlatforms );
+        if( aTarget.platformIndex < 0 || aTarget.platformIndex >= static_cast<int>( numPlatforms ) )
+        {
+            aErrorOut = "OpenCL platform index out of range.";
+            return nullptr;
+        }
+
+        std::vector<CL::cl_platform_id> platforms( numPlatforms );
+        aApi.GetPlatformIDs( numPlatforms, platforms.data(), nullptr );
+
+        CL::cl_uint numDevs = 0;
+        aApi.GetDeviceIDs( platforms[aTarget.platformIndex], CL::CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevs );
+        if( aTarget.deviceIndex < 0 || aTarget.deviceIndex >= static_cast<int>( numDevs ) )
+        {
+            aErrorOut = "OpenCL GPU device index out of range.";
+            return nullptr;
+        }
+
+        std::vector<CL::cl_device_id> clDevs( numDevs );
+        aApi.GetDeviceIDs( platforms[aTarget.platformIndex], CL::CL_DEVICE_TYPE_GPU, numDevs, clDevs.data(), nullptr );
+        CL::cl_device_id clDev = clDevs[aTarget.deviceIndex];
+
+        CACHED_CL_PIPELINE pipe;
+        CL::cl_int         err = CL::CL_SUCCESS;
+
+        pipe.ctx = aApi.CreateContext( nullptr, 1, &clDev, nullptr, nullptr, &err );
+        if( !pipe.ctx || err != CL::CL_SUCCESS )
+        {
+            aErrorOut = "Failed to create OpenCL context on " + aTarget.deviceName
+                        + " (error " + std::to_string( err ) + ").";
+            return nullptr;
+        }
+
+        pipe.queue = aApi.CreateCommandQueue( pipe.ctx, clDev, 0, &err );
+        if( !pipe.queue || err != CL::CL_SUCCESS )
+        {
+            pipe.Release( aApi );
+            aErrorOut = "Failed to create OpenCL command queue (error " + std::to_string( err ) + ").";
+            return nullptr;
+        }
+
+        const char* srcPtr = kOpenClFdtdKernelSource;
+        size_t      srcLen = std::strlen( kOpenClFdtdKernelSource );
+        pipe.prog = aApi.CreateProgramWithSource( pipe.ctx, 1, &srcPtr, &srcLen, &err );
+        if( !pipe.prog || err != CL::CL_SUCCESS )
+        {
+            pipe.Release( aApi );
+            aErrorOut = "Failed to create OpenCL program (error " + std::to_string( err ) + ").";
+            return nullptr;
+        }
+
+        err = aApi.BuildProgram( pipe.prog, 1, &clDev, "-cl-mad-enable -cl-no-signed-zeros", nullptr, nullptr );
+        if( err != CL::CL_SUCCESS )
+        {
+            size_t logSize = 0;
+            aApi.GetProgramBuildInfo( pipe.prog, clDev, CL::CL_PROGRAM_BUILD_LOG, 0, nullptr, &logSize );
+            std::string buildLog( logSize, '\0' );
+            if( logSize > 0 )
+                aApi.GetProgramBuildInfo( pipe.prog, clDev, CL::CL_PROGRAM_BUILD_LOG, logSize, buildLog.data(), nullptr );
+
+            pipe.Release( aApi );
+            aErrorOut = "OpenCL FDTD kernel compilation failed: " + buildLog;
+            return nullptr;
+        }
+
+        pipe.kUpdateH    = aApi.CreateKernel( pipe.prog, "fdtd_update_h", &err );
+        pipe.kMurSave    = aApi.CreateKernel( pipe.prog, "fdtd_mur_save", &err );
+        pipe.kUpdateE    = aApi.CreateKernel( pipe.prog, "fdtd_update_e", &err );
+        pipe.kMurApply   = aApi.CreateKernel( pipe.prog, "fdtd_mur_apply", &err );
+        pipe.kPorts      = aApi.CreateKernel( pipe.prog, "fdtd_apply_ports_and_probe", &err );
+        pipe.kFieldSlice = aApi.CreateKernel( pipe.prog, "fdtd_accumulate_field_slice", &err );
+        pipe.kReduceEng  = aApi.CreateKernel( pipe.prog, "fdtd_reduce_energy", &err );
+
+        if( !pipe.kUpdateH || !pipe.kMurSave || !pipe.kUpdateE || !pipe.kMurApply
+            || !pipe.kPorts || !pipe.kFieldSlice || !pipe.kReduceEng )
+        {
+            pipe.Release( aApi );
+            aErrorOut = "Failed to create one or more OpenCL FDTD kernels.";
+            return nullptr;
+        }
+
+        auto [insIt, _] = m_cache.emplace( key, pipe );
+        return &insIt->second;
+    }
+
+private:
+    std::mutex                                         m_mutex;
+    std::map<std::pair<int, int>, CACHED_CL_PIPELINE>  m_cache;
+};
+
+
 struct ScopedClMem
 {
     const CL::API* api = nullptr;
@@ -609,96 +857,25 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     }
 
     if( aGpuDeviceIndex < 0 || aGpuDeviceIndex >= static_cast<int>( devices.size() ) )
-        aGpuDeviceIndex = 0;
+    {
+        aErrorOut = "Requested OpenCL GPU device index " + std::to_string( aGpuDeviceIndex )
+                    + " is unavailable (detected " + std::to_string( devices.size() ) + " GPU device(s)).";
+        return false;
+    }
 
     const GPU_DEVICE_INFO& target = devices[aGpuDeviceIndex];
 
-    // Resolve cl_platform_id and cl_device_id for the chosen index
-    CL::cl_uint numPlatforms = 0;
-    api.GetPlatformIDs( 0, nullptr, &numPlatforms );
-    std::vector<CL::cl_platform_id> platforms( numPlatforms );
-    api.GetPlatformIDs( numPlatforms, platforms.data(), nullptr );
+    // Serialize access to cached per-device command queue & compiled kernels
+    CL_PIPELINE_CACHE&           cache = CL_PIPELINE_CACHE::Get();
+    std::lock_guard<std::mutex>  lock( cache.Mutex() );
+    CACHED_CL_PIPELINE*          pipe  = cache.AcquireLocked( api, target, aErrorOut );
 
-    CL::cl_uint numDevs = 0;
-    api.GetDeviceIDs( platforms[target.platformIndex], CL::CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevs );
-    std::vector<CL::cl_device_id> clDevs( numDevs );
-    api.GetDeviceIDs( platforms[target.platformIndex], CL::CL_DEVICE_TYPE_GPU, numDevs, clDevs.data(), nullptr );
-    CL::cl_device_id clDev = clDevs[target.deviceIndex];
-
-    CL::cl_int       err   = CL::CL_SUCCESS;
-    CL::cl_context   ctx   = api.CreateContext( nullptr, 1, &clDev, nullptr, nullptr, &err );
-
-    if( !ctx || err != CL::CL_SUCCESS )
-    {
-        aErrorOut = "Failed to create OpenCL context on " + target.deviceName
-                    + " (error " + std::to_string( err ) + ").";
+    if( !pipe )
         return false;
-    }
 
-    CL::cl_command_queue queue = api.CreateCommandQueue( ctx, clDev, 0, &err );
-
-    if( !queue || err != CL::CL_SUCCESS )
-    {
-        api.ReleaseContext( ctx );
-        aErrorOut = "Failed to create OpenCL command queue (error " + std::to_string( err ) + ").";
-        return false;
-    }
-
-    // Compile OpenCL FDTD kernels for the GPU
-    const char* srcPtr = kOpenClFdtdKernelSource;
-    size_t      srcLen = std::strlen( kOpenClFdtdKernelSource );
-    CL::cl_program prog = api.CreateProgramWithSource( ctx, 1, &srcPtr, &srcLen, &err );
-
-    if( !prog || err != CL::CL_SUCCESS )
-    {
-        api.ReleaseCommandQueue( queue );
-        api.ReleaseContext( ctx );
-        aErrorOut = "Failed to create OpenCL program (error " + std::to_string( err ) + ").";
-        return false;
-    }
-
-    err = api.BuildProgram( prog, 1, &clDev, "-cl-mad-enable -cl-no-signed-zeros", nullptr, nullptr );
-
-    if( err != CL::CL_SUCCESS )
-    {
-        size_t logSize = 0;
-        api.GetProgramBuildInfo( prog, clDev, CL::CL_PROGRAM_BUILD_LOG, 0, nullptr, &logSize );
-        std::string buildLog( logSize, '\0' );
-
-        if( logSize > 0 )
-            api.GetProgramBuildInfo( prog, clDev, CL::CL_PROGRAM_BUILD_LOG, logSize, buildLog.data(), nullptr );
-
-        api.ReleaseProgram( prog );
-        api.ReleaseCommandQueue( queue );
-        api.ReleaseContext( ctx );
-        aErrorOut = "OpenCL FDTD kernel compilation failed: " + buildLog;
-        return false;
-    }
-
-    CL::cl_kernel kUpdateH     = api.CreateKernel( prog, "fdtd_update_h", &err );
-    CL::cl_kernel kUpdateE     = api.CreateKernel( prog, "fdtd_update_e", &err );
-    CL::cl_kernel kPorts       = api.CreateKernel( prog, "fdtd_apply_ports_and_probe", &err );
-    CL::cl_kernel kFieldSlice  = api.CreateKernel( prog, "fdtd_accumulate_field_slice", &err );
-    CL::cl_kernel kReduceEng   = api.CreateKernel( prog, "fdtd_reduce_energy", &err );
-
-    auto cleanup = [&]()
-    {
-        if( kReduceEng )  api.ReleaseKernel( kReduceEng );
-        if( kFieldSlice ) api.ReleaseKernel( kFieldSlice );
-        if( kPorts )      api.ReleaseKernel( kPorts );
-        if( kUpdateE )    api.ReleaseKernel( kUpdateE );
-        if( kUpdateH )    api.ReleaseKernel( kUpdateH );
-        api.ReleaseProgram( prog );
-        api.ReleaseCommandQueue( queue );
-        api.ReleaseContext( ctx );
-    };
-
-    if( !kUpdateH || !kUpdateE || !kPorts || !kFieldSlice || !kReduceEng )
-    {
-        cleanup();
-        aErrorOut = "Failed to create one or more OpenCL FDTD kernels.";
-        return false;
-    }
+    CL::cl_context       ctx   = pipe->ctx;
+    CL::cl_command_queue queue = pipe->queue;
+    CL::cl_int           err   = CL::CL_SUCCESS;
 
     const int    nx         = aInput.nx;
     const int    ny         = aInput.ny;
@@ -706,14 +883,17 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     const size_t totalCells = static_cast<size_t>( nx ) * ny * nz;
     const size_t fieldBytes = totalCells * sizeof( float );
     const int    nPorts     = static_cast<int>( aInput.ports->size() );
+    const bool   useMur     = ( aInput.boundaryType == static_cast<int>( BOUNDARY_TYPE::MUR )
+                                || aInput.boundaryType == static_cast<int>( BOUNDARY_TYPE::PML_8 ) );
 
     auto makeZeroBuf = [&]( size_t aBytes ) -> CL::cl_mem
     {
-        CL::cl_mem m = api.CreateBuffer( ctx, CL::CL_MEM_READ_WRITE, aBytes, nullptr, &err );
+        size_t sz = std::max<size_t>( aBytes, sizeof( float ) );
+        CL::cl_mem m = api.CreateBuffer( ctx, CL::CL_MEM_READ_WRITE, sz, nullptr, &err );
         if( m && err == CL::CL_SUCCESS )
         {
             float zero = 0.0f;
-            api.EnqueueFillBuffer( queue, m, &zero, sizeof( zero ), 0, aBytes, 0, nullptr, nullptr );
+            api.EnqueueFillBuffer( queue, m, &zero, sizeof( zero ), 0, sz, 0, nullptr, nullptr );
         }
         return m;
     };
@@ -751,14 +931,30 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     ScopedClMem dInvDxD( &api, makeRoBuf( aInput.invDxDual->data(), aInput.invDxDual->size() * sizeof( float ) ) );
     ScopedClMem dInvDyD( &api, makeRoBuf( aInput.invDyDual->data(), aInput.invDyDual->size() * sizeof( float ) ) );
     ScopedClMem dInvDzD( &api, makeRoBuf( aInput.invDzDual->data(), aInput.invDzDual->size() * sizeof( float ) ) );
-    ScopedClMem dDx( &api, makeRoBuf( aInput.dx->data(), aInput.dx->size() * sizeof( float ) ) );
-    ScopedClMem dDy( &api, makeRoBuf( aInput.dy->data(), aInput.dy->size() * sizeof( float ) ) );
     ScopedClMem dDz( &api, makeRoBuf( aInput.dz->data(), aInput.dz->size() * sizeof( float ) ) );
 
-    size_t portDescBytes = std::max<size_t>( 1, aInput.ports->size() ) * sizeof( GPU_PORT_DESC );
+    // 1st-order Mur boundary face buffers
+    size_t yzBytes = static_cast<size_t>( ny ) * nz * sizeof( float );
+    size_t xzBytes = static_cast<size_t>( nx ) * nz * sizeof( float );
+    size_t xyBytes = static_cast<size_t>( nx ) * ny * sizeof( float );
+
+    ScopedClMem dMurX0Ey( &api, makeZeroBuf( useMur ? yzBytes : 4 ) );
+    ScopedClMem dMurX0Ez( &api, makeZeroBuf( useMur ? yzBytes : 4 ) );
+    ScopedClMem dMurX1Ey( &api, makeZeroBuf( useMur ? yzBytes : 4 ) );
+    ScopedClMem dMurX1Ez( &api, makeZeroBuf( useMur ? yzBytes : 4 ) );
+    ScopedClMem dMurY0Ex( &api, makeZeroBuf( useMur ? xzBytes : 4 ) );
+    ScopedClMem dMurY0Ez( &api, makeZeroBuf( useMur ? xzBytes : 4 ) );
+    ScopedClMem dMurY1Ex( &api, makeZeroBuf( useMur ? xzBytes : 4 ) );
+    ScopedClMem dMurY1Ez( &api, makeZeroBuf( useMur ? xzBytes : 4 ) );
+    ScopedClMem dMurZ0Ex( &api, makeZeroBuf( useMur ? xyBytes : 4 ) );
+    ScopedClMem dMurZ0Ey( &api, makeZeroBuf( useMur ? xyBytes : 4 ) );
+    ScopedClMem dMurZ1Ex( &api, makeZeroBuf( useMur ? xyBytes : 4 ) );
+    ScopedClMem dMurZ1Ey( &api, makeZeroBuf( useMur ? xyBytes : 4 ) );
+
+    size_t        portDescBytes = std::max<size_t>( 1, aInput.ports->size() ) * sizeof( GPU_PORT_DESC );
     GPU_PORT_DESC dummyPort{};
-    ScopedClMem dPorts( &api, makeRoBuf( aInput.ports->empty() ? &dummyPort : aInput.ports->data(),
-                                         portDescBytes ) );
+    ScopedClMem   dPorts( &api, makeRoBuf( aInput.ports->empty() ? &dummyPort : aInput.ports->data(),
+                                           portDescBytes ) );
 
     size_t portSamplesBytes =
             std::max<size_t>( 1, static_cast<size_t>( aInput.maxSteps ) * std::max( 1, nPorts ) )
@@ -766,97 +962,144 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     ScopedClMem dPortV( &api, makeZeroBuf( portSamplesBytes ) );
     ScopedClMem dPortI( &api, makeZeroBuf( portSamplesBytes ) );
 
-    size_t sliceBytes = static_cast<size_t>( nx ) * ny * sizeof( float );
-    ScopedClMem dFieldSlice( &api, makeZeroBuf( sliceBytes ) );
+    ScopedClMem dFieldSlice( &api, makeZeroBuf( xyBytes ) );
 
     const size_t reduceGroups = 64;
     const size_t reduceLocal  = 256;
     const size_t reduceGlobal = reduceGroups * reduceLocal;
-    ScopedClMem dPartials( &api, makeZeroBuf( reduceGroups * sizeof( float ) ) );
+    ScopedClMem  dPartials( &api, makeZeroBuf( reduceGroups * sizeof( float ) ) );
 
     if( !dEx.mem || !dEy.mem || !dEz.mem || !dHx.mem || !dHy.mem || !dHz.mem || !dCaX.mem
         || !dCbX.mem || !dCaY.mem || !dCbY.mem || !dCaZ.mem || !dCbZ.mem || !dDaX.mem || !dDbX.mem
         || !dDaY.mem || !dDbY.mem || !dDaZ.mem || !dDbZ.mem || !dPortV.mem || !dPortI.mem )
     {
-        cleanup();
         aErrorOut = "Failed to allocate OpenCL GPU VRAM buffers on " + target.deviceName + ".";
         return false;
     }
 
-    // Bind static kernel arguments once
+    // Bind static kernel arguments
     int arg = 0;
-    api.SetKernelArg( kUpdateH, arg++, sizeof( int ), &nx );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( int ), &ny );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( int ), &nz );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dEx.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dEy.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dEz.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dHx.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dHy.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dHz.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaX.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbX.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaY.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbY.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaZ.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbZ.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDx.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDy.mem );
-    api.SetKernelArg( kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDz.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( int ), &nx );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( int ), &ny );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( int ), &nz );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dEx.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dEy.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dEz.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dHx.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dHy.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dHz.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaX.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbX.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaY.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbY.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDaZ.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dDbZ.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDx.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDy.mem );
+    api.SetKernelArg( pipe->kUpdateH, arg++, sizeof( CL::cl_mem ), &dInvDz.mem );
+
+    if( useMur )
+    {
+        arg = 0;
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( int ), &nx );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( int ), &ny );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( int ), &nz );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dEx.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dEy.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dEz.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurX0Ey.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurX0Ez.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurX1Ey.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurX1Ez.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurY0Ex.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurY0Ez.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurY1Ex.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurY1Ez.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurZ0Ex.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurZ0Ey.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurZ1Ex.mem );
+        api.SetKernelArg( pipe->kMurSave, arg++, sizeof( CL::cl_mem ), &dMurZ1Ey.mem );
+
+        arg = 0;
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( int ), &nx );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( int ), &ny );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( int ), &nz );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffX0 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffX1 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffY0 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffY1 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffZ0 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( float ), &aInput.murCoeffZ1 );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dEx.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dEy.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dEz.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurX0Ey.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurX0Ez.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurX1Ey.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurX1Ez.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurY0Ex.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurY0Ez.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurY1Ex.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurY1Ez.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurZ0Ex.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurZ0Ey.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurZ1Ex.mem );
+        api.SetKernelArg( pipe->kMurApply, arg++, sizeof( CL::cl_mem ), &dMurZ1Ey.mem );
+    }
 
     arg = 0;
-    api.SetKernelArg( kUpdateE, arg++, sizeof( int ), &nx );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( int ), &ny );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( int ), &nz );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dEx.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dEy.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dEz.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dHx.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dHy.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dHz.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaX.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbX.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaY.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbY.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaZ.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbZ.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDxD.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDyD.mem );
-    api.SetKernelArg( kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDzD.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( int ), &nx );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( int ), &ny );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( int ), &nz );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dEx.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dEy.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dEz.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dHx.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dHy.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dHz.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaX.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbX.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaY.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbY.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCaZ.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dCbZ.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDxD.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDyD.mem );
+    api.SetKernelArg( pipe->kUpdateE, arg++, sizeof( CL::cl_mem ), &dInvDzD.mem );
 
     arg = 0;
-    api.SetKernelArg( kPorts, arg++, sizeof( int ), &nx );
-    api.SetKernelArg( kPorts, arg++, sizeof( int ), &ny );
-    api.SetKernelArg( kPorts, arg++, sizeof( int ), &nz );
-    api.SetKernelArg( kPorts, arg++, sizeof( int ), &nPorts );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( int ), &nx );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( int ), &ny );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( int ), &nz );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( int ), &nPorts );
     arg += 2; // step (4) and vSrc (5) set per step
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dEz.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dCbZ.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dHx.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dHy.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dInvDxD.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dInvDyD.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dDz.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dPorts.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dPortV.mem );
-    api.SetKernelArg( kPorts, arg++, sizeof( CL::cl_mem ), &dPortI.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dEz.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dCbZ.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dHx.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dHy.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dInvDxD.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dInvDyD.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dDz.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dPorts.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dPortV.mem );
+    api.SetKernelArg( pipe->kPorts, arg++, sizeof( CL::cl_mem ), &dPortI.mem );
 
     int kSlice = std::clamp( aInput.fieldSliceK, 0, nz - 1 );
-    api.SetKernelArg( kFieldSlice, 0, sizeof( int ), &nx );
-    api.SetKernelArg( kFieldSlice, 1, sizeof( int ), &ny );
-    api.SetKernelArg( kFieldSlice, 2, sizeof( int ), &kSlice );
-    api.SetKernelArg( kFieldSlice, 3, sizeof( CL::cl_mem ), &dEx.mem );
-    api.SetKernelArg( kFieldSlice, 4, sizeof( CL::cl_mem ), &dEy.mem );
-    api.SetKernelArg( kFieldSlice, 5, sizeof( CL::cl_mem ), &dEz.mem );
-    api.SetKernelArg( kFieldSlice, 6, sizeof( CL::cl_mem ), &dFieldSlice.mem );
+    api.SetKernelArg( pipe->kFieldSlice, 0, sizeof( int ), &nx );
+    api.SetKernelArg( pipe->kFieldSlice, 1, sizeof( int ), &ny );
+    api.SetKernelArg( pipe->kFieldSlice, 2, sizeof( int ), &kSlice );
+    api.SetKernelArg( pipe->kFieldSlice, 3, sizeof( CL::cl_mem ), &dEx.mem );
+    api.SetKernelArg( pipe->kFieldSlice, 4, sizeof( CL::cl_mem ), &dEy.mem );
+    api.SetKernelArg( pipe->kFieldSlice, 5, sizeof( CL::cl_mem ), &dEz.mem );
+    api.SetKernelArg( pipe->kFieldSlice, 6, sizeof( CL::cl_mem ), &dFieldSlice.mem );
 
     int totalCellsInt = static_cast<int>( totalCells );
-    api.SetKernelArg( kReduceEng, 0, sizeof( int ), &totalCellsInt );
-    api.SetKernelArg( kReduceEng, 1, sizeof( CL::cl_mem ), &dEx.mem );
-    api.SetKernelArg( kReduceEng, 2, sizeof( CL::cl_mem ), &dEy.mem );
-    api.SetKernelArg( kReduceEng, 3, sizeof( CL::cl_mem ), &dEz.mem );
-    api.SetKernelArg( kReduceEng, 4, sizeof( CL::cl_mem ), &dPartials.mem );
-    api.SetKernelArg( kReduceEng, 5, reduceLocal * sizeof( float ), nullptr );
+    api.SetKernelArg( pipe->kReduceEng, 0, sizeof( int ), &totalCellsInt );
+    api.SetKernelArg( pipe->kReduceEng, 1, sizeof( CL::cl_mem ), &dEx.mem );
+    api.SetKernelArg( pipe->kReduceEng, 2, sizeof( CL::cl_mem ), &dEy.mem );
+    api.SetKernelArg( pipe->kReduceEng, 3, sizeof( CL::cl_mem ), &dEz.mem );
+    api.SetKernelArg( pipe->kReduceEng, 4, sizeof( CL::cl_mem ), &dPartials.mem );
+    api.SetKernelArg( pipe->kReduceEng, 5, reduceLocal * sizeof( float ), nullptr );
 
     const size_t local3D[3]  = { 16, 8, 2 };
     const size_t global3D[3] = {
@@ -869,6 +1112,12 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     const size_t global2D[2] = {
         RoundUp( static_cast<size_t>( nx ), local2D[0] ),
         RoundUp( static_cast<size_t>( ny ), local2D[1] )
+    };
+    const size_t maxFaceU    = static_cast<size_t>( std::max( nx, ny ) );
+    const size_t maxFaceV    = static_cast<size_t>( std::max( ny, nz ) );
+    const size_t globalMur[2] = {
+        RoundUp( maxFaceU, local2D[0] ),
+        RoundUp( maxFaceV, local2D[1] )
     };
 
     api.Finish( queue );
@@ -886,32 +1135,37 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     {
         if( aCancelFlag && aCancelFlag->load( std::memory_order_relaxed ) )
         {
-            cleanup();
             aErrorOut = "Simulation cancelled by user.";
             return false;
         }
 
-        CL::cl_int rc = api.EnqueueNDRangeKernel( queue, kUpdateH, 3, nullptr, global3D, local3D, 0, nullptr, nullptr );
-        rc |= api.EnqueueNDRangeKernel( queue, kUpdateE, 3, nullptr, global3D, local3D, 0, nullptr, nullptr );
+        CL::cl_int rc = api.EnqueueNDRangeKernel( queue, pipe->kUpdateH, 3, nullptr, global3D, local3D, 0, nullptr, nullptr );
+
+        if( useMur )
+            rc |= api.EnqueueNDRangeKernel( queue, pipe->kMurSave, 2, nullptr, globalMur, local2D, 0, nullptr, nullptr );
+
+        rc |= api.EnqueueNDRangeKernel( queue, pipe->kUpdateE, 3, nullptr, global3D, local3D, 0, nullptr, nullptr );
+
+        if( useMur )
+            rc |= api.EnqueueNDRangeKernel( queue, pipe->kMurApply, 2, nullptr, globalMur, local2D, 0, nullptr, nullptr );
 
         if( nPorts > 0 )
         {
             float vSrc = ( step < static_cast<int>( aInput.sourceWave->size() ) )
                                  ? ( *aInput.sourceWave )[step]
                                  : 0.0f;
-            api.SetKernelArg( kPorts, 4, sizeof( int ), &step );
-            api.SetKernelArg( kPorts, 5, sizeof( float ), &vSrc );
-            rc |= api.EnqueueNDRangeKernel( queue, kPorts, 1, nullptr, &globalPorts, nullptr, 0, nullptr, nullptr );
+            api.SetKernelArg( pipe->kPorts, 4, sizeof( int ), &step );
+            api.SetKernelArg( pipe->kPorts, 5, sizeof( float ), &vSrc );
+            rc |= api.EnqueueNDRangeKernel( queue, pipe->kPorts, 1, nullptr, &globalPorts, nullptr, 0, nullptr, nullptr );
         }
 
         if( aInput.recordFieldMap && ( step % 8 == 0 ) )
         {
-            rc |= api.EnqueueNDRangeKernel( queue, kFieldSlice, 2, nullptr, global2D, local2D, 0, nullptr, nullptr );
+            rc |= api.EnqueueNDRangeKernel( queue, pipe->kFieldSlice, 2, nullptr, global2D, local2D, 0, nullptr, nullptr );
         }
 
         if( rc != CL::CL_SUCCESS )
         {
-            cleanup();
             aErrorOut = "OpenCL kernel enqueue failed during timestep " + std::to_string( step )
                         + " (error " + std::to_string( rc ) + ").";
             return false;
@@ -921,7 +1175,7 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
 
         if( executed % chunkSteps == 0 || executed == aInput.maxSteps )
         {
-            api.EnqueueNDRangeKernel( queue, kReduceEng, 1, nullptr, &reduceGlobal, &reduceLocal, 0, nullptr, nullptr );
+            api.EnqueueNDRangeKernel( queue, pipe->kReduceEng, 1, nullptr, &reduceGlobal, &reduceLocal, 0, nullptr, nullptr );
             api.EnqueueReadBuffer( queue, dPartials.mem, CL::CL_TRUE, 0,
                                    reduceGroups * sizeof( float ), partials.data(), 0, nullptr, nullptr );
 
@@ -947,7 +1201,6 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
             if( aProgressCb )
                 aProgressCb( executed, aInput.maxSteps, energyDb, mSamples );
 
-            // Early-stop once pulse has injected and residual field energy decays below endCriteriaDb
             if( executed >= std::min( 600, aInput.maxSteps / 2 ) && peakEnergy > 1e-20
                 && energyDb <= aInput.endCriteriaDb )
             {
@@ -985,11 +1238,10 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     if( aInput.recordFieldMap )
     {
         aOutput.fieldSliceXY.resize( static_cast<size_t>( nx ) * ny, 0.0f );
-        api.EnqueueReadBuffer( queue, dFieldSlice.mem, CL::CL_TRUE, 0, sliceBytes,
+        api.EnqueueReadBuffer( queue, dFieldSlice.mem, CL::CL_TRUE, 0, xyBytes,
                                aOutput.fieldSliceXY.data(), 0, nullptr, nullptr );
     }
 
-    cleanup();
     return true;
 }
 

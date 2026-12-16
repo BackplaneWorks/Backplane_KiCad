@@ -225,6 +225,7 @@ void PANEL_PCBNEW_OPENEMS_PREFERENCES::buildUi()
     SetSizerAndFit( rootSizer );
 
     m_choiceBackend->Bind( wxEVT_CHOICE, &PANEL_PCBNEW_OPENEMS_PREFERENCES::onBackendChanged, this );
+    m_chkGpuAutoFallback->Bind( wxEVT_CHECKBOX, &PANEL_PCBNEW_OPENEMS_PREFERENCES::onBackendChanged, this );
     m_choiceMeshDensity->Bind( wxEVT_CHOICE, &PANEL_PCBNEW_OPENEMS_PREFERENCES::onMeshDensityChanged, this );
     m_btnRefreshGpu->Bind( wxEVT_BUTTON, &PANEL_PCBNEW_OPENEMS_PREFERENCES::onRefreshGpu, this );
     m_btnBrowseBin->Bind( wxEVT_BUTTON, &PANEL_PCBNEW_OPENEMS_PREFERENCES::onBrowseBinary, this );
@@ -238,13 +239,15 @@ void PANEL_PCBNEW_OPENEMS_PREFERENCES::refreshGpuDevices()
     m_choiceGpuDevice->Clear();
     m_gpuDevices = EnumerateGpuDevices();
 
+    bool isDark = GetBackgroundColour().GetLuminance() < 0.5;
+
     if( m_gpuDevices.empty() )
     {
         m_choiceGpuDevice->Append( _( "No OpenCL GPU detected" ) );
         m_choiceGpuDevice->SetSelection( 0 );
         m_lblGpuStatus->SetLabel(
                 _( "GPU Status: No compatible OpenCL GPU found — CPU Multi-thread will be used." ) );
-        m_lblGpuStatus->SetForegroundColour( wxColour( 185, 110, 20 ) );
+        m_lblGpuStatus->SetForegroundColour( isDark ? wxColour( 240, 178, 72 ) : wxColour( 185, 110, 20 ) );
     }
     else
     {
@@ -259,7 +262,7 @@ void PANEL_PCBNEW_OPENEMS_PREFERENCES::refreshGpuDevices()
                 wxString::FromUTF8( d.FormatDisplayLabel() ),
                 wxString::FromUTF8( d.platformName ),
                 wxString::FromUTF8( d.driverVersion ) ) );
-        m_lblGpuStatus->SetForegroundColour( wxColour( 34, 139, 74 ) );
+        m_lblGpuStatus->SetForegroundColour( isDark ? wxColour( 88, 224, 138 ) : wxColour( 24, 128, 64 ) );
     }
 
     std::string detected = DetectExternalOpenEmsBinary();
@@ -280,12 +283,13 @@ void PANEL_PCBNEW_OPENEMS_PREFERENCES::refreshGpuDevices()
 
 void PANEL_PCBNEW_OPENEMS_PREFERENCES::updateControlStates()
 {
-    int  be       = m_choiceBackend->GetSelection();
-    bool isCpuMt  = ( be == static_cast<int>( COMPUTE_BACKEND::CPU_MULTI ) );
-    bool isGpu    = ( be == static_cast<int>( COMPUTE_BACKEND::GPU_OPENCL ) );
-    bool isCustom = ( m_choiceMeshDensity->GetSelection() == static_cast<int>( MESH_DENSITY::CUSTOM ) );
+    int  be          = m_choiceBackend->GetSelection();
+    bool isCpuSingle = ( be == static_cast<int>( COMPUTE_BACKEND::CPU_SINGLE ) );
+    bool isCpuMt     = ( be == static_cast<int>( COMPUTE_BACKEND::CPU_MULTI ) );
+    bool isGpu       = ( be == static_cast<int>( COMPUTE_BACKEND::GPU_OPENCL ) );
+    bool isCustom    = ( m_choiceMeshDensity->GetSelection() == static_cast<int>( MESH_DENSITY::CUSTOM ) );
 
-    m_spinCpuThreads->Enable( isCpuMt || m_chkGpuAutoFallback->GetValue() );
+    m_spinCpuThreads->Enable( isCpuMt || ( !isCpuSingle && m_chkGpuAutoFallback->GetValue() ) );
     m_choiceGpuDevice->Enable( isGpu && !m_gpuDevices.empty() );
     m_spinCustomCell->Enable( isCustom );
 }
@@ -356,9 +360,7 @@ void PANEL_PCBNEW_OPENEMS_PREFERENCES::LoadFromSettings( const GLOBAL_SETTINGS& 
     }
 
     m_chkGpuAutoFallback->SetValue( aSettings.gpuAutoFallback );
-
-    if( !aSettings.openEmsBinaryPath.IsEmpty() )
-        m_txtOpenEmsBin->SetValue( aSettings.openEmsBinaryPath );
+    m_txtOpenEmsBin->SetValue( aSettings.openEmsBinaryPath );
 
     m_spinFStart->SetValue( aSettings.fStartGHz );
     m_spinFStop->SetValue( aSettings.fStopGHz );
@@ -475,14 +477,26 @@ DIALOG_OPENEMS_SETTINGS::DIALOG_OPENEMS_SETTINGS( wxWindow* aParent, GLOBAL_SETT
     m_panel = new PANEL_PCBNEW_OPENEMS_PREFERENCES( this, &m_settings );
     sizer->Add( m_panel, 1, wxEXPAND | wxALL, 4 );
 
+    m_chkApplyGlobal = new wxCheckBox(
+            this, wxID_ANY,
+            _( "Also save as global KiCad Preferences (default: apply to this board's .kicad_ems only)" ) );
+    m_chkApplyGlobal->SetValue( false );
+    sizer->Add( m_chkApplyGlobal, 0, wxLEFT | wxRIGHT | wxTOP, 10 );
+
     wxStdDialogButtonSizer* btnSizer = CreateStdDialogButtonSizer( wxOK | wxCANCEL );
     sizer->Add( btnSizer, 0, wxEXPAND | wxALL, 8 );
 
     SetSizerAndFit( sizer );
     wxSize best = GetBestSize();
-    SetMinSize( wxSize( std::max( best.x + 60, 780 ), std::max( best.y + 10, 600 ) ) );
+    SetMinSize( wxSize( std::max( best.x + 60, 780 ), std::max( best.y + 10, 625 ) ) );
     SetSize( GetMinSize() );
     CentreOnParent();
+}
+
+
+bool DIALOG_OPENEMS_SETTINGS::ApplyToGlobalPreferences() const
+{
+    return m_chkApplyGlobal && m_chkApplyGlobal->GetValue();
 }
 
 

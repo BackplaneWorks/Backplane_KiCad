@@ -34,7 +34,9 @@
 class BOARD;
 class EDA_ITEM;
 class PCB_EDIT_FRAME;
+class mpScaleBase;
 class mpWindow;
+class wxAuiManagerEvent;
 class wxAuiNotebook;
 class wxAuiToolBar;
 class wxButton;
@@ -107,9 +109,12 @@ private:
     void updatePlots();
     void populateSParamPlot();
     void populateImpedancePlot();
+    void populatePhasePlot();
     void populateTimeDomainPlot();
     void appendConsoleLine( const wxString& aLine );
     void updateRunningStateUi( bool aRunning );
+    void onAuiPaneClose( wxAuiManagerEvent& aEvent );
+    void updatePlotHoverReadout( mpWindow* aPlot, const wxPoint& aPos );
 
     void onRun( wxCommandEvent& aEvent );
     void onStop( wxCommandEvent& aEvent );
@@ -139,7 +144,7 @@ private:
     PCB_EDIT_FRAME* getPcbEditFrame() const;
     BOARD*          getActiveBoard() const;
     GLOBAL_SETTINGS getActiveSolverSettings() const;
-    void            setActiveSolverSettings( const GLOBAL_SETTINGS& aSettings );
+    void            setActiveSolverSettings( const GLOBAL_SETTINGS& aSettings, bool aUpdateGlobal );
 
     // State
     PROJECT_SETUP               m_setup;
@@ -180,7 +185,13 @@ private:
     // Plot tabs
     mpWindow*             m_plotSParams        = nullptr;
     mpWindow*             m_plotImpedance      = nullptr;
+    mpWindow*             m_plotPhase          = nullptr;
     mpWindow*             m_plotTimeDomain     = nullptr;
+    mpScaleBase*          m_sParamScaleX       = nullptr;
+    mpScaleBase*          m_impScaleX          = nullptr;
+    mpScaleBase*          m_phaseScaleX        = nullptr;
+    mpScaleBase*          m_timeScaleX         = nullptr;
+    wxStaticText*         m_lblCursorReadout   = nullptr;
     OPENEMS_FIELD_CANVAS* m_fieldCanvas        = nullptr;
     wxCheckBox*           m_chkShowMesh        = nullptr;
     wxCheckBox*           m_chkShowCopper      = nullptr;

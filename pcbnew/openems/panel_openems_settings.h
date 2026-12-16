@@ -113,9 +113,12 @@ public:
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
 
+    bool ApplyToGlobalPreferences() const;
+
 private:
     GLOBAL_SETTINGS&                  m_settings;
-    PANEL_PCBNEW_OPENEMS_PREFERENCES* m_panel = nullptr;
+    PANEL_PCBNEW_OPENEMS_PREFERENCES* m_panel          = nullptr;
+    wxCheckBox*                       m_chkApplyGlobal = nullptr;
 };
 
 } // namespace OPENEMS

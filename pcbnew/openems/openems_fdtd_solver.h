@@ -66,8 +66,13 @@ struct SIMULATION_RESULT
     std::vector<double>                          s21Db;
     std::vector<double>                          s21Deg;
     std::vector<double>                          s12Db;
+    std::vector<double>                          s12Deg;
     std::vector<double>                          s22Db;
+    std::vector<double>                          s22Deg;
     std::vector<double>                          z11MagOhm;
+    std::vector<double>                          z11RealOhm;
+    std::vector<double>                          z11ImagOhm;
+    double                                       reciprocityMaxErr = 0.0;
 
     // Time-domain port waveforms (ns, Volts, Amps)
     std::vector<double>                          timeNs;

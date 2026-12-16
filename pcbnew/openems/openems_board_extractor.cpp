@@ -748,9 +748,7 @@ void BuildGradedMesh( BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& aSolverSett
     double fineStepMm = std::clamp( std::min( coarseStepMm * 0.5, minTraceWidth / 3.0 ), 0.12, coarseStepMm );
     double ratio      = std::clamp( aSolverSettings.gradedMeshRatio, 1.1, 2.0 );
     double padMm      = std::clamp( aSolverSettings.airboxPaddingMm, 0.5, 25.0 );
-    int    pmlCells   = ( aSolverSettings.GetBoundary() == BOUNDARY_TYPE::PML_8 ) ? 6
-                        : ( aSolverSettings.GetBoundary() == BOUNDARY_TYPE::MUR ) ? 4
-                                                                                  : 2;
+    int    pmlCells   = ( aSolverSettings.GetBoundary() == BOUNDARY_TYPE::PML_8 ) ? 8 : 2;
 
     // Collect key X and Y geometry anchors (board region + ports + main trace bounds)
     std::vector<double> xAnchors = { aModel.xMinMm, aModel.xMaxMm };

@@ -253,6 +253,7 @@ OPENEMS_SIMULATOR_FRAME::OPENEMS_SIMULATOR_FRAME( KIWAY* aKiway, wxWindow* aPare
     Bind( EVT_OPENEMS_PROGRESS, &OPENEMS_SIMULATOR_FRAME::onWorkerProgress, this );
     Bind( EVT_OPENEMS_FINISHED, &OPENEMS_SIMULATOR_FRAME::onWorkerFinished, this );
     Bind( wxEVT_CLOSE_WINDOW, &OPENEMS_SIMULATOR_FRAME::onCloseWindow, this );
+    m_auimgr.Bind( wxEVT_AUI_PANE_CLOSE, &OPENEMS_SIMULATOR_FRAME::onAuiPaneClose, this );
     Bind( wxEVT_CHAR_HOOK,
           [this]( wxKeyEvent& aEvt )
           {
@@ -383,11 +384,11 @@ wxWindow* OPENEMS_SIMULATOR_FRAME::buildSideNotebook( wxWindow* aParent )
     wxStaticBoxSizer* portsBox = new wxStaticBoxSizer( wxVERTICAL, setupPanel, _( "EM Ports (50 \u03A9)" ) );
     m_listPorts = new wxListCtrl( portsBox->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, 140 ),
                                   wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_HRULES );
-    m_listPorts->AppendColumn( _( "Port" ), wxLIST_FORMAT_LEFT, 72 );
-    m_listPorts->AppendColumn( _( "Role" ), wxLIST_FORMAT_LEFT, 48 );
-    m_listPorts->AppendColumn( _( "Layer" ), wxLIST_FORMAT_LEFT, 54 );
-    m_listPorts->AppendColumn( _( "Pos (mm)" ), wxLIST_FORMAT_LEFT, 96 );
-    m_listPorts->AppendColumn( _( "Z0" ), wxLIST_FORMAT_RIGHT, 44 );
+    m_listPorts->AppendColumn( _( "Port" ), wxLIST_FORMAT_LEFT, 112 );
+    m_listPorts->AppendColumn( _( "Role" ), wxLIST_FORMAT_LEFT, 42 );
+    m_listPorts->AppendColumn( _( "Layer" ), wxLIST_FORMAT_LEFT, 46 );
+    m_listPorts->AppendColumn( _( "Pos (mm)" ), wxLIST_FORMAT_LEFT, 112 );
+    m_listPorts->AppendColumn( _( "Z0" ), wxLIST_FORMAT_RIGHT, 36 );
     portsBox->Add( m_listPorts, 1, wxEXPAND | wxALL, 4 );
 
     wxBoxSizer* portBtns = new wxBoxSizer( wxHORIZONTAL );
@@ -434,13 +435,17 @@ wxWindow* OPENEMS_SIMULATOR_FRAME::buildSideNotebook( wxWindow* aParent )
     sigs.Add( _( "|Z11| Input Impedance (\u03A9)" ) );
     sigs.Add( _( "V1(t) Port 1 Voltage (V)" ) );
     sigs.Add( _( "V2(t) Port 2 Voltage (V)" ) );
+    sigs.Add( _( "\u2220S11 / \u2220S21 Phase (deg)" ) );
 
     m_checkSignals = new wxCheckListBox( traceBox->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxDefaultSize, sigs );
     m_checkSignals->Check( 0, true );
     m_checkSignals->Check( 1, true );
+    m_checkSignals->Check( 2, false );
+    m_checkSignals->Check( 3, false );
     m_checkSignals->Check( 4, true );
     m_checkSignals->Check( 5, true );
     m_checkSignals->Check( 6, true );
+    m_checkSignals->Check( 7, true );
     m_checkSignals->Bind( wxEVT_CHECKLISTBOX, &OPENEMS_SIMULATOR_FRAME::onSignalToggle, this );
     traceBox->Add( m_checkSignals, 1, wxEXPAND | wxALL, 4 );
     sigSizer->Add( traceBox, 1, wxEXPAND | wxALL, 4 );
@@ -485,16 +490,44 @@ static mpWindow* CreateStyledPlotWindow( wxWindow* aParent )
 
 wxWindow* OPENEMS_SIMULATOR_FRAME::buildPlotNotebook( wxWindow* aParent )
 {
-    m_plotNotebook = new wxAuiNotebook( aParent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+    wxPanel*    outerPanel = new wxPanel( aParent );
+    wxBoxSizer* outerSizer = new wxBoxSizer( wxVERTICAL );
+
+    m_plotNotebook = new wxAuiNotebook( outerPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                         wxAUI_NB_TOP | wxAUI_NB_TAB_SPLIT | wxAUI_NB_TAB_MOVE
                                                 | wxAUI_NB_SCROLL_BUTTONS );
 
-    m_plotSParams   = CreateStyledPlotWindow( m_plotNotebook );
-    m_plotImpedance = CreateStyledPlotWindow( m_plotNotebook );
+    m_plotSParams    = CreateStyledPlotWindow( m_plotNotebook );
     m_plotTimeDomain = CreateStyledPlotWindow( m_plotNotebook );
 
+    // Dual-plot Impedance & Phase tab: top = |Z11|, Re(Z11), Im(Z11) Ohm; bottom = S11/S21 Phase (deg)
+    wxPanel*    impPhasePanel = new wxPanel( m_plotNotebook );
+    wxBoxSizer* impPhaseSizer = new wxBoxSizer( wxVERTICAL );
+    m_plotImpedance           = CreateStyledPlotWindow( impPhasePanel );
+    m_plotPhase               = CreateStyledPlotWindow( impPhasePanel );
+    m_plotImpedance->SetMargins( 18, 20, 38, 72 );
+    m_plotPhase->SetMargins( 18, 20, 38, 72 );
+    impPhaseSizer->Add( m_plotImpedance, 1, wxEXPAND );
+    impPhaseSizer->Add( m_plotPhase, 1, wxEXPAND );
+    impPhasePanel->SetSizer( impPhaseSizer );
+
+    auto bindHover = [this]( mpWindow* aPlot )
+    {
+        aPlot->Bind( wxEVT_MOTION,
+                     [this, aPlot]( wxMouseEvent& aEvt )
+                     {
+                         updatePlotHoverReadout( aPlot, aEvt.GetPosition() );
+                         aEvt.Skip();
+                     } );
+    };
+
+    bindHover( m_plotSParams );
+    bindHover( m_plotImpedance );
+    bindHover( m_plotPhase );
+    bindHover( m_plotTimeDomain );
+
     m_plotNotebook->AddPage( m_plotSParams, _( "S-Parameters (dB)" ), true );
-    m_plotNotebook->AddPage( m_plotImpedance, _( "Impedance & Phase" ), false );
+    m_plotNotebook->AddPage( impPhasePanel, _( "Impedance & Phase" ), false );
     m_plotNotebook->AddPage( m_plotTimeDomain, _( "Time Domain" ), false );
 
     // Mesh & E-Field preview tab
@@ -539,7 +572,16 @@ wxWindow* OPENEMS_SIMULATOR_FRAME::buildPlotNotebook( wxWindow* aParent )
     m_txtXmlPreview->SetFont( wxFont( 9, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL ) );
     m_plotNotebook->AddPage( m_txtXmlPreview, _( "CSXCAD XML" ), false );
 
-    return m_plotNotebook;
+    outerSizer->Add( m_plotNotebook, 1, wxEXPAND );
+
+    m_lblCursorReadout = new wxStaticText(
+            outerPanel, wxID_ANY,
+            _( "Cursor: Move pointer over any plot for live interpolated frequency / S-parameter / impedance readout" ) );
+    m_lblCursorReadout->SetFont( wxFont( 8, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL ) );
+    outerSizer->Add( m_lblCursorReadout, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, 4 );
+
+    outerPanel->SetSizer( outerSizer );
+    return outerPanel;
 }
 
 
@@ -580,7 +622,7 @@ void OPENEMS_SIMULATOR_FRAME::buildAuiPanes()
 
     m_auimgr.AddPane( buildSideNotebook( this ),
                       wxAuiPaneInfo().Name( "side_pane" ).Caption( _( "Setup, Ports & Signals" ) )
-                              .Left().BestSize( 345, 560 ).MinSize( 280, 300 ).CloseButton( true ) );
+                              .Left().BestSize( 376, 560 ).MinSize( 300, 300 ).CloseButton( true ) );
 
     m_auimgr.AddPane( buildPlotNotebook( this ),
                       wxAuiPaneInfo().Name( "plots_pane" ).CenterPane().PaneBorder( false ) );
@@ -618,14 +660,18 @@ GLOBAL_SETTINGS OPENEMS_SIMULATOR_FRAME::getActiveSolverSettings() const
 }
 
 
-void OPENEMS_SIMULATOR_FRAME::setActiveSolverSettings( const GLOBAL_SETTINGS& aSettings )
+void OPENEMS_SIMULATOR_FRAME::setActiveSolverSettings( const GLOBAL_SETTINGS& aSettings, bool aUpdateGlobal )
 {
-    m_setup.solver = aSettings;
+    m_setup.solver                  = aSettings;
+    m_setup.useGlobalSolverSettings = aUpdateGlobal;
 
-    if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+    if( aUpdateGlobal )
     {
-        cfg->m_OpenEms = aSettings;
-        Pgm().GetSettingsManager().Save( cfg );
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        {
+            cfg->m_OpenEms = aSettings;
+            Pgm().GetSettingsManager().Save( cfg );
+        }
     }
 }
 
@@ -813,7 +859,11 @@ void OPENEMS_SIMULATOR_FRAME::refreshBackendBadge()
     m_choiceQuickBackend->SetSelection(
             std::clamp( settings.backend, 0, static_cast<int>( COMPUTE_BACKEND::COUNT ) - 1 ) );
 
-    COMPUTE_BACKEND be = settings.GetBackend();
+    COMPUTE_BACKEND be     = settings.GetBackend();
+    bool            isDark = GetBackgroundColour().GetLuminance() < 0.5;
+    wxColour        okCol  = isDark ? wxColour( 88, 224, 138 ) : wxColour( 24, 128, 64 );
+    wxColour        warnCol = isDark ? wxColour( 240, 178, 72 ) : wxColour( 185, 110, 20 );
+
     if( be == COMPUTE_BACKEND::GPU_OPENCL )
     {
         auto devs = EnumerateGpuDevices();
@@ -822,11 +872,11 @@ void OPENEMS_SIMULATOR_FRAME::refreshBackendBadge()
             int idx = std::clamp( settings.gpuDeviceIndex, 0, static_cast<int>( devs.size() ) - 1 );
             m_lblBackendBadge->SetLabel( wxString::Format(
                     _( "Compute: GPU Accelerated — %s" ), wxString::FromUTF8( devs[idx].FormatDisplayLabel() ) ) );
-            m_lblBackendBadge->SetForegroundColour( wxColour( 26, 138, 72 ) );
+            m_lblBackendBadge->SetForegroundColour( okCol );
             return;
         }
         m_lblBackendBadge->SetLabel( _( "Compute: GPU (no device detected — CPU fallback)" ) );
-        m_lblBackendBadge->SetForegroundColour( wxColour( 185, 110, 20 ) );
+        m_lblBackendBadge->SetForegroundColour( warnCol );
     }
     else if( be == COMPUTE_BACKEND::CPU_MULTI )
     {
@@ -1009,6 +1059,17 @@ void OPENEMS_SIMULATOR_FRAME::onWorkerFinished( wxCommandEvent& )
         {
             double minS11 = *std::min_element( m_lastResult.s11Db.begin(), m_lastResult.s11Db.end() );
             size_t mid    = m_lastResult.freqsGHz.size() / 2;
+            wxString port2Info;
+            if( m_lastResult.numPorts >= 2 && mid < m_lastResult.s21Db.size() )
+            {
+                port2Info = wxString::Format(
+                        _( "S21 @ %.2f GHz: %.2f dB  |  S12: %.2f dB\n"
+                           "Reciprocity: max |S12-S21| = %.4f\n" ),
+                        m_lastResult.freqsGHz[mid], m_lastResult.s21Db[mid],
+                        mid < m_lastResult.s12Db.size() ? m_lastResult.s12Db[mid] : m_lastResult.s21Db[mid],
+                        m_lastResult.reciprocityMaxErr );
+            }
+
             wxString metrics = wxString::Format(
                     _( "Device: %s\n"
                        "Backend: %s%s\n"
@@ -1023,13 +1084,10 @@ void OPENEMS_SIMULATOR_FRAME::onWorkerFinished( wxCommandEvent& )
                     m_lastResult.nx, m_lastResult.ny, m_lastResult.nz, m_lastResult.totalCells,
                     m_lastResult.stepsExecuted, m_lastResult.elapsedMs, m_lastResult.mSamplesPerSec,
                     minS11, m_lastResult.freqsGHz[mid], m_lastResult.s11Db[mid],
-                    m_lastResult.numPorts >= 2
-                            ? wxString::Format( _( "S21 @ %.2f GHz: %.2f dB\n" ),
-                                                m_lastResult.freqsGHz[mid], m_lastResult.s21Db[mid] )
-                            : wxString(),
+                    port2Info,
                     m_lastResult.freqsGHz[mid], m_lastResult.z11MagOhm[mid] );
             m_lblMetrics->SetLabel( metrics );
-            m_lblMetrics->Wrap( 305 );
+            m_lblMetrics->Wrap( 335 );
             m_sideNotebook->Layout();
         }
     }
@@ -1085,6 +1143,7 @@ static void AddCurveToPlot( mpWindow* aPlot, mpScaleBase* aScaleX, mpScaleBase* 
 
 void OPENEMS_SIMULATOR_FRAME::populateSParamPlot()
 {
+    m_sParamScaleX = nullptr;
     m_plotSParams->DelAllLayers( true, false );
 
     auto* xAxis = new OPENEMS_LIN_SCALE<mpScaleX>( _( "Frequency (GHz)" ), wxT( " GHz" ), mpALIGN_BOTTOM );
@@ -1096,6 +1155,7 @@ void OPENEMS_SIMULATOR_FRAME::populateSParamPlot()
 
     m_plotSParams->AddLayer( xAxis, false );
     m_plotSParams->AddLayer( yAxis, false );
+    m_sParamScaleX = xAxis;
 
     if( m_lastResult.success && !m_lastResult.freqsGHz.empty() )
     {
@@ -1115,7 +1175,8 @@ void OPENEMS_SIMULATOR_FRAME::populateSParamPlot()
             AddCurveToPlot( m_plotSParams, xAxis, yAxis, _( "S22 (dB)" ), m_lastResult.freqsGHz,
                             m_lastResult.s22Db, wxColour( 138, 180, 255 ), 2 );
 
-        auto* legend = new mpInfoLegend( wxRect( 88, 22, 120, 48 ), wxTRANSPARENT_BRUSH );
+        // Position legend in the mid-left open area away from the 0 dB S21 passband trace
+        auto* legend = new mpInfoLegend( wxRect( 96, 124, 120, 66 ), wxTRANSPARENT_BRUSH );
         legend->SetVisible( true );
         m_plotSParams->AddLayer( legend, false );
 
@@ -1128,10 +1189,11 @@ void OPENEMS_SIMULATOR_FRAME::populateSParamPlot()
 
 void OPENEMS_SIMULATOR_FRAME::populateImpedancePlot()
 {
+    m_impScaleX = nullptr;
     m_plotImpedance->DelAllLayers( true, false );
 
     auto* xAxis = new OPENEMS_LIN_SCALE<mpScaleX>( _( "Frequency (GHz)" ), wxT( " GHz" ), mpALIGN_BOTTOM );
-    auto* yAxis = new OPENEMS_LIN_SCALE<mpScaleY>( _( "Input Impedance |Z11| (\u03A9)" ), wxT( " \u03A9" ), mpALIGN_LEFT );
+    auto* yAxis = new OPENEMS_LIN_SCALE<mpScaleY>( _( "Input Impedance (\u03A9)" ), wxT( " \u03A9" ), mpALIGN_LEFT );
     xAxis->SetNameAlign( mpALIGN_BOTTOM );
     yAxis->SetNameAlign( mpALIGN_LEFT );
     xAxis->SetPen( wxPen( wxColour( 120, 132, 150 ), 1 ) );
@@ -1139,11 +1201,20 @@ void OPENEMS_SIMULATOR_FRAME::populateImpedancePlot()
 
     m_plotImpedance->AddLayer( xAxis, false );
     m_plotImpedance->AddLayer( yAxis, false );
+    m_impScaleX = xAxis;
 
     if( m_lastResult.success && !m_lastResult.freqsGHz.empty() && m_checkSignals->IsChecked( 4 ) )
     {
         AddCurveToPlot( m_plotImpedance, xAxis, yAxis, _( "|Z11| (\u03A9)" ), m_lastResult.freqsGHz,
                         m_lastResult.z11MagOhm, wxColour( 96, 196, 255 ), 2 );
+
+        if( m_lastResult.z11RealOhm.size() == m_lastResult.freqsGHz.size() )
+            AddCurveToPlot( m_plotImpedance, xAxis, yAxis, _( "Re(Z11) (\u03A9)" ), m_lastResult.freqsGHz,
+                            m_lastResult.z11RealOhm, wxColour( 104, 228, 160 ), 2 );
+
+        if( m_lastResult.z11ImagOhm.size() == m_lastResult.freqsGHz.size() )
+            AddCurveToPlot( m_plotImpedance, xAxis, yAxis, _( "Im(Z11) (\u03A9)" ), m_lastResult.freqsGHz,
+                            m_lastResult.z11ImagOhm, wxColour( 255, 192, 92 ), 2 );
 
         // 50-ohm reference line
         std::vector<double> refX = { m_lastResult.freqsGHz.front(), m_lastResult.freqsGHz.back() };
@@ -1151,7 +1222,7 @@ void OPENEMS_SIMULATOR_FRAME::populateImpedancePlot()
         AddCurveToPlot( m_plotImpedance, xAxis, yAxis, _( "Z0 = 50 \u03A9" ), refX, refY,
                         wxColour( 180, 180, 195 ), 1 );
 
-        auto* legend = new mpInfoLegend( wxRect( 88, 22, 130, 40 ), wxTRANSPARENT_BRUSH );
+        auto* legend = new mpInfoLegend( wxRect( 96, 18, 130, 74 ), wxTRANSPARENT_BRUSH );
         legend->SetVisible( true );
         m_plotImpedance->AddLayer( legend, false );
         m_plotImpedance->Fit();
@@ -1161,8 +1232,48 @@ void OPENEMS_SIMULATOR_FRAME::populateImpedancePlot()
 }
 
 
+void OPENEMS_SIMULATOR_FRAME::populatePhasePlot()
+{
+    if( !m_plotPhase )
+        return;
+
+    m_phaseScaleX = nullptr;
+    m_plotPhase->DelAllLayers( true, false );
+
+    auto* xAxis = new OPENEMS_LIN_SCALE<mpScaleX>( _( "Frequency (GHz)" ), wxT( " GHz" ), mpALIGN_BOTTOM );
+    auto* yAxis = new OPENEMS_LIN_SCALE<mpScaleY>( _( "Phase (deg)" ), wxT( "\u00B0" ), mpALIGN_LEFT );
+    xAxis->SetNameAlign( mpALIGN_BOTTOM );
+    yAxis->SetNameAlign( mpALIGN_LEFT );
+    xAxis->SetPen( wxPen( wxColour( 120, 132, 150 ), 1 ) );
+    yAxis->SetPen( wxPen( wxColour( 120, 132, 150 ), 1 ) );
+
+    m_plotPhase->AddLayer( xAxis, false );
+    m_plotPhase->AddLayer( yAxis, false );
+    m_phaseScaleX = xAxis;
+
+    if( m_lastResult.success && !m_lastResult.freqsGHz.empty() && m_checkSignals->IsChecked( 7 ) )
+    {
+        if( m_lastResult.s11Deg.size() == m_lastResult.freqsGHz.size() )
+            AddCurveToPlot( m_plotPhase, xAxis, yAxis, _( "\u2220S11 (deg)" ), m_lastResult.freqsGHz,
+                            m_lastResult.s11Deg, wxColour( 255, 107, 107 ), 2 );
+
+        if( m_lastResult.numPorts >= 2 && m_lastResult.s21Deg.size() == m_lastResult.freqsGHz.size() )
+            AddCurveToPlot( m_plotPhase, xAxis, yAxis, _( "\u2220S21 (deg)" ), m_lastResult.freqsGHz,
+                            m_lastResult.s21Deg, wxColour( 64, 224, 155 ), 2 );
+
+        auto* legend = new mpInfoLegend( wxRect( 96, 18, 128, 46 ), wxTRANSPARENT_BRUSH );
+        legend->SetVisible( true );
+        m_plotPhase->AddLayer( legend, false );
+        m_plotPhase->Fit();
+    }
+
+    m_plotPhase->UpdateAll();
+}
+
+
 void OPENEMS_SIMULATOR_FRAME::populateTimeDomainPlot()
 {
+    m_timeScaleX = nullptr;
     m_plotTimeDomain->DelAllLayers( true, false );
 
     auto* xAxis = new OPENEMS_LIN_SCALE<mpScaleX>( _( "Time (ns)" ), wxT( " ns" ), mpALIGN_BOTTOM );
@@ -1174,6 +1285,7 @@ void OPENEMS_SIMULATOR_FRAME::populateTimeDomainPlot()
 
     m_plotTimeDomain->AddLayer( xAxis, false );
     m_plotTimeDomain->AddLayer( yAxis, false );
+    m_timeScaleX = xAxis;
 
     if( m_lastResult.success && !m_lastResult.timeNs.empty() )
     {
@@ -1185,7 +1297,7 @@ void OPENEMS_SIMULATOR_FRAME::populateTimeDomainPlot()
             AddCurveToPlot( m_plotTimeDomain, xAxis, yAxis, _( "V2(t) Port 2" ), m_lastResult.timeNs,
                             m_lastResult.portVoltageV[1], wxColour( 64, 224, 155 ), 2 );
 
-        auto* legend = new mpInfoLegend( wxRect( 88, 22, 130, 40 ), wxTRANSPARENT_BRUSH );
+        auto* legend = new mpInfoLegend( wxRect( 96, 22, 130, 46 ), wxTRANSPARENT_BRUSH );
         legend->SetVisible( true );
         m_plotTimeDomain->AddLayer( legend, false );
         m_plotTimeDomain->Fit();
@@ -1199,7 +1311,151 @@ void OPENEMS_SIMULATOR_FRAME::updatePlots()
 {
     populateSParamPlot();
     populateImpedancePlot();
+    populatePhasePlot();
     populateTimeDomainPlot();
+
+    if( m_lblCursorReadout && m_lastResult.success && !m_lastResult.freqsGHz.empty() )
+    {
+        size_t mid = m_lastResult.freqsGHz.size() / 2;
+        if( m_lastResult.numPorts >= 2 && mid < m_lastResult.s21Db.size() )
+        {
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ %.2f GHz:  S11 = %.2f dB  |  S21 = %.2f dB  |  S12 = %.2f dB  |  S22 = %.2f dB  |  |Z11| = %.1f \u03A9  |  \u2220S21 = %.1f\u00B0" ),
+                    m_lastResult.freqsGHz[mid], m_lastResult.s11Db[mid], m_lastResult.s21Db[mid],
+                    mid < m_lastResult.s12Db.size() ? m_lastResult.s12Db[mid] : m_lastResult.s21Db[mid],
+                    mid < m_lastResult.s22Db.size() ? m_lastResult.s22Db[mid] : m_lastResult.s11Db[mid],
+                    mid < m_lastResult.z11MagOhm.size() ? m_lastResult.z11MagOhm[mid] : m_lastResult.z0Ohm,
+                    mid < m_lastResult.s21Deg.size() ? m_lastResult.s21Deg[mid] : 0.0 ) );
+        }
+        else
+        {
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ %.2f GHz:  S11 = %.2f dB  |  |Z11| = %.1f \u03A9  |  \u2220S11 = %.1f\u00B0" ),
+                    m_lastResult.freqsGHz[mid], m_lastResult.s11Db[mid],
+                    mid < m_lastResult.z11MagOhm.size() ? m_lastResult.z11MagOhm[mid] : m_lastResult.z0Ohm,
+                    mid < m_lastResult.s11Deg.size() ? m_lastResult.s11Deg[mid] : 0.0 ) );
+        }
+    }
+}
+
+
+void OPENEMS_SIMULATOR_FRAME::updatePlotHoverReadout( mpWindow* aPlot, const wxPoint& aPos )
+{
+    if( !m_lblCursorReadout || !m_lastResult.success || !aPlot )
+        return;
+
+    auto sampleLinear = []( const std::vector<double>& aX, const std::vector<double>& aY,
+                            double aTargetX, double& aOutY ) -> bool
+    {
+        if( aX.empty() || aX.size() != aY.size() )
+            return false;
+        if( aTargetX <= aX.front() )
+        {
+            aOutY = aY.front();
+            return true;
+        }
+        if( aTargetX >= aX.back() )
+        {
+            aOutY = aY.back();
+            return true;
+        }
+        auto it = std::lower_bound( aX.begin(), aX.end(), aTargetX );
+        size_t i1 = static_cast<size_t>( it - aX.begin() );
+        size_t i0 = ( i1 > 0 ) ? i1 - 1 : 0;
+        double dx = aX[i1] - aX[i0];
+        double t  = ( dx > 1e-12 ) ? ( aTargetX - aX[i0] ) / dx : 0.0;
+        aOutY     = aY[i0] + t * ( aY[i1] - aY[i0] );
+        return true;
+    };
+
+    if( aPlot == m_plotTimeDomain )
+    {
+        if( !m_timeScaleX || m_lastResult.timeNs.empty() )
+            return;
+
+        double tNs = m_timeScaleX->TransformFromPlot( aPlot->p2x( aPos.x ) );
+        tNs        = std::clamp( tNs, m_lastResult.timeNs.front(), m_lastResult.timeNs.back() );
+
+        double v1 = 0.0, v2 = 0.0;
+        bool   hasV1 = ( m_lastResult.numPorts >= 1 )
+                       && sampleLinear( m_lastResult.timeNs, m_lastResult.portVoltageV[0], tNs, v1 );
+        bool   hasV2 = ( m_lastResult.numPorts >= 2 )
+                       && sampleLinear( m_lastResult.timeNs, m_lastResult.portVoltageV[1], tNs, v2 );
+
+        if( hasV1 && hasV2 )
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ t = %.3f ns:  V1(t) = %.4f V  |  V2(t) = %.4f V" ), tNs, v1, v2 ) );
+        else if( hasV1 )
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ t = %.3f ns:  V1(t) = %.4f V" ), tNs, v1 ) );
+        return;
+    }
+
+    mpScaleBase* scaleX = nullptr;
+    if( aPlot == m_plotSParams )
+        scaleX = m_sParamScaleX;
+    else if( aPlot == m_plotImpedance )
+        scaleX = m_impScaleX;
+    else if( aPlot == m_plotPhase )
+        scaleX = m_phaseScaleX;
+
+    if( !scaleX || m_lastResult.freqsGHz.empty() )
+        return;
+
+    double fGHz = scaleX->TransformFromPlot( aPlot->p2x( aPos.x ) );
+    fGHz        = std::clamp( fGHz, m_lastResult.freqsGHz.front(), m_lastResult.freqsGHz.back() );
+
+    double s11 = 0.0, s21 = 0.0, s12 = 0.0, s22 = 0.0;
+    double zMag = 0.0, zRe = 0.0, zIm = 0.0, ph11 = 0.0, ph21 = 0.0;
+    sampleLinear( m_lastResult.freqsGHz, m_lastResult.s11Db, fGHz, s11 );
+    sampleLinear( m_lastResult.freqsGHz, m_lastResult.z11MagOhm, fGHz, zMag );
+    sampleLinear( m_lastResult.freqsGHz, m_lastResult.z11RealOhm, fGHz, zRe );
+    sampleLinear( m_lastResult.freqsGHz, m_lastResult.z11ImagOhm, fGHz, zIm );
+    sampleLinear( m_lastResult.freqsGHz, m_lastResult.s11Deg, fGHz, ph11 );
+
+    if( m_lastResult.numPorts >= 2 )
+    {
+        sampleLinear( m_lastResult.freqsGHz, m_lastResult.s21Db, fGHz, s21 );
+        sampleLinear( m_lastResult.freqsGHz, m_lastResult.s12Db, fGHz, s12 );
+        sampleLinear( m_lastResult.freqsGHz, m_lastResult.s22Db, fGHz, s22 );
+        sampleLinear( m_lastResult.freqsGHz, m_lastResult.s21Deg, fGHz, ph21 );
+
+        if( aPlot == m_plotImpedance || aPlot == m_plotPhase )
+        {
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ %.2f GHz:  |Z11| = %.1f \u03A9 (Re %.1f, Im %+.1f \u03A9)  |  \u2220S11 = %.1f\u00B0  |  \u2220S21 = %.1f\u00B0" ),
+                    fGHz, zMag, zRe, zIm, ph11, ph21 ) );
+        }
+        else
+        {
+            m_lblCursorReadout->SetLabel( wxString::Format(
+                    _( "Cursor @ %.2f GHz:  S11 = %.2f dB  |  S21 = %.2f dB  |  S12 = %.2f dB  |  S22 = %.2f dB  |  |Z11| = %.1f \u03A9  |  \u2220S21 = %.1f\u00B0" ),
+                    fGHz, s11, s21, s12, s22, zMag, ph21 ) );
+        }
+    }
+    else
+    {
+        m_lblCursorReadout->SetLabel( wxString::Format(
+                _( "Cursor @ %.2f GHz:  S11 = %.2f dB  |  |Z11| = %.1f \u03A9 (Re %.1f, Im %+.1f \u03A9)  |  \u2220S11 = %.1f\u00B0" ),
+                fGHz, s11, zMag, zRe, zIm, ph11 ) );
+    }
+}
+
+
+void OPENEMS_SIMULATOR_FRAME::onAuiPaneClose( wxAuiManagerEvent& aEvent )
+{
+    if( wxAuiPaneInfo* pane = aEvent.GetPane() )
+    {
+        if( wxMenuBar* mb = GetMenuBar() )
+        {
+            if( pane->name == "side_pane" )
+                mb->Check( ID_OPENEMS_TOGGLE_SIDE, false );
+            else if( pane->name == "console_pane" )
+                mb->Check( ID_OPENEMS_TOGGLE_CONSOLE, false );
+        }
+    }
+
+    aEvent.Skip();
 }
 
 
@@ -1210,7 +1466,7 @@ void OPENEMS_SIMULATOR_FRAME::ShowSettingsDialog()
 
     if( dlg.ShowModal() == wxID_OK )
     {
-        setActiveSolverSettings( settings );
+        setActiveSolverSettings( settings, dlg.ApplyToGlobalPreferences() );
         saveProjectSetup();
         refreshModelAndUi();
     }
@@ -1369,6 +1625,8 @@ void OPENEMS_SIMULATOR_FRAME::onZoomFit( wxCommandEvent& )
         m_plotSParams->Fit();
     if( m_plotImpedance )
         m_plotImpedance->Fit();
+    if( m_plotPhase )
+        m_plotPhase->Fit();
     if( m_plotTimeDomain )
         m_plotTimeDomain->Fit();
 }
@@ -1389,7 +1647,8 @@ void OPENEMS_SIMULATOR_FRAME::onQuickBackendChanged( wxCommandEvent& )
 {
     GLOBAL_SETTINGS settings = getActiveSolverSettings();
     settings.backend         = std::max( 0, m_choiceQuickBackend->GetSelection() );
-    setActiveSolverSettings( settings );
+    setActiveSolverSettings( settings, false );
+    saveProjectSetup();
     refreshBackendBadge();
 }
 

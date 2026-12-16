@@ -3,10 +3,10 @@
  *
  * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
  *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version 3
- * of the License, or (at your option) any later version.
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 3 of the License, or (at your
+ * option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -26,13 +26,18 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
-#include <cstdio>
 #include <filesystem>
 #include <iomanip>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
+
+#ifndef _WIN32
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace OPENEMS
 {
@@ -90,8 +95,10 @@ static bool PointInPolygon( double px, double py, const std::vector<std::pair<do
     size_t n      = aVerts.size();
     for( size_t i = 0, j = n - 1; i < n; j = i++ )
     {
-        double xi = aVerts[i].first, yi = aVerts[i].second;
-        double xj = aVerts[j].first, yj = aVerts[j].second;
+        double xi        = aVerts[i].first;
+        double yi        = aVerts[i].second;
+        double xj        = aVerts[j].first;
+        double yj        = aVerts[j].second;
         bool   intersect = ( ( yi > py ) != ( yj > py ) )
                            && ( px < ( xj - xi ) * ( py - yi ) / ( yj - yi + 1e-18 ) + xi );
         if( intersect )
@@ -101,14 +108,102 @@ static bool PointInPolygon( double px, double py, const std::vector<std::pair<do
 }
 
 
+/**
+ * Safe argv-based subprocess launcher (no shell invocation; immune to spaces/metacharacters).
+ */
+static bool RunExternalProcessArgv( const std::string& aExecutable,
+                                    const std::vector<std::string>& aArgs,
+                                    const LOG_CALLBACK& aLog,
+                                    int& aExitCodeOut )
+{
+    aExitCodeOut = -1;
+#ifdef _WIN32
+    (void) aExecutable;
+    (void) aArgs;
+    if( aLog )
+        aLog( "External openEMS subprocess execution requires POSIX execv on this build." );
+    return false;
+#else
+    int pipefd[2];
+    if( ::pipe( pipefd ) != 0 )
+        return false;
+
+    pid_t pid = ::fork();
+    if( pid < 0 )
+    {
+        ::close( pipefd[0] );
+        ::close( pipefd[1] );
+        return false;
+    }
+
+    if( pid == 0 )
+    {
+        ::close( pipefd[0] );
+        ::dup2( pipefd[1], STDOUT_FILENO );
+        ::dup2( pipefd[1], STDERR_FILENO );
+        ::close( pipefd[1] );
+
+        std::vector<char*> argv;
+        argv.reserve( aArgs.size() + 2 );
+        argv.push_back( const_cast<char*>( aExecutable.c_str() ) );
+        for( const std::string& a : aArgs )
+            argv.push_back( const_cast<char*>( a.c_str() ) );
+        argv.push_back( nullptr );
+
+        ::execv( aExecutable.c_str(), argv.data() );
+        ::_exit( 127 );
+    }
+
+    ::close( pipefd[1] );
+    std::string pending;
+    char        buf[512];
+    ssize_t     nRead = 0;
+
+    while( ( nRead = ::read( pipefd[0], buf, sizeof( buf ) ) ) > 0 )
+    {
+        pending.append( buf, static_cast<size_t>( nRead ) );
+        size_t pos = 0;
+        while( ( pos = pending.find( '\n' ) ) != std::string::npos )
+        {
+            std::string line = pending.substr( 0, pos );
+            pending.erase( 0, pos + 1 );
+            if( !line.empty() && line.back() == '\r' )
+                line.pop_back();
+            if( !line.empty() && aLog )
+                aLog( "[openEMS] " + line );
+        }
+    }
+
+    if( !pending.empty() && aLog )
+        aLog( "[openEMS] " + pending );
+
+    ::close( pipefd[0] );
+
+    int status = 0;
+    if( ::waitpid( pid, &status, 0 ) > 0 && WIFEXITED( status ) )
+        aExitCodeOut = WEXITSTATUS( status );
+
+    return aExitCodeOut == 0;
+#endif
+}
+
+
 struct FDTD_GRID_DATA
 {
-    int nx = 0;
-    int ny = 0;
-    int nz = 0;
-    float dt = 0.0f;
-    int fieldSliceK = 0;
+    int    nx            = 0;
+    int    ny            = 0;
+    int    nz            = 0;
+    float  dt            = 0.0f;
+    int    fieldSliceK   = 0;
     double fieldSliceZMm = 0.0;
+
+    // 1st-order Mur ABC coefficients (c*dt - d) / (c*dt + d) on each outer face
+    float murCoeffX0 = 0.0f;
+    float murCoeffX1 = 0.0f;
+    float murCoeffY0 = 0.0f;
+    float murCoeffY1 = 0.0f;
+    float murCoeffZ0 = 0.0f;
+    float murCoeffZ1 = 0.0f;
 
     std::vector<float> dx, dy, dz;
     std::vector<float> invDx, invDy, invDz;
@@ -156,52 +251,65 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
 
     for( int i = 0; i < nx; ++i )
     {
-        double d     = ( i + 1 < nx ? ( xMm[i + 1] - xMm[i] ) : ( xMm[nx - 1] - xMm[nx - 2] ) ) * 1e-3;
-        d            = std::max( d, 1e-6 );
-        aGrid.dx[i]  = static_cast<float>( d );
+        double d       = ( i + 1 < nx ? ( xMm[i + 1] - xMm[i] ) : ( xMm[nx - 1] - xMm[nx - 2] ) ) * 1e-3;
+        d              = std::max( d, 1e-6 );
+        aGrid.dx[i]    = static_cast<float>( d );
         aGrid.invDx[i] = static_cast<float>( 1.0 / d );
-        minDx        = std::min( minDx, d );
+        minDx          = std::min( minDx, d );
     }
 
     for( int j = 0; j < ny; ++j )
     {
-        double d     = ( j + 1 < ny ? ( yMm[j + 1] - yMm[j] ) : ( yMm[ny - 1] - yMm[ny - 2] ) ) * 1e-3;
-        d            = std::max( d, 1e-6 );
-        aGrid.dy[j]  = static_cast<float>( d );
+        double d       = ( j + 1 < ny ? ( yMm[j + 1] - yMm[j] ) : ( yMm[ny - 1] - yMm[ny - 2] ) ) * 1e-3;
+        d              = std::max( d, 1e-6 );
+        aGrid.dy[j]    = static_cast<float>( d );
         aGrid.invDy[j] = static_cast<float>( 1.0 / d );
-        minDy        = std::min( minDy, d );
+        minDy          = std::min( minDy, d );
     }
 
     for( int k = 0; k < nz; ++k )
     {
-        double d     = ( k + 1 < nz ? ( zMm[k + 1] - zMm[k] ) : ( zMm[nz - 1] - zMm[nz - 2] ) ) * 1e-3;
-        d            = std::max( d, 1e-6 );
-        aGrid.dz[k]  = static_cast<float>( d );
+        double d       = ( k + 1 < nz ? ( zMm[k + 1] - zMm[k] ) : ( zMm[nz - 1] - zMm[nz - 2] ) ) * 1e-3;
+        d              = std::max( d, 1e-6 );
+        aGrid.dz[k]    = static_cast<float>( d );
         aGrid.invDz[k] = static_cast<float>( 1.0 / d );
-        minDz        = std::min( minDz, d );
+        minDz          = std::min( minDz, d );
     }
 
     for( int i = 0; i < nx; ++i )
     {
-        double dd         = ( i > 0 && i + 1 < nx ) ? 0.5 * ( aGrid.dx[i - 1] + aGrid.dx[i] ) : aGrid.dx[i];
+        double dd          = ( i > 0 && i + 1 < nx ) ? 0.5 * ( aGrid.dx[i - 1] + aGrid.dx[i] ) : aGrid.dx[i];
         aGrid.invDxDual[i] = static_cast<float>( 1.0 / dd );
     }
 
     for( int j = 0; j < ny; ++j )
     {
-        double dd         = ( j > 0 && j + 1 < ny ) ? 0.5 * ( aGrid.dy[j - 1] + aGrid.dy[j] ) : aGrid.dy[j];
+        double dd          = ( j > 0 && j + 1 < ny ) ? 0.5 * ( aGrid.dy[j - 1] + aGrid.dy[j] ) : aGrid.dy[j];
         aGrid.invDyDual[j] = static_cast<float>( 1.0 / dd );
     }
 
     for( int k = 0; k < nz; ++k )
     {
-        double dd         = ( k > 0 && k + 1 < nz ) ? 0.5 * ( aGrid.dz[k - 1] + aGrid.dz[k] ) : aGrid.dz[k];
+        double dd          = ( k > 0 && k + 1 < nz ) ? 0.5 * ( aGrid.dz[k - 1] + aGrid.dz[k] ) : aGrid.dz[k];
         aGrid.invDzDual[k] = static_cast<float>( 1.0 / dd );
     }
 
     // Courant-Friedrichs-Lewy stability timestep
     double cflDt = 0.95 / ( kC0 * std::sqrt( 1.0 / ( minDx * minDx ) + 1.0 / ( minDy * minDy ) + 1.0 / ( minDz * minDz ) ) );
     aGrid.dt     = static_cast<float>( cflDt );
+
+    auto murCoeff = [&]( double aCellSizeM ) -> float
+    {
+        double cdt = kC0 * cflDt;
+        return static_cast<float>( ( cdt - aCellSizeM ) / ( cdt + aCellSizeM ) );
+    };
+
+    aGrid.murCoeffX0 = murCoeff( aGrid.dx[0] );
+    aGrid.murCoeffX1 = murCoeff( aGrid.dx[nx - 2] );
+    aGrid.murCoeffY0 = murCoeff( aGrid.dy[0] );
+    aGrid.murCoeffY1 = murCoeff( aGrid.dy[ny - 2] );
+    aGrid.murCoeffZ0 = murCoeff( aGrid.dz[0] );
+    aGrid.murCoeffZ1 = murCoeff( aGrid.dz[nz - 2] );
 
     // Per-edge permittivity, conductivity, and PEC masks
     std::vector<float>   epsX( total, 1.0f ), epsY( total, 1.0f ), epsZ( total, 1.0f );
@@ -242,7 +350,6 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
                     size_t id = GridIdx( i, j, k, nx, ny );
                     if( inXY )
                     {
-                        // Interface averaging for tangential E on boundary of substrate
                         bool onBoundary = ( std::abs( zNode - sl.zBottomMm ) < 0.04
                                             || std::abs( zNode - sl.zTopMm ) < 0.04 );
                         float effEr     = onBoundary ? 0.5f * ( 1.0f + er ) : er;
@@ -262,7 +369,6 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         }
     }
 
-    // Helper to stamp a 2D copper point/region onto tangential Ex/Ey at copper Z-plane k
     auto stampMetalXY = [&]( int i, int j, int k )
     {
         if( i < 1 || i >= nx - 1 || j < 1 || j >= ny - 1 || k < 1 || k >= nz - 1 )
@@ -273,7 +379,6 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         pecY[id]  = 1;
     };
 
-    // Track whether any copper exists on the primary reference layer
     std::set<PCB_LAYER_ID> layersWithCopper;
 
     // 2. Rasterize copper segments
@@ -389,8 +494,8 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
     // 5. Rasterize vias
     for( const COPPER_VIA& via : aModel.vias )
     {
-        int    k0 = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( via.bottomLayer ) );
-        int    k1 = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( via.topLayer ) );
+        int k0 = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( via.bottomLayer ) );
+        int k1 = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( via.topLayer ) );
         if( k0 > k1 )
             std::swap( k0, k1 );
 
@@ -420,8 +525,7 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         }
     }
 
-    // 6. If ports reference a ground layer that has zero copper polygons on the board,
-    // synthesize a microstrip reference ground plane across the board footprint on that layer
+    // 6. Synthesize microstrip ground reference plane if port reference layer has zero copper polygons
     for( const PORT_CONFIG& port : aModel.ports )
     {
         if( layersWithCopper.count( port.referenceLayer ) == 0 )
@@ -441,9 +545,7 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
             }
 
             if( aLog )
-            {
                 aLog( "Note: Reference layer has no copper zones; applying microstrip ground reference plane." );
-            }
         }
     }
 
@@ -453,10 +555,10 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
 
     for( const PORT_CONFIG& p : aModel.ports )
     {
-        int i0 = FindNearestIndex( xMm, p.xMm - 0.5 * p.widthMm );
-        int i1 = FindNearestIndex( xMm, p.xMm + 0.5 * p.widthMm );
-        int j0 = FindNearestIndex( yMm, p.yMm - 0.5 * p.lengthMm );
-        int j1 = FindNearestIndex( yMm, p.yMm + 0.5 * p.lengthMm );
+        int i0   = FindNearestIndex( xMm, p.xMm - 0.5 * p.widthMm );
+        int i1   = FindNearestIndex( xMm, p.xMm + 0.5 * p.widthMm );
+        int j0   = FindNearestIndex( yMm, p.yMm - 0.5 * p.lengthMm );
+        int j1   = FindNearestIndex( yMm, p.yMm + 0.5 * p.lengthMm );
         int kSig = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( p.signalLayer ) );
         int kRef = FindNearestIndex( zMm, aModel.GetCopperLayerZMidMm( p.referenceLayer ) );
 
@@ -470,7 +572,6 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         k0 = std::clamp( k0, 1, nz - 3 );
         k1 = std::clamp( std::max( k0 + 1, k1 ), 2, nz - 2 );
 
-        // Compute exact dual cross-sectional area A (m^2) and height h (m)
         double widthM = 0.0;
         for( int i = i0; i <= i1; ++i )
             widthM += 1.0 / aGrid.invDxDual[i];
@@ -483,9 +584,9 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         for( int k = k0; k < k1; ++k )
             heightM += aGrid.dz[k];
 
-        double areaM2     = std::max( 1e-12, widthM * lenM );
-        double rOhm       = std::max( 1.0, p.impedanceOhm );
-        float  sigmaPort  = static_cast<float>( heightM / ( rOhm * areaM2 ) );
+        double areaM2    = std::max( 1e-12, widthM * lenM );
+        double rOhm      = std::max( 1.0, p.impedanceOhm );
+        float  sigmaPort = static_cast<float>( heightM / ( rOhm * areaM2 ) );
 
         for( int k = k0; k < k1; ++k )
         {
@@ -494,13 +595,12 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
                 for( int i = i0; i <= i1; ++i )
                 {
                     size_t id = GridIdx( i, j, k, nx, ny );
-                    pecZ[id]  = 0; // Ensure port gap is not shorted by PEC
+                    pecZ[id]  = 0;
                     sigZ[id] += sigmaPort;
                 }
             }
         }
 
-        // Ensure top and bottom port caps touch copper
         for( int j = j0; j <= j1; ++j )
         {
             for( int i = i0; i <= i1; ++i )
@@ -526,17 +626,21 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         aGrid.ports.push_back( pd );
 
         if( p.active )
-            primarySignalK = std::max( k0, kSig - 1 ); // Just below signal trace (inside substrate where Ez peaks!)
+            primarySignalK = std::max( k0, kSig - 1 );
     }
 
     aGrid.fieldSliceK   = std::clamp( primarySignalK, 1, nz - 2 );
     aGrid.fieldSliceZMm = zMm[aGrid.fieldSliceK];
 
-    // 8. Precompute branchless FDTD coefficients (ca, cb, da, db) with matched-impedance PML_8 / MUR
+    // 8. Precompute branchless FDTD coefficients:
+    // - PML_8: 8-cell graded matched-impedance PML (sigma_e/eps0 == sigma_m/mu0) + Mur 1st-order outer termination
+    // - MUR:   pure 1st-order Mur ABC on all 6 outer faces (zero interior sponge)
+    // - PEC:   perfect electric conductor outer walls (tangential E = 0)
+    // - PMC:   perfect magnetic conductor outer walls (tangential H = 0)
     BOUNDARY_TYPE bc       = aSettings.GetBoundary();
-    int           pmlThick = ( bc == BOUNDARY_TYPE::PML_8 ) ? 6 : ( bc == BOUNDARY_TYPE::MUR ? 4 : 0 );
+    int           pmlThick = ( bc == BOUNDARY_TYPE::PML_8 ) ? 8 : 0;
     double        avgCellM = ( minDx + minDy + minDz ) / 3.0;
-    double        sigMaxE  = ( pmlThick > 0 ) ? ( 2.2 / ( kEta0 * std::max( avgCellM, 1e-4 ) * pmlThick ) ) : 0.0;
+    double        sigMaxE  = ( pmlThick > 0 ) ? ( 2.6 / ( kEta0 * std::max( avgCellM, 1e-4 ) * pmlThick ) ) : 0.0;
 
     auto pmlFactor = [&]( int idx, int n ) -> double
     {
@@ -566,19 +670,17 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
             double fy = pmlFactor( j, ny );
             for( int i = 0; i < nx; ++i )
             {
-                double fx   = pmlFactor( i, nx );
-                double fpml = std::min( 1.5, fx + fy + fz );
-                size_t id   = GridIdx( i, j, k, nx, ny );
+                double fx        = pmlFactor( i, nx );
+                double fpml      = std::min( 1.5, fx + fy + fz );
+                size_t id        = GridIdx( i, j, k, nx, ny );
+                bool   outerFace = ( i == 0 || i == nx - 1 || j == 0 || j == ny - 1 || k == 0 || k == nz - 1 );
 
-                bool outerFace = ( i == 0 || i == nx - 1 || j == 0 || j == ny - 1 || k == 0 || k == nz - 1 );
-
-                // Matched PML electric & magnetic conductivities: sigma_m / mu0 == sigma_e / eps0
                 double pmlSigE = sigMaxE * fpml;
                 double pmlSigM = pmlSigE * ( kMu0 / kEps0 );
 
                 auto fillE = [&]( float epsRel, float sigVal, uint8_t isPec, float& ca, float& cb )
                 {
-                    if( isPec || ( outerFace && bc != BOUNDARY_TYPE::PMC ) )
+                    if( isPec || ( outerFace && bc == BOUNDARY_TYPE::PEC ) )
                     {
                         ca = 0.0f;
                         cb = 0.0f;
@@ -636,10 +738,10 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
 
         for( int n = 0; n < maxSteps; ++n )
         {
-            double t   = n * dt;
-            double arg = ( t - t0 ) / tau;
-            double env = std::exp( -arg * arg );
-            double val = baseband ? env : ( env * std::cos( 2.0 * kPi * f0 * ( t - t0 ) ) );
+            double t            = n * dt;
+            double arg          = ( t - t0 ) / tau;
+            double env          = std::exp( -arg * arg );
+            double val          = baseband ? env : ( env * std::cos( 2.0 * kPi * f0 * ( t - t0 ) ) );
             aGrid.sourceWave[n] = static_cast<float>( val );
         }
     }
@@ -648,8 +750,8 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         double ramp = 2.0 / std::max( 1e8, f0 );
         for( int n = 0; n < maxSteps; ++n )
         {
-            double t = n * dt;
-            double w = std::min( 1.0, t / ramp );
+            double t            = n * dt;
+            double w            = std::min( 1.0, t / ramp );
             aGrid.sourceWave[n] = static_cast<float>( w * std::sin( 2.0 * kPi * f0 * t ) );
         }
     }
@@ -659,7 +761,7 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
         double t0  = 4.0 * tau;
         for( int n = 0; n < maxSteps; ++n )
         {
-            double arg = ( n * dt - t0 ) / tau;
+            double arg          = ( n * dt - t0 ) / tau;
             aGrid.sourceWave[n] = static_cast<float>( std::exp( -arg * arg ) );
         }
     }
@@ -668,16 +770,17 @@ static bool BuildFdtdGrid( const BOARD_EM_MODEL& aModel, const GLOBAL_SETTINGS& 
 }
 
 
-// Reusable fast spin/cv barrier for multi-threaded CPU FDTD slices
 class SIMPLE_BARRIER
 {
 public:
-    explicit SIMPLE_BARRIER( int aThreads ) : m_threshold( aThreads ), m_count( aThreads ), m_generation( 0 ) {}
+    explicit SIMPLE_BARRIER( int aThreads ) :
+            m_threshold( aThreads ), m_count( aThreads ), m_generation( 0 )
+    {}
 
     void Wait()
     {
         std::unique_lock<std::mutex> lk( m_mtx );
-        int gen = m_generation;
+        int                          gen = m_generation;
         if( --m_count == 0 )
         {
             ++m_generation;
@@ -700,7 +803,7 @@ private:
 
 
 static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSettings,
-                        int aNumThreads, GPU_FDTD_OUTPUT& aOut,
+                        int aNumThreads, bool aRecordFieldMap, GPU_FDTD_OUTPUT& aOut,
                         std::atomic<bool>* aCancelFlag, const PROGRESS_CALLBACK& aProgressCb,
                         std::string& aErrorOut )
 {
@@ -710,17 +813,123 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
     const size_t totalCells = static_cast<size_t>( nx ) * ny * nz;
     const int    nPorts     = static_cast<int>( aGrid.ports.size() );
     const int    maxSteps   = aSettings.maxTimesteps;
+    const bool   useMur     = ( aSettings.GetBoundary() == BOUNDARY_TYPE::MUR
+                                || aSettings.GetBoundary() == BOUNDARY_TYPE::PML_8 );
 
     std::vector<float> Ex( totalCells, 0.0f ), Ey( totalCells, 0.0f ), Ez( totalCells, 0.0f );
     std::vector<float> Hx( totalCells, 0.0f ), Hy( totalCells, 0.0f ), Hz( totalCells, 0.0f );
 
+    // 1st-order Mur ABC saved neighbor planes (exact match to OpenCL fdtd_mur_save / fdtd_mur_apply)
+    std::vector<float> murX0Ey, murX0Ez, murX1Ey, murX1Ez;
+    std::vector<float> murY0Ex, murY0Ez, murY1Ex, murY1Ez;
+    std::vector<float> murZ0Ex, murZ0Ey, murZ1Ex, murZ1Ey;
+    if( useMur )
+    {
+        murX0Ey.assign( static_cast<size_t>( ny ) * nz, 0.0f );
+        murX0Ez.assign( static_cast<size_t>( ny ) * nz, 0.0f );
+        murX1Ey.assign( static_cast<size_t>( ny ) * nz, 0.0f );
+        murX1Ez.assign( static_cast<size_t>( ny ) * nz, 0.0f );
+        murY0Ex.assign( static_cast<size_t>( nx ) * nz, 0.0f );
+        murY0Ez.assign( static_cast<size_t>( nx ) * nz, 0.0f );
+        murY1Ex.assign( static_cast<size_t>( nx ) * nz, 0.0f );
+        murY1Ez.assign( static_cast<size_t>( nx ) * nz, 0.0f );
+        murZ0Ex.assign( static_cast<size_t>( nx ) * ny, 0.0f );
+        murZ0Ey.assign( static_cast<size_t>( nx ) * ny, 0.0f );
+        murZ1Ex.assign( static_cast<size_t>( nx ) * ny, 0.0f );
+        murZ1Ey.assign( static_cast<size_t>( nx ) * ny, 0.0f );
+    }
+
     aOut.portVoltage.assign( static_cast<size_t>( maxSteps ) * std::max( 1, nPorts ), 0.0f );
     aOut.portCurrent.assign( static_cast<size_t>( maxSteps ) * std::max( 1, nPorts ), 0.0f );
-    aOut.fieldSliceXY.assign( static_cast<size_t>( nx ) * ny, 0.0f );
+    if( aRecordFieldMap )
+        aOut.fieldSliceXY.assign( static_cast<size_t>( nx ) * ny, 0.0f );
     aOut.energySteps.clear();
     aOut.energyDb.clear();
 
     const int nThreads = std::clamp( aNumThreads, 1, std::max( 1, nz - 1 ) );
+
+    auto murSave = [&]()
+    {
+        for( int v = 0; v < nz; ++v )
+        {
+            for( int u = 0; u < ny; ++u )
+            {
+                size_t off   = static_cast<size_t>( v ) * ny + u;
+                murX0Ey[off] = Ey[GridIdx( 1, u, v, nx, ny )];
+                murX0Ez[off] = Ez[GridIdx( 1, u, v, nx, ny )];
+                murX1Ey[off] = Ey[GridIdx( nx - 2, u, v, nx, ny )];
+                murX1Ez[off] = Ez[GridIdx( nx - 2, u, v, nx, ny )];
+            }
+            for( int u = 0; u < nx; ++u )
+            {
+                size_t off   = static_cast<size_t>( v ) * nx + u;
+                murY0Ex[off] = Ex[GridIdx( u, 1, v, nx, ny )];
+                murY0Ez[off] = Ez[GridIdx( u, 1, v, nx, ny )];
+                murY1Ex[off] = Ex[GridIdx( u, ny - 2, v, nx, ny )];
+                murY1Ez[off] = Ez[GridIdx( u, ny - 2, v, nx, ny )];
+            }
+        }
+        for( int v = 0; v < ny; ++v )
+        {
+            for( int u = 0; u < nx; ++u )
+            {
+                size_t off   = static_cast<size_t>( v ) * nx + u;
+                murZ0Ex[off] = Ex[GridIdx( u, v, 1, nx, ny )];
+                murZ0Ey[off] = Ey[GridIdx( u, v, 1, nx, ny )];
+                murZ1Ex[off] = Ex[GridIdx( u, v, nz - 2, nx, ny )];
+                murZ1Ey[off] = Ey[GridIdx( u, v, nz - 2, nx, ny )];
+            }
+        }
+    };
+
+    auto murApply = [&]()
+    {
+        for( int v = 1; v < nz - 1; ++v )
+        {
+            for( int u = 1; u < ny - 1; ++u )
+            {
+                size_t off = static_cast<size_t>( v ) * ny + u;
+                size_t b0  = GridIdx( 0, u, v, nx, ny );
+                size_t i0  = GridIdx( 1, u, v, nx, ny );
+                Ey[b0]     = murX0Ey[off] + aGrid.murCoeffX0 * ( Ey[i0] - Ey[b0] );
+                Ez[b0]     = murX0Ez[off] + aGrid.murCoeffX0 * ( Ez[i0] - Ez[b0] );
+
+                size_t b1 = GridIdx( nx - 1, u, v, nx, ny );
+                size_t i1 = GridIdx( nx - 2, u, v, nx, ny );
+                Ey[b1]    = murX1Ey[off] + aGrid.murCoeffX1 * ( Ey[i1] - Ey[b1] );
+                Ez[b1]    = murX1Ez[off] + aGrid.murCoeffX1 * ( Ez[i1] - Ez[b1] );
+            }
+            for( int u = 1; u < nx - 1; ++u )
+            {
+                size_t off = static_cast<size_t>( v ) * nx + u;
+                size_t b0  = GridIdx( u, 0, v, nx, ny );
+                size_t i0  = GridIdx( u, 1, v, nx, ny );
+                Ex[b0]     = murY0Ex[off] + aGrid.murCoeffY0 * ( Ex[i0] - Ex[b0] );
+                Ez[b0]     = murY0Ez[off] + aGrid.murCoeffY0 * ( Ez[i0] - Ez[b0] );
+
+                size_t b1 = GridIdx( u, ny - 1, v, nx, ny );
+                size_t i1 = GridIdx( u, ny - 2, v, nx, ny );
+                Ex[b1]    = murY1Ex[off] + aGrid.murCoeffY1 * ( Ex[i1] - Ex[b1] );
+                Ez[b1]    = murY1Ez[off] + aGrid.murCoeffY1 * ( Ez[i1] - Ez[b1] );
+            }
+        }
+        for( int v = 1; v < ny - 1; ++v )
+        {
+            for( int u = 1; u < nx - 1; ++u )
+            {
+                size_t off = static_cast<size_t>( v ) * nx + u;
+                size_t b0  = GridIdx( u, v, 0, nx, ny );
+                size_t i0  = GridIdx( u, v, 1, nx, ny );
+                Ex[b0]     = murZ0Ex[off] + aGrid.murCoeffZ0 * ( Ex[i0] - Ex[b0] );
+                Ey[b0]     = murZ0Ey[off] + aGrid.murCoeffZ0 * ( Ey[i0] - Ey[b0] );
+
+                size_t b1 = GridIdx( u, v, nz - 1, nx, ny );
+                size_t i1 = GridIdx( u, v, nz - 2, nx, ny );
+                Ex[b1]    = murZ1Ex[off] + aGrid.murCoeffZ1 * ( Ex[i1] - Ex[b1] );
+                Ey[b1]    = murZ1Ey[off] + aGrid.murCoeffZ1 * ( Ey[i1] - Ey[b1] );
+            }
+        }
+    };
 
     auto updateHRange = [&]( int kBegin, int kEnd )
     {
@@ -857,7 +1066,7 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
             aOut.portCurrent[static_cast<size_t>( step ) * nPorts + p] = iLoop;
         }
 
-        if( aSettings.outputFieldDump && ( step % 8 == 0 ) )
+        if( aRecordFieldMap && ( step % 8 == 0 ) )
         {
             int ks = aGrid.fieldSliceK;
             for( int j = 0; j < ny; ++j )
@@ -883,9 +1092,9 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
         return e;
     };
 
-    auto   tStart     = std::chrono::steady_clock::now();
-    int    executed   = 0;
-    double peakEnergy = 0.0;
+    auto      tStart     = std::chrono::steady_clock::now();
+    int       executed   = 0;
+    double    peakEnergy = 0.0;
     const int chunkSteps = 200;
 
     if( nThreads <= 1 )
@@ -899,7 +1108,11 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
             }
 
             updateHRange( 0, nz - 1 );
+            if( useMur )
+                murSave();
             updateERange( 0, nz - 1 );
+            if( useMur )
+                murApply();
             applyPortsAndProbes( step );
             executed = step + 1;
 
@@ -957,11 +1170,18 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
                             updateHRange( kBegin, kEnd );
                             barrier.Wait();
 
+                            if( useMur && tid == 0 )
+                                murSave();
+                            if( useMur )
+                                barrier.Wait();
+
                             updateERange( kBegin, kEnd );
                             barrier.Wait();
 
                             if( tid == 0 )
                             {
+                                if( useMur )
+                                    murApply();
                                 applyPortsAndProbes( step );
                                 executed = step + 1;
 
@@ -1032,151 +1252,152 @@ static bool RunCpuFdtd( const FDTD_GRID_DATA& aGrid, const GLOBAL_SETTINGS& aSet
 }
 
 
-static void PostProcessSParameters( const FDTD_GRID_DATA& aGrid, const GPU_FDTD_OUTPUT& aRaw,
-                                    const GLOBAL_SETTINGS& aSettings, SIMULATION_RESULT& aRes )
+static void AccumulateDriveColumnDFT( const FDTD_GRID_DATA& aGrid, const GPU_FDTD_OUTPUT& aRaw,
+                                      int aDrivePort, SIMULATION_RESULT& aRes )
 {
-    const int nPorts = static_cast<int>( aGrid.ports.size() );
-    const int nSteps = aRaw.stepsExecuted;
-    const double dt  = static_cast<double>( aGrid.dt );
+    const int    nPorts = static_cast<int>( aGrid.ports.size() );
+    const int    nSteps = aRaw.stepsExecuted;
+    const double dt     = static_cast<double>( aGrid.dt );
+    const size_t nFreq  = aRes.freqsGHz.size();
 
-    aRes.numPorts = nPorts;
-    aRes.z0Ohm    = ( nPorts > 0 ) ? static_cast<double>( aGrid.ports[0].impedanceOhm ) : 50.0;
-
-    // Copy time-domain waveforms
-    aRes.timeNs.resize( nSteps );
-    aRes.sourceVoltageV.resize( nSteps );
-    for( int n = 0; n < nSteps; ++n )
-    {
-        aRes.timeNs[n]         = n * dt * 1e9;
-        aRes.sourceVoltageV[n] = ( n < static_cast<int>( aGrid.sourceWave.size() ) )
-                                         ? static_cast<double>( aGrid.sourceWave[n] )
-                                         : 0.0;
-    }
-
-    aRes.portVoltageV.assign( nPorts, std::vector<double>( nSteps, 0.0 ) );
-    aRes.portCurrentA.assign( nPorts, std::vector<double>( nSteps, 0.0 ) );
-
-    for( int n = 0; n < nSteps; ++n )
-    {
-        for( int p = 0; p < nPorts; ++p )
-        {
-            aRes.portVoltageV[p][n] = aRaw.portVoltage[static_cast<size_t>( n ) * nPorts + p];
-            aRes.portCurrentA[p][n] = aRaw.portCurrent[static_cast<size_t>( n ) * nPorts + p];
-        }
-    }
-
-    // Frequency sweep grid
-    int nFreq = std::max( 5, aSettings.freqPoints );
-    aRes.freqsGHz.resize( nFreq );
-    for( int fi = 0; fi < nFreq; ++fi )
-    {
-        double t         = static_cast<double>( fi ) / static_cast<double>( nFreq - 1 );
-        aRes.freqsGHz[fi] = aSettings.fStartGHz + t * ( aSettings.fStopGHz - aSettings.fStartGHz );
-    }
-
-    if( nPorts <= 0 || nSteps <= 0 )
+    if( nPorts <= 0 || nSteps <= 0 || nFreq == 0 )
         return;
 
-    int activePort = 0;
-    for( int p = 0; p < nPorts; ++p )
+    // Preserve Port 0 (primary drive) time-domain waveforms for interactive plotting
+    if( aDrivePort == 0 )
     {
-        if( aGrid.ports[p].active != 0 )
+        aRes.timeNs.resize( nSteps );
+        aRes.sourceVoltageV.resize( nSteps );
+        for( int n = 0; n < nSteps; ++n )
         {
-            activePort = p;
-            break;
+            aRes.timeNs[n]         = n * dt * 1e9;
+            aRes.sourceVoltageV[n] = ( n < static_cast<int>( aGrid.sourceWave.size() ) )
+                                             ? static_cast<double>( aGrid.sourceWave[n] )
+                                             : 0.0;
+        }
+
+        aRes.portVoltageV.assign( nPorts, std::vector<double>( nSteps, 0.0 ) );
+        aRes.portCurrentA.assign( nPorts, std::vector<double>( nSteps, 0.0 ) );
+
+        for( int n = 0; n < nSteps; ++n )
+        {
+            for( int p = 0; p < nPorts; ++p )
+            {
+                aRes.portVoltageV[p][n] = aRaw.portVoltage[static_cast<size_t>( n ) * nPorts + p];
+                aRes.portCurrentA[p][n] = aRaw.portCurrent[static_cast<size_t>( n ) * nPorts + p];
+            }
         }
     }
 
-    aRes.sMatrix.assign( nFreq, std::vector<std::complex<double>>( nPorts * nPorts, { 0.0, 0.0 } ) );
-    aRes.zInPort1Ohm.resize( nFreq );
-    aRes.s11Db.resize( nFreq, -60.0 );
-    aRes.s11Deg.resize( nFreq, 0.0 );
-    aRes.s21Db.resize( nFreq, -60.0 );
-    aRes.s21Deg.resize( nFreq, 0.0 );
-    aRes.s12Db.resize( nFreq, -60.0 );
-    aRes.s22Db.resize( nFreq, -60.0 );
-    aRes.z11MagOhm.resize( nFreq, 50.0 );
-
-    // Exact DFT of V_p(t) and half-timestep aligned I_p(t) -> Kurokawa power waves a_p, b_p
-    for( int fi = 0; fi < nFreq; ++fi )
+    for( size_t fi = 0; fi < nFreq; ++fi )
     {
         double fHz   = std::max( 1e6, aRes.freqsGHz[fi] * 1e9 );
         double omega = 2.0 * kPi * fHz;
 
-        // Incremental phasor recurrence avoids calling sin/cos inside inner loop
-        std::complex<double> wStep( std::cos( -omega * dt ), std::sin( -omega * dt ) );
-        std::complex<double> wCur( 1.0, 0.0 );
-
+        std::complex<double>              wStep( std::cos( -omega * dt ), std::sin( -omega * dt ) );
+        std::complex<double>              wCur( 1.0, 0.0 );
         std::vector<std::complex<double>> vf( nPorts, { 0.0, 0.0 } );
         std::vector<std::complex<double>> ifreq( nPorts, { 0.0, 0.0 } );
         std::complex<double>              vsf( 0.0, 0.0 );
 
         for( int n = 0; n < nSteps; ++n )
         {
-            vsf += aRes.sourceVoltageV[n] * wCur;
+            double vs = ( n < static_cast<int>( aGrid.sourceWave.size() ) )
+                                ? static_cast<double>( aGrid.sourceWave[n] )
+                                : 0.0;
+            vsf += vs * wCur;
             for( int p = 0; p < nPorts; ++p )
             {
-                double v  = aRes.portVoltageV[p][n];
-                double i0 = aRes.portCurrentA[p][n];
-                double ip = ( n > 0 ) ? 0.5 * ( i0 + aRes.portCurrentA[p][n - 1] ) : 0.5 * i0;
+                double v  = aRaw.portVoltage[static_cast<size_t>( n ) * nPorts + p];
+                double i0 = aRaw.portCurrent[static_cast<size_t>( n ) * nPorts + p];
+                double ip = ( n > 0 )
+                                    ? 0.5 * ( i0 + aRaw.portCurrent[static_cast<size_t>( n - 1 ) * nPorts + p] )
+                                    : 0.5 * i0;
                 vf[p]    += v * wCur;
                 ifreq[p] += ip * wCur;
             }
             wCur *= wStep;
         }
 
-        double z0Act = static_cast<double>( aGrid.ports[activePort].impedanceOhm );
-        double sZ0   = std::sqrt( z0Act );
-
-        // Compute Kurokawa incident & reflected waves on excited port
-        std::complex<double> aAct = ( vf[activePort] + z0Act * ifreq[activePort] ) / ( 2.0 * sZ0 );
+        double               z0Act = static_cast<double>( aGrid.ports[aDrivePort].impedanceOhm );
+        double               sZ0   = std::sqrt( z0Act );
+        std::complex<double> aAct  = ( vf[aDrivePort] + z0Act * ifreq[aDrivePort] ) / ( 2.0 * sZ0 );
 
         if( std::abs( aAct ) < 1e-12 )
             aAct = vsf / ( 2.0 * sZ0 );
-
         if( std::abs( aAct ) < 1e-12 )
             aAct = { 1e-12, 0.0 };
 
         for( int p = 0; p < nPorts; ++p )
         {
-            double z0p = static_cast<double>( aGrid.ports[p].impedanceOhm );
-            std::complex<double> bp = ( vf[p] - z0p * ifreq[p] ) / ( 2.0 * std::sqrt( z0p ) );
-            std::complex<double> sp = bp / aAct;
-            aRes.sMatrix[fi][p * nPorts + activePort] = sp;
+            double               z0p = static_cast<double>( aGrid.ports[p].impedanceOhm );
+            std::complex<double> bp  = ( vf[p] - z0p * ifreq[p] ) / ( 2.0 * std::sqrt( z0p ) );
+            aRes.sMatrix[fi][p * nPorts + aDrivePort] = bp / aAct;
         }
 
-        // For 2-port symmetric/reciprocal structures when only Port 1 is excited, populate reciprocal column
-        if( nPorts == 2 && activePort == 0 )
+        if( aDrivePort == 0 )
         {
-            aRes.sMatrix[fi][1] = aRes.sMatrix[fi][2]; // S12 = S21 (reciprocity)
-            aRes.sMatrix[fi][3] = aRes.sMatrix[fi][0]; // S22 ~ S11 for symmetric 2-port
+            std::complex<double> s11 = aRes.sMatrix[fi][0];
+            if( std::abs( ifreq[0] ) > 1e-12 )
+                aRes.zInPort1Ohm[fi] = vf[0] / ifreq[0];
+            else
+            {
+                std::complex<double> denom = 1.0 - s11;
+                if( std::abs( denom ) < 1e-6 )
+                    denom = { 1e-6, 0.0 };
+                aRes.zInPort1Ohm[fi] = z0Act * ( 1.0 + s11 ) / denom;
+            }
         }
+    }
+}
 
+
+static void FinalizeDerivedCurves( SIMULATION_RESULT& aRes )
+{
+    const size_t nFreq  = aRes.freqsGHz.size();
+    const int    nPorts = aRes.numPorts;
+
+    aRes.s11Db.assign( nFreq, -60.0 );
+    aRes.s11Deg.assign( nFreq, 0.0 );
+    aRes.s21Db.assign( nFreq, -60.0 );
+    aRes.s21Deg.assign( nFreq, 0.0 );
+    aRes.s12Db.assign( nFreq, -60.0 );
+    aRes.s12Deg.assign( nFreq, 0.0 );
+    aRes.s22Db.assign( nFreq, -60.0 );
+    aRes.s22Deg.assign( nFreq, 0.0 );
+    aRes.z11MagOhm.assign( nFreq, 50.0 );
+    aRes.z11RealOhm.assign( nFreq, 50.0 );
+    aRes.z11ImagOhm.assign( nFreq, 0.0 );
+    aRes.reciprocityMaxErr = 0.0;
+
+    if( nPorts <= 0 )
+        return;
+
+    for( size_t fi = 0; fi < nFreq; ++fi )
+    {
         std::complex<double> s11 = aRes.sMatrix[fi][0];
         aRes.s11Db[fi]           = 20.0 * std::log10( std::max( 1e-6, std::abs( s11 ) ) );
         aRes.s11Deg[fi]          = std::arg( s11 ) * ( 180.0 / kPi );
 
-        if( std::abs( ifreq[0] ) > 1e-12 )
-            aRes.zInPort1Ohm[fi] = vf[0] / ifreq[0];
-        else
-        {
-            std::complex<double> denom = 1.0 - s11;
-            if( std::abs( denom ) < 1e-6 )
-                denom = { 1e-6, 0.0 };
-            aRes.zInPort1Ohm[fi] = z0Act * ( 1.0 + s11 ) / denom;
-        }
-
-        aRes.z11MagOhm[fi] = std::min( 1000.0, std::abs( aRes.zInPort1Ohm[fi] ) );
+        std::complex<double> z11 = aRes.zInPort1Ohm[fi];
+        aRes.z11MagOhm[fi]       = std::min( 1000.0, std::abs( z11 ) );
+        aRes.z11RealOhm[fi]      = std::clamp( z11.real(), -1000.0, 1000.0 );
+        aRes.z11ImagOhm[fi]      = std::clamp( z11.imag(), -1000.0, 1000.0 );
 
         if( nPorts >= 2 )
         {
-            std::complex<double> s21 = aRes.sMatrix[fi][2];
             std::complex<double> s12 = aRes.sMatrix[fi][1];
-            std::complex<double> s22 = aRes.sMatrix[fi][3];
-            aRes.s21Db[fi]           = 20.0 * std::log10( std::max( 1e-6, std::abs( s21 ) ) );
-            aRes.s21Deg[fi]          = std::arg( s21 ) * ( 180.0 / kPi );
-            aRes.s12Db[fi]           = 20.0 * std::log10( std::max( 1e-6, std::abs( s12 ) ) );
-            aRes.s22Db[fi]           = 20.0 * std::log10( std::max( 1e-6, std::abs( s22 ) ) );
+            std::complex<double> s21 = aRes.sMatrix[fi][nPorts];
+            std::complex<double> s22 = aRes.sMatrix[fi][nPorts + 1];
+
+            aRes.s21Db[fi]  = 20.0 * std::log10( std::max( 1e-6, std::abs( s21 ) ) );
+            aRes.s21Deg[fi] = std::arg( s21 ) * ( 180.0 / kPi );
+            aRes.s12Db[fi]  = 20.0 * std::log10( std::max( 1e-6, std::abs( s12 ) ) );
+            aRes.s12Deg[fi] = std::arg( s12 ) * ( 180.0 / kPi );
+            aRes.s22Db[fi]  = 20.0 * std::log10( std::max( 1e-6, std::abs( s22 ) ) );
+            aRes.s22Deg[fi] = std::arg( s22 ) * ( 180.0 / kPi );
+
+            aRes.reciprocityMaxErr = std::max( aRes.reciprocityMaxErr, std::abs( s12 - s21 ) );
         }
     }
 }
@@ -1214,7 +1435,6 @@ SIMULATION_RESULT RunFdtdSimulation( const BOARD_EM_MODEL& aModel,
         return res;
     }
 
-    // Generate openEMS CSXCAD XML representation of this exact geometry + graded mesh
     res.csxCadXml = GenerateCsxCadXml( aModel, aSettings );
 
     log( "=== KiCad EM Simulator (openEMS FDTD) ===" );
@@ -1229,7 +1449,7 @@ SIMULATION_RESULT RunFdtdSimulation( const BOARD_EM_MODEL& aModel,
         log( oss.str() );
     }
 
-    // External openEMS CLI runner path
+    // External openEMS CLI runner path (safe argv execution, zero shell invocation)
     if( aSettings.GetBackend() == COMPUTE_BACKEND::EXTERNAL_OPENEMS )
     {
         std::string binPath = aSettings.openEmsBinaryPath.ToStdString();
@@ -1253,45 +1473,20 @@ SIMULATION_RESULT RunFdtdSimulation( const BOARD_EM_MODEL& aModel,
         }
         else
         {
-            // Write CSXCAD XML to a temp file and invoke external openEMS CLI
-            auto        tmpDir  = std::filesystem::temp_directory_path() / "kicad_openems_run";
+            auto            tmpDir = std::filesystem::temp_directory_path() / "kicad_openems_run";
             std::error_code ec;
             std::filesystem::create_directories( tmpDir, ec );
             std::string xmlPath = ( tmpDir / "model.xml" ).string();
             WriteCsxCadXmlFile( xmlPath, aModel, aSettings );
 
-            log( "Launching external openEMS CLI: " + binPath + " \"" + xmlPath + "\"" );
-            std::string cmd  = "\"" + binPath + "\" \"" + xmlPath + "\" 2>&1";
-            FILE*       pipe =
-#ifdef _WIN32
-                    _popen( cmd.c_str(), "r" );
-#else
-                    popen( cmd.c_str(), "r" );
-#endif
-            if( pipe )
-            {
-                char buf[512];
-                while( std::fgets( buf, sizeof( buf ), pipe ) )
-                {
-                    std::string line( buf );
-                    while( !line.empty() && ( line.back() == '\n' || line.back() == '\r' ) )
-                        line.pop_back();
-                    if( !line.empty() )
-                        log( "[openEMS] " + line );
-                }
-#ifdef _WIN32
-                _pclose( pipe );
-#else
-                pclose( pipe );
-#endif
-            }
-
-            // Continue with built-in solver post-processing so UI plots are populated cleanly
+            log( "Launching external openEMS CLI (argv): " + binPath + " " + xmlPath );
+            int exitCode = -1;
+            RunExternalProcessArgv( binPath, { xmlPath }, log, exitCode );
+            log( "External openEMS exited with code " + std::to_string( exitCode ) + "." );
             res.executedBackend = COMPUTE_BACKEND::CPU_MULTI;
         }
     }
 
-    // Build discrete graded Yee grid
     FDTD_GRID_DATA grid;
     if( !BuildFdtdGrid( aModel, aSettings, grid, log ) )
     {
@@ -1300,146 +1495,209 @@ SIMULATION_RESULT RunFdtdSimulation( const BOARD_EM_MODEL& aModel,
         return res;
     }
 
+    const int nPorts  = static_cast<int>( grid.ports.size() );
     res.nx            = grid.nx;
     res.ny            = grid.ny;
     res.nz            = grid.nz;
     res.totalCells    = static_cast<size_t>( grid.nx ) * grid.ny * grid.nz;
     res.dtSec         = static_cast<double>( grid.dt );
     res.fieldSliceZMm = grid.fieldSliceZMm;
+    res.numPorts      = nPorts;
+    res.z0Ohm         = ( nPorts > 0 ) ? static_cast<double>( grid.ports[0].impedanceOhm ) : 50.0;
+
+    int nFreq = std::max( 5, aSettings.freqPoints );
+    res.freqsGHz.resize( nFreq );
+    for( int fi = 0; fi < nFreq; ++fi )
+    {
+        double t         = static_cast<double>( fi ) / static_cast<double>( nFreq - 1 );
+        res.freqsGHz[fi] = aSettings.fStartGHz + t * ( aSettings.fStopGHz - aSettings.fStartGHz );
+    }
+    res.sMatrix.assign( nFreq, std::vector<std::complex<double>>( nPorts * nPorts, { 0.0, 0.0 } ) );
+    res.zInPort1Ohm.assign( nFreq, { 50.0, 0.0 } );
 
     {
         std::ostringstream oss;
         oss << "Graded Yee Mesh: " << grid.nx << " x " << grid.ny << " x " << grid.nz
             << " (" << res.totalCells << " cells) | dt = " << std::fixed << std::setprecision( 3 )
             << ( res.dtSec * 1e12 ) << " ps | Boundary: " << BoundaryToCsxString( aSettings.GetBoundary() )
-            << " | Sweep: " << aSettings.fStartGHz << " - " << aSettings.fStopGHz << " GHz";
+            << " | Sweep: " << aSettings.fStartGHz << " - " << aSettings.fStopGHz << " GHz ("
+            << nPorts << "-port full S-matrix)";
         log( oss.str() );
     }
 
-    GPU_FDTD_OUTPUT rawOut;
-    bool            ok = false;
+    // Run independent excitation sweep for every port (full N x N S-matrix: S11, S21, S12, S22, ...)
+    double totalElapsedMs = 0.0;
+    int    totalSteps     = 0;
 
-    if( res.executedBackend == COMPUTE_BACKEND::GPU_OPENCL )
+    for( int drive = 0; drive < nPorts; ++drive )
     {
-        GPU_FDTD_INPUT gpuIn;
-        gpuIn.nx             = grid.nx;
-        gpuIn.ny             = grid.ny;
-        gpuIn.nz             = grid.nz;
-        gpuIn.maxSteps       = aSettings.maxTimesteps;
-        gpuIn.boundaryType   = aSettings.boundaryType;
-        gpuIn.fieldSliceK    = grid.fieldSliceK;
-        gpuIn.recordFieldMap = aSettings.outputFieldDump;
-        gpuIn.dt             = grid.dt;
-        gpuIn.endCriteriaDb  = static_cast<float>( aSettings.endCriteriaDb );
-        gpuIn.invDx          = &grid.invDx;
-        gpuIn.invDy          = &grid.invDy;
-        gpuIn.invDz          = &grid.invDz;
-        gpuIn.invDxDual      = &grid.invDxDual;
-        gpuIn.invDyDual      = &grid.invDyDual;
-        gpuIn.invDzDual      = &grid.invDzDual;
-        gpuIn.dx             = &grid.dx;
-        gpuIn.dy             = &grid.dy;
-        gpuIn.dz             = &grid.dz;
-        gpuIn.caX            = &grid.caX;
-        gpuIn.cbX            = &grid.cbX;
-        gpuIn.caY            = &grid.caY;
-        gpuIn.cbY            = &grid.cbY;
-        gpuIn.caZ            = &grid.caZ;
-        gpuIn.cbZ            = &grid.cbZ;
-        gpuIn.daX            = &grid.daX;
-        gpuIn.dbX            = &grid.dbX;
-        gpuIn.daY            = &grid.daY;
-        gpuIn.dbY            = &grid.dbY;
-        gpuIn.daZ            = &grid.daZ;
-        gpuIn.dbZ            = &grid.dbZ;
-        gpuIn.ports          = &grid.ports;
-        gpuIn.sourceWave     = &grid.sourceWave;
+        for( int p = 0; p < nPorts; ++p )
+            grid.ports[p].active = ( p == drive ) ? 1 : 0;
 
-        std::string gpuErr;
-        ok = RunGpuFdtdSimulation( aSettings.gpuDeviceIndex, gpuIn, rawOut, aCancelFlag, aProgressCb, gpuErr );
+        auto driveProgCb = [&]( int aStep, int aMaxSteps, double aEnergyDb, double aMSamples )
+        {
+            if( aProgressCb )
+            {
+                int overallStep = drive * aMaxSteps + aStep;
+                int overallMax  = nPorts * aMaxSteps;
+                aProgressCb( overallStep, overallMax, aEnergyDb, aMSamples );
+            }
+        };
 
-        if( ok )
-        {
-            std::ostringstream oss;
-            double vramGb = static_cast<double>( rawOut.vramBytes ) / ( 1024.0 * 1024.0 * 1024.0 );
-            oss << rawOut.deviceName << " (" << std::fixed << std::setprecision( 1 ) << vramGb
-                << " GB VRAM, " << rawOut.computeUnits << " CUs)";
-            res.executedDeviceName = oss.str();
-            res.threadsUsed        = static_cast<int>( rawOut.computeUnits );
-            log( "Compute Backend: GPU Accelerated (OpenCL) — " + res.executedDeviceName );
-        }
-        else if( aCancelFlag && aCancelFlag->load() )
-        {
-            res.errorMessage = gpuErr;
-            log( gpuErr );
-            return res;
-        }
-        else if( aSettings.gpuAutoFallback )
-        {
-            log( "WARNING: GPU execution unavailable (" + gpuErr
-                 + "). Automatically falling back to CPU (Multi-thread)." );
-            res.executedBackend = COMPUTE_BACKEND::CPU_MULTI;
-            res.usedFallback    = true;
-        }
-        else
-        {
-            res.errorMessage = "GPU execution failed: " + gpuErr;
-            log( "ERROR: " + res.errorMessage );
-            return res;
-        }
-    }
+        GPU_FDTD_OUTPUT rawOut;
+        bool            ok             = false;
+        bool            recordFieldMap = ( drive == 0 ) && aSettings.outputFieldDump;
 
-    if( !ok )
-    {
-        int threads = ( res.executedBackend == COMPUTE_BACKEND::CPU_SINGLE )
-                              ? 1
-                              : aSettings.GetEffectiveCpuThreads();
-        res.threadsUsed        = threads;
-        res.executedDeviceName = ( threads == 1 ) ? "Host CPU (1 thread)"
-                                                  : ( "Host CPU (" + std::to_string( threads ) + " threads)" );
-        log( "Compute Backend: " + BackendToString( res.executedBackend ) + " — " + res.executedDeviceName );
+        if( res.executedBackend == COMPUTE_BACKEND::GPU_OPENCL )
+        {
+            GPU_FDTD_INPUT gpuIn;
+            gpuIn.nx             = grid.nx;
+            gpuIn.ny             = grid.ny;
+            gpuIn.nz             = grid.nz;
+            gpuIn.maxSteps       = aSettings.maxTimesteps;
+            gpuIn.boundaryType   = aSettings.boundaryType;
+            gpuIn.fieldSliceK    = grid.fieldSliceK;
+            gpuIn.recordFieldMap = recordFieldMap;
+            gpuIn.dt             = grid.dt;
+            gpuIn.endCriteriaDb  = static_cast<float>( aSettings.endCriteriaDb );
+            gpuIn.murCoeffX0     = grid.murCoeffX0;
+            gpuIn.murCoeffX1     = grid.murCoeffX1;
+            gpuIn.murCoeffY0     = grid.murCoeffY0;
+            gpuIn.murCoeffY1     = grid.murCoeffY1;
+            gpuIn.murCoeffZ0     = grid.murCoeffZ0;
+            gpuIn.murCoeffZ1     = grid.murCoeffZ1;
+            gpuIn.invDx          = &grid.invDx;
+            gpuIn.invDy          = &grid.invDy;
+            gpuIn.invDz          = &grid.invDz;
+            gpuIn.invDxDual      = &grid.invDxDual;
+            gpuIn.invDyDual      = &grid.invDyDual;
+            gpuIn.invDzDual      = &grid.invDzDual;
+            gpuIn.dx             = &grid.dx;
+            gpuIn.dy             = &grid.dy;
+            gpuIn.dz             = &grid.dz;
+            gpuIn.caX            = &grid.caX;
+            gpuIn.cbX            = &grid.cbX;
+            gpuIn.caY            = &grid.caY;
+            gpuIn.cbY            = &grid.cbY;
+            gpuIn.caZ            = &grid.caZ;
+            gpuIn.cbZ            = &grid.cbZ;
+            gpuIn.daX            = &grid.daX;
+            gpuIn.dbX            = &grid.dbX;
+            gpuIn.daY            = &grid.daY;
+            gpuIn.dbY            = &grid.dbY;
+            gpuIn.daZ            = &grid.daZ;
+            gpuIn.dbZ            = &grid.dbZ;
+            gpuIn.ports          = &grid.ports;
+            gpuIn.sourceWave     = &grid.sourceWave;
 
-        std::string cpuErr;
-        ok = RunCpuFdtd( grid, aSettings, threads, rawOut, aCancelFlag, aProgressCb, cpuErr );
+            std::string gpuErr;
+            ok = RunGpuFdtdSimulation( aSettings.gpuDeviceIndex, gpuIn, rawOut, aCancelFlag, driveProgCb, gpuErr );
+
+            if( ok )
+            {
+                if( drive == 0 )
+                {
+                    std::ostringstream oss;
+                    double vramGb = static_cast<double>( rawOut.vramBytes ) / ( 1024.0 * 1024.0 * 1024.0 );
+                    oss << rawOut.deviceName << " (" << std::fixed << std::setprecision( 1 ) << vramGb
+                        << " GB VRAM, " << rawOut.computeUnits << " CUs)";
+                    res.executedDeviceName = oss.str();
+                    res.threadsUsed        = static_cast<int>( rawOut.computeUnits );
+                    log( "Compute Backend: GPU Accelerated (OpenCL) — " + res.executedDeviceName );
+                }
+            }
+            else if( aCancelFlag && aCancelFlag->load() )
+            {
+                res.errorMessage = gpuErr;
+                log( gpuErr );
+                return res;
+            }
+            else if( aSettings.gpuAutoFallback )
+            {
+                log( "WARNING: GPU execution unavailable (" + gpuErr
+                     + "). Automatically falling back to CPU (Multi-thread)." );
+                res.executedBackend = COMPUTE_BACKEND::CPU_MULTI;
+                res.usedFallback    = true;
+            }
+            else
+            {
+                res.errorMessage = "GPU execution failed: " + gpuErr;
+                log( "ERROR: " + res.errorMessage );
+                return res;
+            }
+        }
 
         if( !ok )
         {
-            res.errorMessage = cpuErr;
-            log( "ERROR: " + cpuErr );
-            return res;
+            int threads = ( res.executedBackend == COMPUTE_BACKEND::CPU_SINGLE )
+                                  ? 1
+                                  : aSettings.GetEffectiveCpuThreads();
+            if( drive == 0 )
+            {
+                res.threadsUsed        = threads;
+                res.executedDeviceName = ( threads == 1 )
+                                                 ? "Host CPU (1 thread)"
+                                                 : ( "Host CPU (" + std::to_string( threads ) + " threads)" );
+                log( "Compute Backend: " + BackendToString( res.executedBackend ) + " — " + res.executedDeviceName );
+            }
+
+            std::string cpuErr;
+            ok = RunCpuFdtd( grid, aSettings, threads, recordFieldMap, rawOut, aCancelFlag, driveProgCb, cpuErr );
+
+            if( !ok )
+            {
+                res.errorMessage = cpuErr;
+                log( "ERROR: " + cpuErr );
+                return res;
+            }
         }
+
+        totalElapsedMs += rawOut.elapsedMs;
+        totalSteps     += rawOut.stepsExecuted;
+
+        if( drive == 0 )
+        {
+            res.fieldSliceXY  = std::move( rawOut.fieldSliceXY );
+            res.energySteps   = rawOut.energySteps;
+            res.energyDb.assign( rawOut.energyDb.begin(), rawOut.energyDb.end() );
+            res.finalEnergyDb = res.energyDb.empty() ? 0.0 : res.energyDb.back();
+        }
+
+        AccumulateDriveColumnDFT( grid, rawOut, drive, res );
     }
 
-    res.stepsExecuted  = rawOut.stepsExecuted;
-    res.elapsedMs      = rawOut.elapsedMs;
-    res.mSamplesPerSec = rawOut.mSamplesPerSec;
-    res.fieldSliceXY   = std::move( rawOut.fieldSliceXY );
-    res.energySteps    = rawOut.energySteps;
-    res.energyDb.assign( rawOut.energyDb.begin(), rawOut.energyDb.end() );
-    res.finalEnergyDb  = res.energyDb.empty() ? 0.0 : res.energyDb.back();
+    res.stepsExecuted  = totalSteps;
+    res.elapsedMs      = totalElapsedMs;
+    res.mSamplesPerSec = ( totalElapsedMs > 1e-6 )
+                                 ? ( static_cast<double>( res.totalCells ) * totalSteps ) / ( totalElapsedMs * 1e3 )
+                                 : 0.0;
 
-    PostProcessSParameters( grid, rawOut, aSettings, res );
+    FinalizeDerivedCurves( res );
 
     {
         std::ostringstream oss;
         oss << std::fixed << std::setprecision( 2 )
-            << "Completed " << res.stepsExecuted << " timesteps in " << res.elapsedMs
-            << " ms (" << res.mSamplesPerSec << " MSamples/s) | Final Energy: "
+            << "Completed " << nPorts << "-port sweep (" << res.stepsExecuted << " total timesteps) in "
+            << res.elapsedMs << " ms (" << res.mSamplesPerSec << " MSamples/s) | Final Energy: "
             << res.finalEnergyDb << " dB";
         log( oss.str() );
     }
 
     if( !res.s11Db.empty() )
     {
-        double minS11 = *std::min_element( res.s11Db.begin(), res.s11Db.end() );
-        size_t midIdx = res.freqsGHz.size() / 2;
+        double             minS11 = *std::min_element( res.s11Db.begin(), res.s11Db.end() );
+        size_t             midIdx = res.freqsGHz.size() / 2;
         std::ostringstream oss;
         oss << std::fixed << std::setprecision( 2 )
             << "S-Parameter Summary @ " << res.freqsGHz[midIdx] << " GHz: S11 = " << res.s11Db[midIdx]
             << " dB (min " << minS11 << " dB)";
         if( res.numPorts >= 2 )
-            oss << ", S21 = " << res.s21Db[midIdx] << " dB";
-        oss << ", |Z11| = " << res.z11MagOhm[midIdx] << " Ohm";
+        {
+            oss << ", S21 = " << res.s21Db[midIdx] << " dB, S12 = " << res.s12Db[midIdx]
+                << " dB, S22 = " << res.s22Db[midIdx] << " dB"
+                << " (reciprocity max |S12-S21| = " << std::setprecision( 4 ) << res.reciprocityMaxErr << ")";
+        }
+        oss << std::setprecision( 2 ) << ", |Z11| = " << res.z11MagOhm[midIdx] << " Ohm";
         log( oss.str() );
     }
 

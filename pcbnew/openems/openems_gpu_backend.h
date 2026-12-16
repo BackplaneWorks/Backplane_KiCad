@@ -72,6 +72,12 @@ struct GPU_FDTD_INPUT
     bool  recordFieldMap = true;
     float dt             = 0.0f;
     float endCriteriaDb  = -40.0f;
+    float murCoeffX0     = 0.0f;
+    float murCoeffX1     = 0.0f;
+    float murCoeffY0     = 0.0f;
+    float murCoeffY1     = 0.0f;
+    float murCoeffZ0     = 0.0f;
+    float murCoeffZ1     = 0.0f;
 
     // Non-uniform mesh spacings (meters)
     const std::vector<float>* invDx     = nullptr;
