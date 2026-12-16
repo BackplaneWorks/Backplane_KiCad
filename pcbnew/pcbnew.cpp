@@ -73,6 +73,8 @@
 #include <panel_pcbnew_color_settings.h>
 #include <panel_pcbnew_action_plugins.h>
 #include <panel_pcbnew_display_origin.h>
+#include <openems/openems_simulator_frame.h>
+#include <openems/panel_openems_settings.h>
 #include <panel_3D_display_options.h>
 #include <panel_3D_opengl_options.h>
 #include <panel_3D_raytracing_options.h>
@@ -416,6 +418,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
         case FRAME_FOOTPRINT_PREVIEW:
             return FOOTPRINT_PREVIEW_PANEL::New( aKiway, aParent, this );
 
+        case FRAME_PCB_EM_SIMULATOR:
+            return new OPENEMS::OPENEMS_SIMULATOR_FRAME( aKiway, aParent );
+
         case DIALOG_CONFIGUREPATHS:
         {
             DIALOG_CONFIGURE_PATHS dlg( aParent );
@@ -615,6 +620,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 
         case PANEL_PCB_PROJECT_DEFAULTS:
             return new PANEL_PROJECT_DEFAULTS( aParent );
+
+        case PANEL_PCB_EM_SIMULATOR:
+            return new OPENEMS::PANEL_PCBNEW_OPENEMS_PREFERENCES( aParent );
 
         case PANEL_3DV_DISPLAY_OPTIONS:
             return new PANEL_3D_DISPLAY_OPTIONS( aParent );

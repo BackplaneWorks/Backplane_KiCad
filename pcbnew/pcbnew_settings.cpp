@@ -119,6 +119,48 @@ PCBNEW_SETTINGS::PCBNEW_SETTINGS() :
     m_params.emplace_back( new PARAM<bool>( "aui.show_properties",
             &m_AuiPanels.show_properties, true ) );
 
+    // openEMS EM Simulator settings
+    m_params.emplace_back( new PARAM<int>( "openems.backend",
+            &m_OpenEms.backend, static_cast<int>( OPENEMS::COMPUTE_BACKEND::GPU_OPENCL ) ) );
+    m_params.emplace_back( new PARAM<int>( "openems.cpu_threads",
+            &m_OpenEms.cpuThreads, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "openems.gpu_device_index",
+            &m_OpenEms.gpuDeviceIndex, 0 ) );
+    m_params.emplace_back( new PARAM<bool>( "openems.gpu_auto_fallback",
+            &m_OpenEms.gpuAutoFallback, true ) );
+    m_params.emplace_back( new PARAM<wxString>( "openems.binary_path",
+            &m_OpenEms.openEmsBinaryPath, wxEmptyString ) );
+    m_params.emplace_back( new PARAM<double>( "openems.f_start_ghz",
+            &m_OpenEms.fStartGHz, 0.1 ) );
+    m_params.emplace_back( new PARAM<double>( "openems.f_stop_ghz",
+            &m_OpenEms.fStopGHz, 10.0 ) );
+    m_params.emplace_back( new PARAM<int>( "openems.freq_points",
+            &m_OpenEms.freqPoints, 201 ) );
+    m_params.emplace_back( new PARAM<int>( "openems.excitation_type",
+            &m_OpenEms.excitationType, static_cast<int>( OPENEMS::EXCITATION_TYPE::GAUSSIAN_PULSE ) ) );
+    m_params.emplace_back( new PARAM<int>( "openems.mesh_density",
+            &m_OpenEms.meshDensity, static_cast<int>( OPENEMS::MESH_DENSITY::MEDIUM ) ) );
+    m_params.emplace_back( new PARAM<double>( "openems.custom_cell_mm",
+            &m_OpenEms.customCellMm, 0.25 ) );
+    m_params.emplace_back( new PARAM<double>( "openems.graded_mesh_ratio",
+            &m_OpenEms.gradedMeshRatio, 1.4 ) );
+    m_params.emplace_back( new PARAM<double>( "openems.airbox_padding_mm",
+            &m_OpenEms.airboxPaddingMm, 3.0 ) );
+    m_params.emplace_back( new PARAM<int>( "openems.boundary_type",
+            &m_OpenEms.boundaryType, static_cast<int>( OPENEMS::BOUNDARY_TYPE::PML_8 ) ) );
+    m_params.emplace_back( new PARAM<double>( "openems.end_criteria_db",
+            &m_OpenEms.endCriteriaDb, -40.0 ) );
+    m_params.emplace_back( new PARAM<int>( "openems.max_timesteps",
+            &m_OpenEms.maxTimesteps, 4000 ) );
+    m_params.emplace_back( new PARAM<bool>( "openems.output_sparameters",
+            &m_OpenEms.outputSParameters, true ) );
+    m_params.emplace_back( new PARAM<bool>( "openems.output_touchstone",
+            &m_OpenEms.outputTouchstone, true ) );
+    m_params.emplace_back( new PARAM<bool>( "openems.output_field_dump",
+            &m_OpenEms.outputFieldDump, true ) );
+    m_params.emplace_back( new PARAM<bool>( "openems.output_csxcad_xml",
+            &m_OpenEms.outputCsxXml, true ) );
+
     m_params.emplace_back( new PARAM<bool>( "aui.show_git_commit_pane", &m_AuiPanels.show_git_commit_pane, false ) );
 
     m_params.emplace_back( new PARAM<bool>( "aui.show_search",

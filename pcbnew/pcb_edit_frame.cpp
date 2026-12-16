@@ -788,6 +788,8 @@ PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
     if( drcDlg )
         drcDlg->Close( true );
 
+    Kiway().PlayerClose( FRAME_PCB_EM_SIMULATOR, true );
+
     // Shutdown all running tools
     if( m_toolManager )
         m_toolManager->ShutdownAllTools();
@@ -1790,6 +1792,8 @@ void PCB_EDIT_FRAME::doCloseWindow()
 
     if( drcDlg )
         drcDlg->Close( true );
+
+    Kiway().PlayerClose( FRAME_PCB_EM_SIMULATOR, true );
 
     if( m_findDialog )
     {

@@ -258,6 +258,7 @@ std::string ACTION_MANAGER::FrameNamespacePrefix( FRAME_T aFrameType )
     case FRAME_PCB_EDITOR:
     case FRAME_FOOTPRINT_EDITOR:
     case FRAME_FOOTPRINT_VIEWER:
+    case FRAME_PCB_EM_SIMULATOR:
         return "pcbnew.";
 
     case FRAME_SCH:

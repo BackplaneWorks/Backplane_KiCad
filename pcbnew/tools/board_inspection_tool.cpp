@@ -66,6 +66,7 @@
 #include <pad.h>
 #include <pcb_track.h>
 #include <project_pcb.h>
+#include <openems/openems_simulator_frame.h>
 #include <view/view_controls.h>
 
 
@@ -148,6 +149,33 @@ bool BOARD_INSPECTION_TOOL::Init()
 
     menu.AddMenu( netSubMenu.get(), showNetMenuFunc, 100 );
 
+    auto showEmSimFunc =
+            []( const SELECTION& aSelection )
+            {
+                if( aSelection.Empty() )
+                    return false;
+
+                for( const EDA_ITEM* item : aSelection )
+                {
+                    switch( item->Type() )
+                    {
+                    case PCB_TRACE_T:
+                    case PCB_ARC_T:
+                    case PCB_VIA_T:
+                    case PCB_PAD_T:
+                    case PCB_ZONE_T:
+                    case PCB_FOOTPRINT_T:
+                        return true;
+                    default:
+                        break;
+                    }
+                }
+
+                return false;
+            };
+
+    menu.AddItem( PCB_ACTIONS::simulateSelectedInEmSim, showEmSimFunc, 101 );
+
     return true;
 }
 
@@ -162,6 +190,38 @@ int BOARD_INSPECTION_TOOL::ShowBoardStatistics( const TOOL_EVENT& aEvent )
 {
     DIALOG_BOARD_STATISTICS dialog( m_frame );
     dialog.ShowModal();
+    return 0;
+}
+
+
+int BOARD_INSPECTION_TOOL::ShowEmSimulator( const TOOL_EVENT& aEvent )
+{
+    auto* simFrame = static_cast<OPENEMS::OPENEMS_SIMULATOR_FRAME*>(
+            m_frame->Kiway().Player( FRAME_PCB_EM_SIMULATOR, true ) );
+
+    if( simFrame )
+    {
+        simFrame->SyncFromBoard( false );
+        simFrame->Show( true );
+        simFrame->Raise();
+    }
+
+    return 0;
+}
+
+
+int BOARD_INSPECTION_TOOL::SimulateSelectedInEmSim( const TOOL_EVENT& aEvent )
+{
+    auto* simFrame = static_cast<OPENEMS::OPENEMS_SIMULATOR_FRAME*>(
+            m_frame->Kiway().Player( FRAME_PCB_EM_SIMULATOR, true ) );
+
+    if( simFrame )
+    {
+        simFrame->SyncFromBoard( true );
+        simFrame->Show( true );
+        simFrame->Raise();
+    }
+
     return 0;
 }
 
@@ -3303,6 +3363,8 @@ void BOARD_INSPECTION_TOOL::setTransitions()
     Go( &BOARD_INSPECTION_TOOL::UpdateLocalRatsnest, PCB_ACTIONS::updateLocalRatsnest.MakeEvent() );
 
     Go( &BOARD_INSPECTION_TOOL::ShowBoardStatistics, PCB_ACTIONS::boardStatistics.MakeEvent() );
+    Go( &BOARD_INSPECTION_TOOL::ShowEmSimulator,     PCB_ACTIONS::showEmSimulator.MakeEvent() );
+    Go( &BOARD_INSPECTION_TOOL::SimulateSelectedInEmSim, PCB_ACTIONS::simulateSelectedInEmSim.MakeEvent() );
     Go( &BOARD_INSPECTION_TOOL::InspectClearance,    PCB_ACTIONS::inspectClearance.MakeEvent() );
     Go( &BOARD_INSPECTION_TOOL::InspectConstraints,  PCB_ACTIONS::inspectConstraints.MakeEvent() );
     Go( &BOARD_INSPECTION_TOOL::DiffFootprint,       PCB_ACTIONS::diffFootprint.MakeEvent() );

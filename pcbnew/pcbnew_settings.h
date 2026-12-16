@@ -26,6 +26,7 @@
 #include <settings/app_settings.h>
 #include <settings/snap_settings.h>
 #include <pcb_display_options.h>
+#include <openems/openems_settings.h>
 
 #include <set>
 
@@ -286,4 +287,6 @@ public:
     wxString  m_LastFootprint3dDir;
 
     DIFF_PHASE_SKEW_SETTINGS m_DiffPhaseSkewSettings;
+
+    OPENEMS::GLOBAL_SETTINGS m_OpenEms;
 };
