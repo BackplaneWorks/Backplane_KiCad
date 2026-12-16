@@ -239,6 +239,27 @@ void RENDER_3D_RAYTRACE_BASE::render( uint8_t* ptrPBO )
 }
 
 
+// Reuse the workers for each pass. Waiting on their futures also keeps the
+// buffers alive until every submitted task has stopped accessing the frame.
+template<typename F>
+static void runRenderWorkers( thread_pool* aHelpers, F aProcess )
+{
+    thread_pool& tp = GetKiCadThreadPool();
+    BS::multi_future<void> futures;
+
+    for( size_t i = 0; i < tp.get_thread_count(); ++i )
+        futures.push_back( tp.submit_task( aProcess ) );
+
+    if( aHelpers )
+    {
+        for( size_t i = 0; i < aHelpers->get_thread_count(); ++i )
+            futures.push_back( aHelpers->submit_task( aProcess ) );
+    }
+
+    futures.wait();
+}
+
+
 void RENDER_3D_RAYTRACE_BASE::renderTracing( uint8_t* ptrPBO )
 {
     m_isPreview = false;
@@ -247,7 +268,6 @@ void RENDER_3D_RAYTRACE_BASE::renderTracing( uint8_t* ptrPBO )
     std::atomic<size_t> numBlocksRendered( 0 );
     std::atomic<size_t> currentBlock( 0 );
 
-    thread_pool& tp = GetKiCadThreadPool();
     const int    timeLimit = m_blockPositions.size() > 40000 ? 750 : 400;
 
     auto processBlocks = [&]()
@@ -270,12 +290,7 @@ void RENDER_3D_RAYTRACE_BASE::renderTracing( uint8_t* ptrPBO )
         }
     };
 
-    BS::multi_future<void> futures;
-
-    for( size_t i = 0; i < tp.get_thread_count(); ++i )
-        futures.push_back( tp.submit_task( processBlocks ) );
-
-    futures.wait();
+    runRenderWorkers( m_renderHelpers.get(), processBlocks );
 
     m_blockRenderProgressCount += numBlocksRendered;
 
@@ -470,6 +485,7 @@ void RENDER_3D_RAYTRACE_BASE::renderBlockTracing( uint8_t* ptrPBO, signed int iB
 {
     // Initialize ray packets
     const SFVEC2UI& blockPos = m_blockPositions[iBlock];
+    SeedRaytracingSamples( blockPos.x, blockPos.y );
     const SFVEC2I blockPosI = SFVEC2I( blockPos.x + m_xoffset, blockPos.y + m_yoffset );
     const SFVEC2F randDisp = ( m_camera.GetProjection() == PROJECTION_TYPE::ORTHO ) ?
                              SFVEC2F( 0.0f, 0.0f ) :
@@ -690,34 +706,21 @@ void RENDER_3D_RAYTRACE_BASE::postProcessShading( uint8_t* /* ptrPBO */ )
         m_postShaderSsao.SetShadowsEnabled( m_boardAdapter.m_Cfg->m_Render.raytrace_shadows );
 
         std::atomic<size_t> nextBlock( 0 );
-        std::atomic<size_t> threadsFinished( 0 );
-
-        size_t parallelThreadCount = std::max<size_t>( std::thread::hardware_concurrency(), 2 );
-
-        for( size_t ii = 0; ii < parallelThreadCount; ++ii )
+        runRenderWorkers( m_renderHelpers.get(), [&]()
         {
-            std::thread t = std::thread( [&]()
+            for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
+                 y = nextBlock.fetch_add( 1 ) )
             {
-                for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
-                     y = nextBlock.fetch_add( 1 ) )
+                SeedRaytracingSamples( 0, y );
+                SFVEC3F* ptr = &m_shaderBuffer[ y * m_realBufferSize.x ];
+
+                for( signed int x = 0; x < (int)m_realBufferSize.x; ++x )
                 {
-                    SFVEC3F* ptr = &m_shaderBuffer[ y * m_realBufferSize.x ];
-
-                    for( signed int x = 0; x < (int)m_realBufferSize.x; ++x )
-                    {
-                        *ptr = m_postShaderSsao.Shade( SFVEC2I( x, y ) );
-                        ptr++;
-                    }
+                    *ptr = m_postShaderSsao.Shade( SFVEC2I( x, y ) );
+                    ptr++;
                 }
-
-                threadsFinished++;
-            } );
-
-            t.detach();
-        }
-
-        while( threadsFinished < parallelThreadCount )
-            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+            }
+        } );
 
         m_postShaderSsao.SetShadedBuffer( m_shaderBuffer );
 
@@ -738,47 +741,33 @@ void RENDER_3D_RAYTRACE_BASE::postProcessBlurFinish( uint8_t* ptrPBO )
     {
         // Now blurs the shader result and compute the final color
         std::atomic<size_t> nextBlock( 0 );
-        std::atomic<size_t> threadsFinished( 0 );
-
-        size_t parallelThreadCount = std::max<size_t>( std::thread::hardware_concurrency(), 2 );
-
-        for( size_t ii = 0; ii < parallelThreadCount; ++ii )
+        runRenderWorkers( m_renderHelpers.get(), [&]()
         {
-            std::thread t = std::thread( [&]()
+            for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
+                 y = nextBlock.fetch_add( 1 ) )
             {
-                for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
-                     y = nextBlock.fetch_add( 1 ) )
-                {
-                    uint8_t* ptr = &ptrPBO[ y * m_realBufferSize.x * 4 ];
+                uint8_t* ptr = &ptrPBO[ y * m_realBufferSize.x * 4 ];
 
-                    for( signed int x = 0; x < (int)m_realBufferSize.x; ++x )
-                    {
-                        const SFVEC3F bluredShadeColor = m_postShaderSsao.Blur( SFVEC2I( x, y ) );
+                for( signed int x = 0; x < (int)m_realBufferSize.x; ++x )
+                {
+                    const SFVEC3F bluredShadeColor = m_postShaderSsao.Blur( SFVEC2I( x, y ) );
 
 #ifdef USE_SRGB_SPACE
-                        const SFVEC4F originColor = convertLinearToSRGBA(
-                                m_postShaderSsao.GetColorAtNotProtected( SFVEC2I( x, y ) ) );
+                    const SFVEC4F originColor = convertLinearToSRGBA(
+                            m_postShaderSsao.GetColorAtNotProtected( SFVEC2I( x, y ) ) );
 #else
-                        const SFVEC4F originColor =
-                                m_postShaderSsao.GetColorAtNotProtected( SFVEC2I( x, y ) );
+                    const SFVEC4F originColor =
+                            m_postShaderSsao.GetColorAtNotProtected( SFVEC2I( x, y ) );
 #endif
-                        const SFVEC4F shadedColor = m_postShaderSsao.ApplyShadeColor(
-                                SFVEC2I( x, y ), originColor, bluredShadeColor );
+                    const SFVEC4F shadedColor = m_postShaderSsao.ApplyShadeColor(
+                            SFVEC2I( x, y ), originColor, bluredShadeColor );
 
-                        renderFinalColor( ptr, shadedColor, false );
+                    renderFinalColor( ptr, shadedColor, false );
 
-                        ptr += 4;
-                    }
+                    ptr += 4;
                 }
-
-                threadsFinished++;
-            } );
-
-            t.detach();
-        }
-
-        while( threadsFinished < parallelThreadCount )
-            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+            }
+        } );
 
         // Debug code
         //m_postShaderSsao.DebugBuffersOutputAsImages();

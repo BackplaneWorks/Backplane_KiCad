@@ -63,6 +63,7 @@
  */
 
 #include "bvh_pbrt.h"
+#include "bvh_ray_test.h"
 #include "../../../3d_fastmath.h"
 #include <macros.h>
 
@@ -268,12 +269,19 @@ BVH_PBRT::BVH_PBRT( const CONTAINER_3D_BASE& aObjectContainer, int aMaxPrimsInNo
     orderedPrims.clear();
     orderedPrims.reserve( m_primitives.size() );
 
-    BVHBuildNode *root;
+    BVHBuildNode* root;
+    std::vector<BVHBuildNode> buildNodes;
 
     if( m_splitMethod == SPLITMETHOD::HLBVH )
         root = HLBVHBuild( primitiveInfo, &totalNodes, orderedPrims );
     else
-        root = recursiveBuild( primitiveInfo, 0, m_primitives.size(), &totalNodes, orderedPrims );
+    {
+        // A binary tree with N nonempty leaves needs at most 2N-1 nodes.
+        // Reserve once so that child pointers remain valid until flattening.
+        buildNodes.reserve( 2 * m_primitives.size() - 1 );
+        root = recursiveBuild( primitiveInfo, 0, m_primitives.size(), buildNodes, orderedPrims );
+        totalNodes = buildNodes.size();
+    }
 
     wxASSERT( m_primitives.size() == orderedPrims.size() );
 
@@ -420,10 +428,9 @@ struct BucketInfo
 
 
 BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiveInfo,
-                                         int start, int end, int* totalNodes,
+                                         int start, int end, std::vector<BVHBuildNode>& aNodes,
                                          std::vector<const OBJECT_3D*>& orderedPrims )
 {
-    wxCHECK( totalNodes != nullptr, nullptr );
     wxASSERT( start >= 0 );
     wxASSERT( end   >= 0 );
     wxASSERT( start != end );
@@ -431,11 +438,7 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
     wxASSERT( start <= (int)primitiveInfo.size() );
     wxASSERT( end   <= (int)primitiveInfo.size() );
 
-    (*totalNodes)++;
-
-    // !TODO: implement a memory arena
-    BVHBuildNode *node = static_cast<BVHBuildNode *>( malloc( sizeof( BVHBuildNode ) ) );
-    m_nodesToFree.push_back( node );
+    BVHBuildNode* node = &aNodes.emplace_back();
 
     node->bounds.Reset();
     node->firstPrimOffset = 0;
@@ -660,9 +663,9 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
             }
             }
 
-            node->InitInterior( dim, recursiveBuild( primitiveInfo, start, mid, totalNodes,
+            node->InitInterior( dim, recursiveBuild( primitiveInfo, start, mid, aNodes,
                                                      orderedPrims ),
-                                recursiveBuild( primitiveInfo, mid, end, totalNodes,
+                                recursiveBuild( primitiveInfo, mid, end, aNodes,
                                                 orderedPrims) );
         }
     }
@@ -1067,6 +1070,7 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo ) const
     // Follow ray through BVH nodes to find primitive intersections
     int todoOffset = 0, nodeNum = 0;
     int todo[MAX_TODOS];
+    BVH_RAY_TEST test( aRay );
 
     while( true )
     {
@@ -1074,12 +1078,7 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo ) const
 
         wxASSERT( todoOffset < MAX_TODOS );
 
-        // Check ray against BVH node
-        float hitBox = 0.0f;
-
-        const bool hitted = node->bounds.Intersect( aRay, &hitBox );
-
-        if( hitted && ( hitBox < aHitInfo.m_tHit ) )
+        if( test.intersects( node->bounds, aHitInfo.m_tHit ) )
         {
             if( node->nPrimitives > 0 )
             {
@@ -1132,6 +1131,7 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo, unsigned int aAccN
     // Follow ray through BVH nodes to find primitive intersections
     int todoOffset = 0, nodeNum = aAccNodeInfo;
     int todo[MAX_TODOS];
+    BVH_RAY_TEST test( aRay );
 
     while( true )
     {
@@ -1139,12 +1139,7 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo, unsigned int aAccN
 
         wxASSERT( todoOffset < MAX_TODOS );
 
-        // Check ray against BVH node
-        float hitBox = 0.0f;
-
-        const bool hitted = node->bounds.Intersect( aRay, &hitBox );
-
-        if( hitted && ( hitBox < aHitInfo.m_tHit ) )
+        if( test.intersects( node->bounds, aHitInfo.m_tHit ) )
         {
             if( node->nPrimitives > 0 )
             {
@@ -1194,6 +1189,7 @@ bool BVH_PBRT::IntersectP( const RAY& aRay, float aMaxDistance ) const
     // Follow ray through BVH nodes to find primitive intersections
     int todoOffset = 0, nodeNum = 0;
     int todo[MAX_TODOS];
+    BVH_RAY_TEST test( aRay );
 
     while( true )
     {
@@ -1201,12 +1197,7 @@ bool BVH_PBRT::IntersectP( const RAY& aRay, float aMaxDistance ) const
 
         wxASSERT( todoOffset < MAX_TODOS );
 
-        // Check ray against BVH node
-        float hitBox = 0.0f;
-
-        const bool hitted = node->bounds.Intersect( aRay, &hitBox );
-
-        if( hitted && ( hitBox < aMaxDistance ) )
+        if( test.intersects( node->bounds, aMaxDistance ) )
         {
             if( node->nPrimitives > 0 )
             {

@@ -20,6 +20,9 @@
 #include <boost/test/unit_test.hpp>
 
 #include <3d_rendering/raytracing/shapes3D/bbox_3d.h>
+#include <3d_rendering/raytracing/accelerators/bvh_ray_test.h>
+#include <3d_fastmath.h>
+#include <random>
 
 
 BOOST_AUTO_TEST_SUITE( BBox3D )
@@ -30,6 +33,56 @@ BOOST_AUTO_TEST_CASE( MaxDimensionUsesLongestAxis )
     const BBOX_3D bbox( SFVEC3F( 0.0f, 0.0f, 0.0f ), SFVEC3F( 10.0f, 2.0f, 5.0f ) );
 
     BOOST_CHECK_EQUAL( bbox.MaxDimension(), 0u );
+}
+
+
+BOOST_AUTO_TEST_CASE( RaySlopeTraversalMatchesScalar )
+{
+    std::mt19937 rng( 72379 );
+    std::uniform_real_distribution<float> sample( -10.0f, 10.0f );
+
+    for( int i = 0; i < 100000; ++i )
+    {
+        SFVEC3F a( sample( rng ), sample( rng ), sample( rng ) );
+        SFVEC3F b( sample( rng ), sample( rng ), sample( rng ) );
+        BBOX_3D box( glm::min( a, b ), glm::max( a, b ) );
+        SFVEC3F origin( sample( rng ), sample( rng ), sample( rng ) );
+        SFVEC3F dir( sample( rng ), sample( rng ), sample( rng ) );
+
+        if( i % 4 == 0 )
+            origin = a;
+
+        if( i % 5 == 0 )
+            dir[i % 3] = 0.0f;
+
+        if( i % 7 == 0 )
+            dir[( i + 1 ) % 3] = -0.0f;
+
+        RAY ray;
+        ray.Init( origin, dir );
+        float t = 0;
+        bool hit = box.Intersect( ray, &t );
+        BVH_RAY_TEST test( ray );
+
+        for( float limit : { 0.0f, sample( rng ), t, std::nextafter( t, FLT_MAX ), FLT_MAX } )
+        {
+            if( test.intersects( box, limit ) != ( hit && t < limit ) )
+                BOOST_FAIL( "Ray-box test changed at iteration " << i );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( RaySampleSequenceDependsOnTile )
+{
+    SeedRaytracingSamples( 8, 16 );
+    const float first = Fast_RandFloat();
+    const int second = Fast_rand();
+    SeedRaytracingSamples( 16, 8 );
+    BOOST_CHECK_NE( first, Fast_RandFloat() );
+    SeedRaytracingSamples( 8, 16 );
+    BOOST_CHECK_EQUAL( first, Fast_RandFloat() );
+    BOOST_CHECK_EQUAL( second, Fast_rand() );
 }
 
 

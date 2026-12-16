@@ -45,7 +45,7 @@
 
 // Fast Float Random Numbers
 // a small and fast implementation for random float numbers in the range [-1,1]
-// This is not thread safe
+void SeedRaytracingSamples( uint32_t aX, uint32_t aY );
 float Fast_RandFloat();
 
 int Fast_rand( void );

@@ -27,6 +27,7 @@
 #include "post_shader.h"
 #include "buffers_debug.h"
 #include <wx/debug.h>
+#include <atomic>
 
 
 POST_SHADER::POST_SHADER( const CAMERA& aCamera ) :
@@ -91,11 +92,21 @@ void POST_SHADER::SetPixelData( unsigned int x, unsigned int y, const SFVEC3F& a
 
     if( aDepth > FLT_EPSILON )
     {
-        if( aDepth < m_tmin )
-            m_tmin = aDepth;
+        // Different tiles own different pixels but share the depth range.
+        // The range is consumed only after all workers finish the frame.
+        std::atomic_ref<float> minDepth( m_tmin );
+        std::atomic_ref<float> maxDepth( m_tmax );
+        float current = minDepth.load( std::memory_order_relaxed );
 
-        if( aDepth > m_tmax )
-            m_tmax = aDepth;
+        while( aDepth < current && !minDepth.compare_exchange_weak(
+                       current, aDepth, std::memory_order_relaxed ) )
+        {}
+
+        current = maxDepth.load( std::memory_order_relaxed );
+
+        while( aDepth > current && !maxDepth.compare_exchange_weak(
+                       current, aDepth, std::memory_order_relaxed ) )
+        {}
     }
 }
 

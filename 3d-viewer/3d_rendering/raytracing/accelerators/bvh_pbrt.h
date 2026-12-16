@@ -122,13 +122,13 @@ public:
     bool IntersectP( const RAY& aRay, float aMaxDistance ) const override;
 
 private:
-    BVHBuildNode* recursiveBuild( std::vector<BVHPrimitiveInfo>& primitiveInfo, int start, int end, int* totalNodes,
+    BVHBuildNode* recursiveBuild( std::vector<BVHPrimitiveInfo>& primitiveInfo, int start, int end,
+                                  std::vector<BVHBuildNode>& aNodes,
                                   std::vector<const OBJECT_3D*>& orderedPrims );
 
     BVHBuildNode* HLBVHBuild( const std::vector<BVHPrimitiveInfo>& primitiveInfo, int* totalNodes,
                               std::vector<const OBJECT_3D*>& orderedPrims );
 
-    //!TODO: after implement memory arena, put const back to this functions
     BVHBuildNode* emitLBVH( BVHBuildNode* &buildNodes, const std::vector<BVHPrimitiveInfo>& primitiveInfo,
                             MortonPrimitive* mortonPrims, int nPrimitives, int* totalNodes,
                             std::vector<const OBJECT_3D*>& orderedPrims, int* orderedPrimsOffset, int bit );

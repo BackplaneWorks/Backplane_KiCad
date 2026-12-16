@@ -13,6 +13,19 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#ifdef KPERF_UNWIND
+#define UNW_LOCAL_ONLY
+#include <libunwind.h>
+
+struct trace {
+    uint64_t event;
+    uint64_t timestamp;
+    uint64_t pc[48];
+};
+
+static atomic_uint event;
+#endif
+
 static int output = -1;
 static int interval;
 static atomic_int enabled;
@@ -20,6 +33,10 @@ static int (*create_thread)(pthread_t*, const pthread_attr_t*, void* (*)(void*),
 
 void perf_region(int active)
 {
+#ifdef KPERF_UNWIND
+    if (active)
+        atomic_fetch_add(&event, 1);
+#endif
     atomic_store(&enabled, active);
 }
 
@@ -27,9 +44,30 @@ static void sample(int sig, siginfo_t *info, void *ctx)
 {
     int saved = errno;
     if (atomic_load(&enabled)) {
+#ifdef KPERF_UNWIND
+        // Start with the interrupted context. Subsequent IPs are return
+        // addresses, so move them back inside the calling instruction.
+        struct trace frame = { .event = atomic_load(&event) };
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        frame.timestamp = now.tv_sec * 1000000000ULL + now.tv_nsec;
+        frame.pc[0] = ((ucontext_t*)ctx)->uc_mcontext.gregs[REG_RIP];
+        unw_cursor_t cursor;
+        if (!unw_init_local2(&cursor, (unw_context_t*)ctx, UNW_INIT_SIGNAL_FRAME)) {
+            for (int i = 1; i < 48 && unw_step(&cursor) > 0; ++i) {
+                unw_word_t ip;
+                if (unw_get_reg(&cursor, UNW_REG_IP, &ip) || ip <= 1)
+                    break;
+                frame.pc[i] = ip - 1;
+            }
+        }
+        if (write(output, &frame, sizeof(frame)) != sizeof(frame))
+            _exit(123);
+#else
         uint64_t pc = ((ucontext_t*)ctx)->uc_mcontext.gregs[REG_RIP];
         if (write(output, &pc, sizeof(pc)) != sizeof(pc))
             _exit(123);
+#endif
     }
     errno = saved;
 }
@@ -87,7 +125,12 @@ __attribute__((constructor)) static void init(void)
     if (!path)
         return;
     create_thread = dlsym(RTLD_NEXT, "pthread_create");
+#ifdef KPERF_UNWIND
+    interval = 4000000;
+    unw_set_caching_policy(unw_local_addr_space, UNW_CACHE_PER_THREAD);
+#else
     interval = 1000000;
+#endif
     struct sigaction action = { .sa_sigaction = sample, .sa_flags = SA_SIGINFO | SA_RESTART };
     output = open(path, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
     if (output < 0 || sigaction(SIGPROF, &action, NULL))

@@ -21,6 +21,7 @@
 
 #include "render_3d_raytrace_ram.h"
 #include <wx/log.h>
+#include <advanced_config.h>
 
 
 RENDER_3D_RAYTRACE_RAM::RENDER_3D_RAYTRACE_RAM( BOARD_ADAPTER& aAdapter, CAMERA& aCamera ) :
@@ -28,6 +29,19 @@ RENDER_3D_RAYTRACE_RAM::RENDER_3D_RAYTRACE_RAM( BOARD_ADAPTER& aAdapter, CAMERA&
     m_outputBuffer( nullptr ),
     m_pboDataSize( 0 )
 {
+    // The default headless pool is sized for memory-heavy board operations.
+    // Ray packets need only local scratch space. Keep the global pool and
+    // explicit MaximumThreads limits intact, even when many jobs share it.
+    const size_t existing = GetKiCadThreadPool().get_thread_count();
+    const size_t available = std::min( std::thread::hardware_concurrency(), 32u );
+
+    if( ADVANCED_CFG::GetCfg().m_MaximumThreads == 0 && available > existing )
+    {
+        m_renderHelpers = std::make_unique<thread_pool>( available - existing, []()
+        {
+            BS::this_thread::set_os_thread_priority( BS::os_thread_priority::below_normal );
+        } );
+    }
 }
 
 
