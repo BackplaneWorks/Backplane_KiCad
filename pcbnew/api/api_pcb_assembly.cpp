@@ -9,6 +9,7 @@
 #include <pcb_edit_frame.h>
 
 #include <assembly/assembly_exporter.h>
+#include <multiboard/mb_assembly_solver.h>
 #include <assembly/dialog_assembly.h>
 #include <assembly/assembly_model.h>
 #include <assembly/assembly_board_ops.h>
@@ -51,19 +52,30 @@ ASSEMBLY_MANIFEST loadManifest( const std::string& aPath, const std::string& aJs
     if( aPath.empty() )
         throw std::invalid_argument( "assembly path or manifest_json is required" );
 
+    // The revised 3D editor owns connector mates. Resolve them before
+    // projecting its instances into the legacy STEP / component model.
+    if( manifestPath( aPath ).extension() == ".kicad_mbasm" )
+    {
+        auto assembly = MULTIBOARD::MB_ASSEMBLY::Load( manifestPath( aPath ) );
+        std::vector<std::string> errors;
+        if( !MULTIBOARD::ResolveConnectorMates( assembly, errors ) )
+            throw std::invalid_argument( errors.empty() ? "Unresolved connector mates" : errors.front() );
+        return loadManifest( aPath, MULTIBOARD::ToAssemblyManifestJson( assembly ) );
+    }
+
     return ASSEMBLY_MANIFEST::Load( manifestPath( aPath ) );
+}
+
+void checkManifestDestination( const std::filesystem::path& aPath )
+{
+    if( aPath.extension().string().starts_with( ".kicad_" ) )
+        throw std::invalid_argument( "Assembly manifests require a JSON destination. Use EditMultiBoard for native files." );
 }
 
 void setFailure( AssemblyResponse& aResponse, const std::exception& aError )
 {
     aResponse.set_status( CommandStatus::CS_FAILED );
     aResponse.set_error_message( aError.what() );
-}
-
-void setFailure( AssemblyResponse& aResponse, const std::string& aError )
-{
-    aResponse.set_status( CommandStatus::CS_FAILED );
-    aResponse.set_error_message( aError );
 }
 
 ASSEMBLY_BOARD_EXPORTER boardExporter( const ASSEMBLY_MANIFEST& aManifest )
@@ -82,8 +94,7 @@ ASSEMBLY_BOARD_EXPORTER boardExporter( const ASSEMBLY_MANIFEST& aManifest )
             return false;
 
         EXPORTER_STEP_PARAMS params;
-        // TODO(assembly): pass the instance's folded state once the rigid-flex
-        // STEP/exporter hook lands. Assembly export is unfolded on this base.
+        params.m_Folded = aInstance.folded;
         EXPORTER_STEP exporter( sourceBoard.get(), params, aReporter );
         exporter.m_outputFile = wxString::FromUTF8( aOutput );
         const bool result = exporter.Export();
@@ -130,6 +141,7 @@ HANDLER_RESULT<AssemblyResponse> API_HANDLER_PCB::handleSaveAssembly(
         const auto errors = manifest.Validate();
         if( !errors.empty() )
             throw std::invalid_argument( errors.front() );
+        checkManifestDestination( path );
         manifest.Save( path );
         response.set_status( CommandStatus::CS_OK );
         response.set_path( path.string() );
@@ -246,6 +258,13 @@ HANDLER_RESULT<AssemblyResponse> API_HANDLER_PCB::handleMoveAssemblyComponent(
         return tl::unexpected( *busy );
     if( auto validation = validateDocument( aCtx.Request.document() ); !validation )
         return tl::unexpected( validation.error() );
+    if( currentHolds().Active() )
+    {
+        ApiResponseStatus status;
+        status.set_status( ApiStatusCode::AS_BUSY );
+        status.set_error_message( "Assembly component edits are held by the editor" );
+        return tl::unexpected( status );
+    }
     if( !m_activeClients.empty() )
     {
         ApiResponseStatus status;
@@ -300,6 +319,7 @@ HANDLER_RESULT<AssemblyResponse> API_HANDLER_PCB::handleSyncAssemblyElectrical(
             if( aCtx.Request.path().empty() ) throw std::invalid_argument( "assembly path is required to save snapshot" );
             manifest.electrical["snapshot"] = snapshot;
             manifest.base_directory = manifestPath( aCtx.Request.path() ).parent_path();
+            checkManifestDestination( manifestPath( aCtx.Request.path() ) );
             manifest.Save( manifestPath( aCtx.Request.path() ) );
             response.set_path( manifestPath( aCtx.Request.path() ).string() );
         }

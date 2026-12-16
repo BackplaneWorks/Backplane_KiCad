@@ -183,6 +183,9 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
                                    } );
     }
 
+    registerOpenEmsHandlers();
+    registerRigidFlexHandlers();
+    registerMultiBoardHandlers();
     registerHandler<kiapi::backplane::GetBoardStructure, kiapi::backplane::BoardStructureResponse>(
             &API_HANDLER_PCB::handleGetBoardStructure );
     registerHandler<kiapi::backplane::SetBoardStructure, kiapi::backplane::BoardStructureResponse>(

@@ -250,6 +250,7 @@ void BOARD_ADAPTER::SetBoard( BOARD* aBoard ) noexcept
     {
         m_constructionView = m_board && !m_board->GetBoardStructure().Empty();
         m_foldedView = false;
+        m_bendFractions.clear();
     }
 }
 
@@ -1227,7 +1228,7 @@ VECTOR3D BOARD_ADAPTER::GetFoldedPoint( const VECTOR3D& aFlatPoint, double aThic
     if( !bends.empty() )
         point = BOARD_STRUCTURE::FoldPointMm( bends, point, aThicknessMm,
                                              m_board->GetBoardStructure().BendDatumZMm(),
-                                             m_foldFraction );
+                                             m_foldFraction, &m_bendFractions );
 
     return point;
 }

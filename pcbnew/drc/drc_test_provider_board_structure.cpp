@@ -23,6 +23,7 @@
  * Limits come from BOARD_STRUCTURE::rules.
  */
 #include <board.h>
+#include <drc/board_structure_checks.h>
 #include <board_structure.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
@@ -114,11 +115,32 @@ bool DRC_TEST_PROVIDER_BOARD_STRUCTURE::Run()
     if( structure.Empty() ) return true;
     if( !reportPhase( _( "Checking flex and rigid-flex structure..." ) ) ) return false;
 
+    CheckBoardStructure( board,
+            [this]( int aCode, const wxString& aMessage, const VECTOR2I& aPosition,
+                    BOARD_ITEM* aFirst, BOARD_ITEM* aSecond, PCB_LAYER_ID aLayer )
+            {
+                report( aCode, aMessage, aPosition, aFirst, aSecond, aLayer );
+            } );
+    return !m_drcEngine->IsCancelled();
+}
+
+void CheckBoardStructure( BOARD* board, const STRUCTURE_REPORTER& aReport )
+{
+    const BOARD_STRUCTURE& structure = board->GetBoardStructure();
+    if( structure.Empty() )
+        return;
+
+    auto report = [&]( int code, const wxString& message, const VECTOR2I& position,
+                       BOARD_ITEM* a = nullptr, BOARD_ITEM* b = nullptr, PCB_LAYER_ID layer = UNDEFINED_LAYER )
+    {
+        aReport( code, message, position, a, b, layer == UNDEFINED_LAYER && a ? a->GetLayer() : layer );
+    };
+
     const BOARD_STRUCTURE_RULES& rules = structure.rules;
     const auto validation = structure.Validate();
     for( const auto& error : validation.errors )
         report( DRCE_FLEX_STRUCTURE, wxString::FromUTF8( error ), {} );
-    if( !validation.IsValid() ) return !m_drcEngine->IsCancelled();
+    if( !validation.IsValid() ) return;
 
     const LSET enabledCopper = board->GetEnabledLayers() & LSET::AllCuMask();
 
@@ -467,6 +489,21 @@ bool DRC_TEST_PROVIDER_BOARD_STRUCTURE::Run()
     for( const auto& stiffener : structure.stiffeners )
     {
         SHAPE_POLY_SET shape = polygon( stiffener.shape );
+        for( const auto& other : structure.stiffeners )
+        {
+            if( &other == &stiffener )
+                break;
+            if( other.top != stiffener.top )
+                continue;
+
+            SHAPE_POLY_SET overlap = intersect( shape, polygon( other.shape ) );
+            if( positiveArea( overlap ) )
+                report( DRCE_FLEX_STIFFENER_CLEARANCE,
+                        wxString::Format( _( "stiffeners %s and %s overlap on the same side" ),
+                                          wxString::FromUTF8( other.id ),
+                                          wxString::FromUTF8( stiffener.id ) ),
+                        anchor( overlap, stiffener.shape.outline.front() ) );
+        }
         SHAPE_POLY_SET excess = shape;
         excess.BooleanSubtract( regions[stiffener.region_id] );
         if( positiveArea( excess ) )
@@ -528,7 +565,6 @@ bool DRC_TEST_PROVIDER_BOARD_STRUCTURE::Run()
         }
     }
 
-    return !m_drcEngine->IsCancelled();
 }
 
 static DRC_REGISTER_TEST_PROVIDER<DRC_TEST_PROVIDER_BOARD_STRUCTURE> dummy;

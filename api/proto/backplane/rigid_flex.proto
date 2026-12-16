@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+syntax = "proto3";
+package kiapi.backplane.rigid_flex;
+import "common/types/base_types.proto";
+
+message Point { double x_mm = 1; double y_mm = 2; }
+// Ordered physical stack. Omit copper_layer for a dielectric.
+message Layer {
+  optional int32 copper_layer = 1;
+  string material = 2;
+  double thickness_mm = 3;
+  double epsilon_r = 4;
+  double loss_tangent = 5;
+}
+message StackupZone {
+  string id = 1;
+  optional string name = 2;
+  optional string kind = 3; // rigid, flex, stiffener, coverlay
+  repeated Point outline = 4;
+  repeated int32 copper_layers = 5;
+  optional double thickness_mm = 6;
+  optional string material = 7;
+  optional bool top = 8;
+  optional string region_id = 9; // parent of a stiffener or coverlay
+  repeated Layer layers = 10;
+  string stack_id = 11; // reference a preset instead of defining a new stack
+}
+message BendLine {
+  string id = 1;
+  optional string region_id = 2;
+  Point start = 3;
+  Point end = 4;
+  optional double angle_deg = 5; // signed
+  optional double radius_mm = 6;
+  optional bool moving_side_left = 7;
+  optional int32 sequence = 8;
+  optional double neutral_axis_mm = 9;
+  optional double preview_angle_deg = 10; // read-only, set with SetFoldPreview
+}
+message GetRigidFlexState { kiapi.common.types.DocumentSpecifier board = 1; }
+message SetRigidFlexEnabled { kiapi.common.types.DocumentSpecifier board = 1; optional bool enabled = 2; }
+message ListStackupZones { kiapi.common.types.DocumentSpecifier board = 1; }
+message CreateStackupZone { kiapi.common.types.DocumentSpecifier board = 1; StackupZone zone = 2; }
+message UpdateStackupZone { kiapi.common.types.DocumentSpecifier board = 1; StackupZone zone = 2; }
+message DeleteStackupZone { kiapi.common.types.DocumentSpecifier board = 1; string id = 2; }
+message ListBendLines { kiapi.common.types.DocumentSpecifier board = 1; }
+message CreateBendLine { kiapi.common.types.DocumentSpecifier board = 1; BendLine bend = 2; }
+message UpdateBendLine { kiapi.common.types.DocumentSpecifier board = 1; BendLine bend = 2; }
+message DeleteBendLine { kiapi.common.types.DocumentSpecifier board = 1; string id = 2; }
+message SetFoldPreview {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  optional bool folded = 2;
+  optional double fraction = 3; // 0..1. Global changes clear individual overrides.
+  string bend_id = 4;
+  optional double angle_deg = 5;
+  bool open_if_needed = 6;
+}
+message RunRigidFlexDrc {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  optional double min_radius_mm = 2; // defaults to the local stack thickness
+}
+message Violation {
+  string code = 1;
+  string message = 2;
+  Point position = 3;
+  repeated string item_ids = 4;
+  int32 layer = 5;
+}
+message RigidFlexResponse {
+  bool enabled = 1;
+  repeated StackupZone zones = 2;
+  repeated BendLine bends = 3;
+  bool folded = 4;
+  double fraction = 5;
+  bool viewer_open = 6;
+  repeated Violation violations = 7;
+}

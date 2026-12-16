@@ -26,6 +26,9 @@ set( KIAPI_PROTO_SRCS
     backplane/coedit.proto
     backplane/plan.proto
     backplane/assembly.proto
+    backplane/openems.proto
+    backplane/rigid_flex.proto
+    backplane/multiboard.proto
     backplane/sim.proto
     common/tasks.proto
 

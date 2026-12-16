@@ -384,3 +384,33 @@ touch user projects; CI runs all of them on every build. `--stock-cli <stock 10.
 Upstream KiCad master at the commit in `BACKPLANE_UPSTREAM`, plus the patches in `PATCHES.md`.
 KiCad's licenses and third-party notices remain in the repository root and ship with every
 runtime archive, together with the matching source.
+
+## PCB feature commands in bp.17.3
+
+All three groups accept the open PCB's document specifier in `board`.
+Their request and response types are in the runtime's `api.desc`. Check
+`GetCapabilities` before dispatch. See
+[`scripts/backplane-feature-ipc-regression.py`](scripts/backplane-feature-ipc-regression.py)
+for executable examples of every command.
+
+* `openems` enables [openems.proto](api/proto/backplane/openems.proto).
+  Settings are patches to the board's native EM setup. Run and export
+  overrides are temporary. `gpu` requires OpenCL and `auto` allows CPU
+  fallback. The sweep returns complex values in frequency, receiving port,
+  driving port order. Touchstone export runs a fresh solve. XML alone skips
+  the solve. The simulator window requires a GUI.
+* `rigid-flex` enables [rigid_flex.proto](api/proto/backplane/rigid_flex.proto).
+  Positions and thicknesses are in mm. Provide physical layers to specify
+  each dielectric and foil. Each construction change uses a separate undo
+  record. Close any pending item transaction first. Save the PCB to persist
+  the companion. Preview angles are transient and do not change the design.
+  The minimum radius defaults to local stack thickness unless supplied.
+* `assembly` and `multiboard` cover the [manifest and native editor APIs](BACKPLANE_ASSEMBLY_IPC.md).
+
+Run the live regression with Python protobuf, pynng and protoc available.
+Use `--require-gpu` on OpenCL hosts. The optional `--socket` flag targets a
+disposable GUI instance with the ECC83 demo open and **changes its state**.
+
+```sh
+python3 scripts/backplane-feature-ipc-regression.py "$build/kicad/kicad-cli" "$build/api/api.desc" --require-gpu
+```

@@ -46,6 +46,7 @@ class MB_ASM_FRAME : public MB_FRAME
 {
 public:
     explicit MB_ASM_FRAME( KICAD_MANAGER_FRAME* aParent );
+    std::string CurrentSource() const override { return m_assembly.ToSExpr(); }
 
     bool LoadFile( const std::filesystem::path& aPath ) override;
     bool SaveFile( const std::filesystem::path& aPath ) override;

@@ -55,6 +55,9 @@ message AssemblyCollision
   double clearance_mm = 3;
 }
 
+// Read and export commands also accept a native .kicad_mbasm path.
+// SaveAssembly and save_snapshot write JSON only. For native saves, use
+// kiapi.backplane.assembly.EditMultiBoard (multiboard.proto).
 message GetAssembly
 {
   string path = 1;

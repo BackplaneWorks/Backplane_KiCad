@@ -199,6 +199,7 @@ set( QA_PCBNEW_SRCS
     test_via_stitch.cpp
     test_multichannel.cpp
     test_api_replicate_layout.cpp
+    test_api_pcb_features.cpp
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
     test_pns_via_layer_span.cpp
@@ -605,11 +606,12 @@ add_pcbnew_test_group( multichannel "${PCBNEW_MULTICHANNEL_TESTS}" )
 add_pcbnew_test_group( drc_regression "${PCBNEW_DRC_REGRESSION_TESTS}" )
 add_pcbnew_test_group( drc_solder_mask "${PCBNEW_DRC_SOLDER_MASK_TESTS}" )
 add_pcbnew_test_group( constraints "${PCBNEW_CONSTRAINTS_TESTS}" )
+add_pcbnew_test_group( feature_ipc "PcbFeatureIpc" )
 
 # Catch-all for everything not in a named group.  New tests automatically
 # land here so they are never silently skipped.
 set( PCBNEW_EXCLUDED_FROM_OTHER
-    "!BasicZoneFills\
+    "!PcbFeatureIpc:!BasicZoneFills\
 :!NotchedZones\
 :!RegressionZoneFillTests\
 :!RegressionZoneClearanceWithIterativeRefill\

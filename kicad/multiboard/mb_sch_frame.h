@@ -43,6 +43,7 @@ class MB_SCH_FRAME : public MB_FRAME
 {
 public:
     explicit MB_SCH_FRAME( KICAD_MANAGER_FRAME* aParent );
+    std::string CurrentSource() const override { return m_schematic.ToSExpr(); }
 
     bool LoadFile( const std::filesystem::path& aPath ) override;
     bool SaveFile( const std::filesystem::path& aPath ) override;

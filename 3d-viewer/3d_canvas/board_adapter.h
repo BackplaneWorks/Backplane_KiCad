@@ -128,8 +128,11 @@ public:
     /// Fraction (0..1) of every bend's target angle shown by the folded view.
     void SetFoldFraction( double aFraction ) noexcept
     {
+        m_bendFractions.clear();
         m_foldFraction = std::clamp( std::isfinite( aFraction ) ? aFraction : 1.0, 0.0, 1.0 );
     }
+    void SetBendFractions( const std::map<std::string, double>& aValues ) { m_bendFractions = aValues; }
+    const auto& GetBendFractions() const { return m_bendFractions; }
     double GetFoldFraction() const noexcept { return m_foldFraction; }
     /** Transient construction-solid presentation mode for structured boards. */
     void SetConstructionView( bool aConstruction ) noexcept { m_constructionView = aConstruction; }
@@ -624,6 +627,7 @@ private:
     std::optional<std::bitset<LAYER_3D_END>> m_visibilityOverride;
     bool m_foldedView;
     double m_foldFraction = 1.0;
+    std::map<std::string, double> m_bendFractions;
     bool m_constructionView;
 
     VECTOR2I                m_boardPos;             ///< Board center position in board internal units.

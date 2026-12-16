@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+syntax = "proto3";
+package kiapi.backplane.openems;
+import "common/types/base_types.proto";
+
+message Port {
+  string name = 1;
+  double x_mm = 2;
+  double y_mm = 3;
+  optional double width_mm = 4;
+  optional double length_mm = 5;
+  optional double z0_ohm = 6;
+  optional int32 signal_layer = 7; // native PCB_LAYER_ID
+  optional int32 reference_layer = 8;
+  optional bool active = 9;
+  bool microstrip = 10;
+  string net = 11;
+  string source_uuid = 12;
+}
+
+// Omitted fields retain the current setup. Ports replace the whole list.
+// auto_ports=true clears manual ports and detects fresh ports on each extraction.
+message Settings {
+  optional string backend = 1; // auto (GPU with CPU fallback), cpu, gpu (strict)
+  optional int32 gpu_index = 2;
+  optional string gpu_name = 3;
+  optional int32 cpu_threads = 4;
+  optional double start_ghz = 5;
+  optional double stop_ghz = 6;
+  optional int32 points = 7;
+  optional double cell_mm = 8; // implies custom density unless density given
+  optional double padding_mm = 9;
+  optional double graded_ratio = 10;
+  optional int32 max_timesteps = 11;
+  optional double end_criteria_db = 12;
+  optional string boundary = 13; // pml_8, mur, pec, pmc
+  optional string excitation = 14; // gaussian, sinusoidal, dirac
+  optional string density = 15; // coarse, medium, fine, custom
+  optional bool auto_ports = 16;
+  repeated Port ports = 17;
+}
+message ListOpenEmsDevices { kiapi.common.types.DocumentSpecifier board = 1; }
+message GetOpenEmsSettings { kiapi.common.types.DocumentSpecifier board = 1; }
+message SetOpenEmsSettings {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  Settings settings = 2;
+}
+message OpenOpenEmsFrame { kiapi.common.types.DocumentSpecifier board = 1; }
+message RunOpenEmsSim {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  Settings overrides = 2;
+  string xml_path = 3;
+  string touchstone_path = 4;
+}
+// XML alone skips the solve. Touchstone always uses a fresh solve.
+message ExportOpenEms {
+  kiapi.common.types.DocumentSpecifier board = 1;
+  Settings overrides = 2;
+  string xml_path = 3;
+  string touchstone_path = 4;
+}
+message Device {
+  string backend = 1;
+  string name = 2;
+  string vendor = 3;
+  uint32 compute_units = 4;
+  uint64 memory_bytes = 5;
+  bool selected = 6;
+  int32 index = 7;
+}
+message Sample {
+  double real = 1;
+  double imag = 2;
+  double db = 3;
+  double phase_deg = 4;
+}
+message Impedance {
+  double real_ohm = 1;
+  double imag_ohm = 2;
+  bool singular = 3;
+}
+message OpenEmsResponse {
+  Settings settings = 1;
+  repeated Device devices = 2;
+  string backend = 3;
+  string device_name = 4;
+  bool fallback = 5;
+  uint64 cell_count = 6;
+  int32 timesteps = 7;
+  double elapsed_ms = 8;
+  double msamples_per_sec = 9;
+  repeated double frequency_ghz = 10;
+  repeated Port ports = 11; // actual ports in matrix order, including Z0
+  repeated Sample s = 12; // frequency-major, then row (receive), then column (drive)
+  repeated Impedance zin = 13; // frequency-major, then port
+  string xml_path = 14;
+  string touchstone_path = 15;
+  int32 nx = 16;
+  int32 ny = 17;
+  int32 nz = 18;
+  double field_z_mm = 19;
+  uint64 field_samples = 20;
+  int32 threads_used = 21;
+  double wall_ms = 22; // extraction and full solve, including device initialization
+  double dt_seconds = 23;
+  double final_energy_db = 24;
+  optional int32 field_drive_port = 25; // zero-based, XY peak field slice
+
+}

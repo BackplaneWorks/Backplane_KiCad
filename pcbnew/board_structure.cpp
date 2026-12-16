@@ -316,7 +316,15 @@ nlohmann::json writePoly( const BOARD_STRUCTURE_POLYGON& p )
 }
 
 void BOARD_STRUCTURE::Clear() { stacks.clear(); regions.clear(); boundaries.clear(); region_seeds.clear(); stiffeners.clear(); coverlays.clear(); bends.clear(); films.clear(); rules = BOARD_STRUCTURE_RULES(); unknown = nlohmann::json::object(); m_original = nlohmann::json::object(); }
-bool BOARD_STRUCTURE::Empty() const { return stacks.empty() && regions.empty() && boundaries.empty() && region_seeds.empty() && stiffeners.empty() && coverlays.empty() && bends.empty() && films.empty() && unknown.empty(); }
+
+bool BOARD_STRUCTURE::Empty() const
+{
+    // A disabled construction still has companion data, but must not activate
+    // regional routing, fabrication, or viewer behavior.
+    return stacks.empty() && regions.empty() && boundaries.empty() && region_seeds.empty()
+           && stiffeners.empty() && coverlays.empty() && bends.empty() && films.empty()
+           && ( unknown.empty() || ( unknown.size() == 1 && unknown.contains( "disabled_structure" ) ) );
+}
 
 nlohmann::json BOARD_STRUCTURE::ToJson() const
 {
@@ -949,7 +957,8 @@ VECTOR3D BOARD_STRUCTURE::FoldPointMm( const BOARD_STRUCTURE_BEND& b, const VECT
 
 VECTOR3D BOARD_STRUCTURE::FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& aBends,
                                        const VECTOR3D& p, double t, double aBendDatumZ,
-                                       double aFoldFraction )
+                                       double aFoldFraction,
+                                       const std::map<std::string, double>* aOverrides )
 {
     const double fraction = std::isfinite( aFoldFraction ) ? std::clamp( aFoldFraction, 0.0, 1.0 ) : 1.0;
     std::vector<const BOARD_STRUCTURE_BEND*> ordered;
@@ -975,6 +984,12 @@ VECTOR3D BOARD_STRUCTURE::FoldPointMm( const std::vector<BOARD_STRUCTURE_BEND>& 
                                        : std::numeric_limits<double>::quiet_NaN();
         spec.angleRadians = bend->angle_degrees * M_PI / 180.0;
         spec.foldFraction = fraction;
+        if( aOverrides )
+        {
+            auto it = aOverrides->find( bend->id );
+            if( it != aOverrides->end() )
+                spec.foldFraction = it->second;
+        }
         spec.movingSide = bend->moving_side_left ? 1 : -1;
         specs.push_back( spec );
     }

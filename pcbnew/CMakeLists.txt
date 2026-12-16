@@ -525,6 +525,10 @@ set( PCBNEW_CLASS_SRCS
     api/api_pcb_structure.cpp
     api/api_handler_pcb.cpp
     api/api_pcb_assembly.cpp
+    api/api_pcb_openems.cpp
+    api/api_pcb_rigid_flex.cpp
+    api/api_pcb_multiboard.cpp
+    ${CMAKE_SOURCE_DIR}/common/multiboard/mb_occt.cpp
     api/api_pcb_sketch_route.cpp
     api/api_pcb_optimize_tracks.cpp
     api/api_pcb_replicate.cpp
