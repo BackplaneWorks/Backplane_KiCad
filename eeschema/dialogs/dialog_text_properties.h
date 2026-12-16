@@ -38,6 +38,8 @@ public:
     ~DIALOG_TEXT_PROPERTIES() override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     void getContextualTextVars( const wxString& aCrossRef, wxArrayString* aTokens );
 
     void onHAlignButton( wxCommandEvent &aEvent );

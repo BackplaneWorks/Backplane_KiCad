@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <sch_line.h>
 #include <dialog_line_properties.h>
@@ -157,6 +158,8 @@ DIALOG_LINE_PROPERTIES::DIALOG_LINE_PROPERTIES( SCH_EDIT_FRAME* aParent, std::de
 
     for( const auto& [ lineStyle, lineStyleDesc ] : lineTypeNames )
         m_typeCombo->Append( lineStyleDesc.name, KiBitmapBundle( lineStyleDesc.bitmap ) );
+
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, m_lines );
 
     SetupStandardButtons();
 
@@ -362,6 +365,8 @@ bool DIALOG_LINE_PROPERTIES::TransferDataFromWindow()
         // and can create dangling pointers if the line creation is aborted
         if( !line->HasFlag( IS_NEW ) )
             commit.Modify( line, m_frame->GetScreen() );
+
+        m_lockCheckbox->ApplyTo( *line );
 
         if( !m_width.IsIndeterminate() )
             line->SetLineWidth( std::max( 0, m_width.GetIntValue() ) );

@@ -48,7 +48,12 @@ public:
 
     EDA_ITEM* Clone() const override { return new SCH_TABLECELL( *this ); }
 
-    EDA_GROUP* GetParentGroup() const override { return GetParent()->GetParentGroup(); }
+    EDA_GROUP* GetParentGroup() const override
+    {
+        return GetParent() ? GetParent()->GetParentGroup() : nullptr;
+    }
+
+    bool IsLocked() const override { return GetParent() && GetParent()->IsLocked(); }
 
     int GetRow() const;
     int GetColumn() const;

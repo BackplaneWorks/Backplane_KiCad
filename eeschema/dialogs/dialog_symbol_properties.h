@@ -106,6 +106,8 @@ private:
     virtual void onUpdateEditLibrarySymbol( wxUpdateUIEvent& event ) override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_SYMBOL*                 m_symbol;
 
     // Owns a private copy of the schematic symbol's library part because the still-live schematic

@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include "dialog_sheet_properties.h"
 
 #include <algorithm>
@@ -97,6 +98,8 @@ DIALOG_SHEET_PROPERTIES::DIALOG_SHEET_PROPERTIES( SCH_EDIT_FRAME* aParent, SCH_S
     m_fullSuffixCtrl->SetMinSize( wxSize( suffixWidth, -1 ) );
 
     wxToolTip::Enable( true );
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_sheet );
+
     SetupStandardButtons();
 
     // Configure button logos
@@ -493,6 +496,8 @@ bool DIALOG_SHEET_PROPERTIES::TransferDataFromWindow()
                       {
                           return lhs.GetOrdinal() < rhs.GetOrdinal();
                       } );
+
+    m_lockCheckbox->ApplyTo( *m_sheet );
 
     m_sheet->SetBorderWidth( m_borderWidth.GetIntValue() );
 

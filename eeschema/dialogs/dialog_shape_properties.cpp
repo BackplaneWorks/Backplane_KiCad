@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <widgets/color_swatch.h>
 #include <widgets/line_ending_bitmap.h>
@@ -185,6 +186,9 @@ DIALOG_SHAPE_PROPERTIES::DIALOG_SHAPE_PROPERTIES( SCH_BASE_FRAME* aParent, SCH_S
 
     // Required under wxGTK if we want to dismiss the dialog with the ESC key
     SetFocus();
+
+    if( !dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame ) )
+        m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_shape );
 
     SetupStandardButtons();
 
@@ -430,6 +434,9 @@ bool DIALOG_SHAPE_PROPERTIES::TransferDataFromWindow()
 
     if( !m_shape->IsNew() )
         commit.Modify( m_shape, m_frame->GetScreen() );
+
+    if( m_lockCheckbox )
+        m_lockCheckbox->ApplyTo( *m_shape );
 
     if( SCH_RULE_AREA* ruleArea = dynamic_cast<SCH_RULE_AREA*>( m_shape ) )
     {

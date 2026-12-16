@@ -46,6 +46,8 @@ private:
     void createLineEndingControls( SCH_EDIT_FRAME* aParent );
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_EDIT_FRAME*       m_frame;
     std::deque<SCH_LINE*> m_lines;
 

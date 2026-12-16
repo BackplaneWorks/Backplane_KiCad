@@ -139,7 +139,7 @@ size_t SCH_ALIGN_TOOL::GetSelections( std::vector<ITEM_BOX>& aItemsToAlign,
 
         BOX2I bbox = schItem->GetBoundingBox();
 
-        if( schItem->IsLocked() )
+        if( !m_frame->GetOverrideLocks() && ( schItem->IsLocked() || schItem->HasLockedChildren() ) )
             aLockedItems.emplace_back( schItem, bbox );
         else
             aItemsToAlign.emplace_back( schItem, bbox );

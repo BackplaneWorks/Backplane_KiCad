@@ -66,6 +66,8 @@ private:
     bool TransferDataFromWindow() override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_EDIT_FRAME*       m_Parent;
     int                   m_delayedFocusRow;
     int                   m_delayedFocusColumn;

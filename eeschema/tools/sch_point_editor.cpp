@@ -1110,6 +1110,10 @@ int SCH_POINT_EDITOR::Main( const TOOL_EVENT& aEvent )
     if( selection.Size() != 1 || !selection.Front()->IsType( pointEditorTypes ) )
         return 0;
 
+    // Do not offer resize or node handles on a protected item.
+    if( selection.Front()->IsLocked() && !m_frame->GetOverrideLocks() )
+        return 0;
+
     // Wait till drawing tool is done
     if( selection.Front()->IsNew() )
         return 0;
@@ -1152,6 +1156,13 @@ int SCH_POINT_EDITOR::Main( const TOOL_EVENT& aEvent )
 
         if( !m_editPoints || evt->IsSelectionEvent() )
             break;
+
+        // The properties panel can lock an item without changing the selection.
+        if( !inDrag && item->IsLocked() && !m_frame->GetOverrideLocks() )
+        {
+            evt->SetPassEvent();
+            break;
+        }
 
         if( !inDrag )
             updateEditedPoint( *evt );
@@ -1547,7 +1558,7 @@ int SCH_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
 
     SCH_SHAPE* shape = static_cast<SCH_SHAPE*>( m_editPoints->GetParent() );
 
-    if( shape->GetPolyShape().IsEmpty() )
+    if( ( shape->IsLocked() && !m_frame->GetOverrideLocks() ) || shape->GetPolyShape().IsEmpty() )
         return 0;
 
     SHAPE_LINE_CHAIN& poly = shape->GetPolyShape().Outline( 0 );
@@ -1592,7 +1603,7 @@ int SCH_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
 
     SCH_SHAPE* shape = static_cast<SCH_SHAPE*>( m_editPoints->GetParent() );
 
-    if( shape->GetPolyShape().IsEmpty() )
+    if( ( shape->IsLocked() && !m_frame->GetOverrideLocks() ) || shape->GetPolyShape().IsEmpty() )
         return 0;
 
     SHAPE_LINE_CHAIN& poly = shape->GetPolyShape().Outline( 0 );

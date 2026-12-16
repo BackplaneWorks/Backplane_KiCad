@@ -56,6 +56,8 @@ private:
     void OnUpdateUI( wxUpdateUIEvent& event ) override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_EDIT_FRAME*    m_frame;
     SCH_SHEET*         m_sheet;
     bool*              m_isUndoable;

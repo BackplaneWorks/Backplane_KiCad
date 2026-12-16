@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include "dialog_symbol_properties.h"
 
 #include <algorithm>
@@ -416,6 +417,8 @@ DIALOG_SYMBOL_PROPERTIES::DIALOG_SYMBOL_PROPERTIES( SCH_EDIT_FRAME* aParent, SCH
     m_tcLibraryID->SetBackgroundColour( KIPLATFORM::UI::GetDialogBGColour() );
 
     wxToolTip::Enable( true );
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_symbol );
+
     SetupStandardButtons();
 
     // Configure button logos
@@ -827,6 +830,8 @@ bool DIALOG_SYMBOL_PROPERTIES::TransferDataFromWindow()
     // save old cmp in undo list if not already in edit, or moving ...
     if( m_symbol->GetEditFlags() == 0 )
         commit.Modify( m_symbol, currentScreen );
+
+    m_lockCheckbox->ApplyTo( *m_symbol );
 
     // Apply pin-map edits after the undo snapshot so undo restores them (issue #2282).
     if( LIB_SYMBOL* libSymbol = m_symbol->GetLibSymbolRef().get() )

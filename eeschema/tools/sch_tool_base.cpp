@@ -281,6 +281,8 @@ int SCH_TOOL_BASE<T>::InteractiveDelete( const TOOL_EVENT& aEvent )
 
                 selectionTool->CollectHits( collector, aPos, SCH_COLLECTOR::DeletableItems );
 
+                selectionTool->FilterCollectedItems( collector );
+
                 // Remove unselectable items
                 for( int i = collector.GetCount() - 1; i >= 0; --i )
                 {

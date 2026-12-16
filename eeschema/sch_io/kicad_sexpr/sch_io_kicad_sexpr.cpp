@@ -1049,7 +1049,7 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
         m_out->Print( "(passthrough %s)", name.c_str() );
     }
 
-    if( aSymbol->IsLocked() )
+    if( aSymbol->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     AUTOPLACE_ALGO fieldsAutoplaced = aSymbol->GetFieldsAutoplaced();
@@ -1333,7 +1333,7 @@ void SCH_IO_KICAD_SEXPR::saveBitmap( const SCH_BITMAP& aBitmap )
 
     KICAD_FORMAT::FormatUuid( m_out, aBitmap.m_Uuid );
 
-    if( aBitmap.IsLocked() )
+    if( aBitmap.IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     wxMemoryOutputStream stream;
@@ -1365,7 +1365,7 @@ void SCH_IO_KICAD_SEXPR::saveSheet( SCH_SHEET* aSheet, const SCH_SHEET_LIST& aSh
     KICAD_FORMAT::FormatBool( m_out, "on_board", !aSheet->GetExcludedFromBoard() );
     KICAD_FORMAT::FormatBool( m_out, "dnp", aSheet->GetDNP() );
 
-    if( aSheet->IsLocked() )
+    if( aSheet->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     AUTOPLACE_ALGO fieldsAutoplaced = aSheet->GetFieldsAutoplaced();
@@ -1541,7 +1541,7 @@ void SCH_IO_KICAD_SEXPR::saveJunction( SCH_JUNCTION* aJunction )
 
     KICAD_FORMAT::FormatUuid( m_out, aJunction->m_Uuid );
 
-    if( aJunction->IsLocked() )
+    if( aJunction->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatCustomProperties( m_out, *aJunction );
@@ -1561,7 +1561,7 @@ void SCH_IO_KICAD_SEXPR::saveNoConnect( SCH_NO_CONNECT* aNoConnect )
 
     KICAD_FORMAT::FormatUuid( m_out, aNoConnect->m_Uuid );
 
-    if( aNoConnect->IsLocked() )
+    if( aNoConnect->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatCustomProperties( m_out, *aNoConnect );
@@ -1596,7 +1596,7 @@ void SCH_IO_KICAD_SEXPR::saveBusEntry( SCH_BUS_ENTRY_BASE* aBusEntry )
     aBusEntry->GetStroke().Format( m_out, schIUScale );
     KICAD_FORMAT::FormatUuid( m_out, aBusEntry->m_Uuid );
 
-    if( aBusEntry->IsLocked() )
+    if( aBusEntry->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatCustomProperties( m_out, *aBusEntry );
@@ -1610,7 +1610,7 @@ void SCH_IO_KICAD_SEXPR::saveShape( SCH_SHAPE* aShape )
 
     // Rule areas handle locked at their own level via saveRuleArea(), so don't duplicate it
     // inside the shape sub-expression.
-    bool writeLocked = aShape->Type() != SCH_RULE_AREA_T && aShape->IsLocked();
+    bool writeLocked = aShape->Type() != SCH_RULE_AREA_T && aShape->IsLockedLocally();
 
     switch( aShape->GetShape() )
     {
@@ -1663,7 +1663,7 @@ void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea, const SCHEMATIC
 
     m_out->Print( "(rule_area " );
 
-    if( aRuleArea->IsLocked() )
+    if( aRuleArea->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatBool( m_out, "exclude_from_sim", aRuleArea->GetExcludedFromSim() );
@@ -1795,7 +1795,7 @@ void SCH_IO_KICAD_SEXPR::saveLine( SCH_LINE* aLine )
 
     KICAD_FORMAT::FormatUuid( m_out, aLine->m_Uuid );
 
-    if( aLine->IsLocked() )
+    if( aLine->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatCustomProperties( m_out, *aLine );
@@ -1867,7 +1867,7 @@ void SCH_IO_KICAD_SEXPR::saveText( SCH_TEXT* aText )
     aText->EDA_TEXT::Format( m_out, 0 );
     KICAD_FORMAT::FormatUuid( m_out, aText->m_Uuid );
 
-    if( aText->IsLocked() )
+    if( aText->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     if( label )
@@ -1915,7 +1915,7 @@ void SCH_IO_KICAD_SEXPR::saveTextBox( SCH_TEXTBOX* aTextBox )
     aTextBox->EDA_TEXT::Format( m_out, 0 );
     KICAD_FORMAT::FormatUuid( m_out, aTextBox->m_Uuid );
 
-    if( aTextBox->IsLocked() )
+    if( aTextBox->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     KICAD_FORMAT::FormatCustomProperties( m_out, *aTextBox );
@@ -2014,7 +2014,7 @@ void SCH_IO_KICAD_SEXPR::saveTable( SCH_TABLE* aTable )
 
     KICAD_FORMAT::FormatUuid( m_out, aTable->m_Uuid );
 
-    if( aTable->IsLocked() )
+    if( aTable->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     m_out->Print( "(cells" );
@@ -2042,7 +2042,7 @@ void SCH_IO_KICAD_SEXPR::saveGroup( SCH_GROUP* aGroup )
 
     KICAD_FORMAT::FormatUuid( m_out, aGroup->m_Uuid );
 
-    if( aGroup->IsLocked() )
+    if( aGroup->IsLockedLocally() )
         KICAD_FORMAT::FormatBool( m_out, "locked", true );
 
     if( aGroup->HasDesignBlockLink() )

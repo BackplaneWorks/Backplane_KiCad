@@ -554,28 +554,13 @@ static void dropPositionExclusions( SCH_SCREEN* aScreen )
 // The 10.0 writer emits (locked yes) on groups, but the 10.0 parser has no case for it and
 // rejects the file, so a group lock is lost like any other lock before general item locking.
 // Groups are unlocked too; a lock inherited from a locked group is lost with the group's.
-static bool hasOwnLock( const SCH_ITEM* aItem )
-{
-    if( aItem->Type() == SCH_GROUP_T )
-        return aItem->IsLocked();
-
-    if( EDA_GROUP* group = aItem->GetParentGroup() )
-    {
-        if( group->AsEdaItem()->IsLocked() )
-            return false;
-    }
-
-    return aItem->IsLocked();
-}
-
-
 static int countLockedItems( const SCH_SCREEN* aScreen )
 {
     int count = 0;
 
     for( SCH_ITEM* item : aScreen->Items() )
     {
-        if( hasOwnLock( item ) )
+        if( item->IsLockedLocally() )
             count++;
     }
 
@@ -587,7 +572,7 @@ static void unlockItems( SCH_SCREEN* aScreen )
 {
     for( SCH_ITEM* item : aScreen->Items() )
     {
-        if( hasOwnLock( item ) )
+        if( item->IsLockedLocally() )
             item->SetLocked( false );
     }
 }

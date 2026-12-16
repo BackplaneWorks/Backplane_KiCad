@@ -1484,6 +1484,14 @@ void SCH_LINE_WIRE_BUS_TOOL::BreakSegment( SCH_COMMIT* aCommit, SCH_LINE* aSegme
 
     SCH_LINE* newSegment = aSegment->BreakAt( aCommit, aPoint );
 
+    // Junctions must split a wire for connectivity. SCH_LINE's copy constructor
+    // drops group membership, so restore it to keep the inherited lock on both halves.
+    if( EDA_GROUP* group = aSegment->GetParentGroup(); group && !newSegment->GetParentGroup() )
+    {
+        aCommit->Modify( group->AsEdaItem(), aScreen, RECURSE_MODE::NO_RECURSE );
+        group->AddItem( newSegment );
+    }
+
     aSegment->SetFlags( IS_CHANGED | IS_BROKEN );
     newSegment->SetFlags( IS_NEW | IS_BROKEN );
     m_frame->AddToScreen( newSegment, aScreen );

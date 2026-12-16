@@ -24,6 +24,9 @@
 #include <sch_base_frame.h>
 
 
+class SCH_COMMIT;
+class SCH_SCREEN;
+
 class SCH_EDIT_TOOL : public SCH_TOOL_BASE<SCH_EDIT_FRAME>
 {
 public:
@@ -72,9 +75,11 @@ public:
     int GlobalEdit( const TOOL_EVENT& aEvent );
 
     /// Lock/unlock selected items.
-    int ToggleLock( const TOOL_EVENT& aEvent );
-    int Lock( const TOOL_EVENT& aEvent );
-    int Unlock( const TOOL_EVENT& aEvent );
+    int ModifyLock( const TOOL_EVENT& aEvent );
+
+    /// Stage one lock action, returning the target lock state for the undo description.
+    static bool ApplyLockAction( const TOOL_EVENT& aEvent, const SCH_SELECTION& aSelection,
+                                 SCH_COMMIT& aCommit, SCH_SCREEN* aScreen );
 
     /// Delete the selected items, or the item under the cursor.
     int DoDelete( const TOOL_EVENT& aEvent );
@@ -100,11 +105,6 @@ private:
 
     void collectUnits( const SCH_SELECTION& aSelection,
                        std::set<std::pair<SCH_SYMBOL*, SCH_SCREEN*>>& aCollectedUnits );
-
-    /// How to modify a property for selected items.
-    enum MODIFY_MODE { ON, OFF, TOGGLE };
-
-    int modifyLockSelected( MODIFY_MODE aMode );
 
     /// Set up handlers for various events.
     void setTransitions() override;

@@ -292,6 +292,12 @@ void SCH_MOVE_TOOL::orthoLineDrag( SCH_COMMIT* aCommit, SCH_LINE* line, const VE
         {
             foundAttachment = true;
 
+            if( cItem->IsLocked() && !m_frame->GetOverrideLocks() )
+            {
+                foundPin = true;
+                continue;
+            }
+
             // If the move is the same angle as a connected line, we can shrink/extend that line
             // endpoint
             switch( cItem->Type() )
@@ -652,7 +658,8 @@ void SCH_MOVE_TOOL::preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const 
 
     SCH_SELECTION& selection = m_selectionTool->GetSelection();
 
-    if( selection.Empty() )
+    // Breaking a wire mutates it before the normal move selection check.
+    if( selection.Empty() || !m_selectionTool->CheckEditLocks() )
         return;
 
     std::vector<SCH_LINE*> lines;
@@ -734,6 +741,9 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
     // Prepare selection (promote pins to symbols, request selection)
     bool           unselect = false;
     SCH_SELECTION& selection = prepareSelection( unselect );
+
+    if( !m_selectionTool->CheckEditLocks() )
+        return false;
 
     // Keep an original copy of the starting points for cleanup after the move
     std::vector<DANGLING_END_ITEM> internalPoints;
@@ -1204,8 +1214,6 @@ SCH_SELECTION& SCH_MOVE_TOOL::prepareSelection( bool& aUnselect )
     // looking for the stuff under mouse cursor (i.e. KiCad old-style hover selection).
     SCH_SELECTION& selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::MovableItems, true );
     aUnselect = selection.IsHover();
-
-    m_selectionTool->FilterSelectionForLockedItems();
 
     return selection;
 }
@@ -2679,6 +2687,20 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
     {
         KICAD_T testType = test->Type();
 
+        // A locked neighbour is a fixed anchor, never a drag addition. Extend the
+        // connection with a new segment just as for an unselected symbol pin.
+        if( test->IsLocked() && !m_frame->GetOverrideLocks() )
+        {
+            if( !newWire && testType != SCH_NO_CONNECT_T && test->IsConnected( aPoint ) )
+            {
+                newWire = makeNewWire( aCommit, test, aSelectedItem, aPoint, aPoint );
+                newWire->SetFlags( SELECTED_BY_DRAG | STARTPOINT );
+                aList.push_back( newWire );
+            }
+
+            continue;
+        }
+
         switch( testType )
         {
         case SCH_LINE_T:
@@ -2783,7 +2805,7 @@ void SCH_MOVE_TOOL::getConnectedDragItems( SCH_COMMIT* aCommit, SCH_ITEM* aSelec
             {
                 SCH_LABEL_BASE* label = dynamic_cast<SCH_LABEL_BASE*>( item );
 
-                if( !label || label->IsSelected() )
+                if( !label || label->IsSelected() || ( label->IsLocked() && !m_frame->GetOverrideLocks() ) )
                     continue;   // These will be moved on their own because they're selected
 
                 if( label->HasFlag( SELECTED_BY_DRAG ) )
@@ -3036,7 +3058,8 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
     EE_GRID_HELPER    grid( m_toolMgr);
     SCH_SELECTION&    selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::MovableItems );
 
-    m_selectionTool->FilterSelectionForLockedItems();
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
 
     GRID_HELPER_GRIDS selectionGrid = grid.GetSelectionGrid( selection );
     SCH_COMMIT        commit( m_toolMgr );

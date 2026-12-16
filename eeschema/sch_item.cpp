@@ -176,6 +176,22 @@ bool SCH_ITEM::IsGroupableType() const
 }
 
 
+bool SCH_ITEM::IsLockable() const
+{
+    // Pins, fields and table cells follow their owner. Markers are transient.
+    return IsGroupableType() && Type() != SCH_PIN_T && Type() != SCH_FIELD_T;
+}
+
+
+bool SCH_ITEM::HasLockedChildren()
+{
+    bool locked = false;
+
+    RunOnChildren( [&]( SCH_ITEM* child ) { locked |= child->IsLocked(); }, RECURSE_MODE::RECURSE );
+    return locked;
+}
+
+
 bool SCH_ITEM::IsLocked() const
 {
     if( EDA_GROUP* group = GetParentGroup() )
@@ -1111,7 +1127,12 @@ static struct SCH_ITEM_DESC
         propMgr.InheritsAfter( TYPE_HASH( SCH_ITEM ), TYPE_HASH( EDA_ITEM ) );
 
         propMgr.AddProperty( new PROPERTY<SCH_ITEM, bool>( _HKI( "Locked" ),
-                    &SCH_ITEM::SetLocked, &SCH_ITEM::IsLocked ) )
+                    &SCH_ITEM::SetLocked, &SCH_ITEM::IsLockedLocally ) )
+                .SetAvailableFunc( []( INSPECTABLE* aItem )
+                                   {
+                                       auto* item = dynamic_cast<SCH_ITEM*>( aItem );
+                                       return item && item->IsLockable();
+                                   } )
                 .SetIsHiddenFromLibraryEditors();
 
         auto multiUnit =

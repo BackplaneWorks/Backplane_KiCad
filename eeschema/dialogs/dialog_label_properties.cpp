@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <template_fieldnames.h>
 #include <widgets/bitmap_button.h>
@@ -200,6 +201,8 @@ DIALOG_LABEL_PROPERTIES::DIALOG_LABEL_PROPERTIES( SCH_EDIT_FRAME* aParent, SCH_L
         parentSizer->Detach( m_autoRotate );
         parentSizer->Layout();
     }
+
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_currentLabel );
 
     SetupStandardButtons();
 
@@ -514,6 +517,8 @@ bool DIALOG_LABEL_PROPERTIES::TransferDataFromWindow()
     /* save old text in undo list if not already in edit */
     if( m_currentLabel->GetEditFlags() == 0 )
         commit.Modify( m_currentLabel, m_Parent->GetScreen() );
+
+    m_lockCheckbox->ApplyTo( *m_currentLabel );
 
     m_Parent->GetCanvas()->Refresh();
 

@@ -258,7 +258,13 @@ public:
     void SetPrivate( bool aPrivate ) { m_private = aPrivate; }
     bool IsPrivate() const { return m_private; }
 
+    /// Effective lock, including a parent group or owning item.
     bool IsLocked() const override;
+
+    /// Only an item's own lock belongs in its file record and undoable properties.
+    bool IsLockedLocally() const { return m_isLocked; }
+    bool IsLockable() const;
+    bool HasLockedChildren();
     void SetLocked( bool aLocked ) override { m_isLocked = aLocked; }
 
     virtual void SetExcludedFromSim( bool aExclude, const SCH_SHEET_PATH* aInstance = nullptr,

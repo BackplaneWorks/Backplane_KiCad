@@ -181,6 +181,14 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
 
     editMenu->Add( submenuAttributes );
 
+    ACTION_MENU* locking = new ACTION_MENU( false, selTool );
+    locking->SetTitle( _( "Locking" ) );
+    locking->SetIcon( BITMAPS::locked );
+    locking->Add( SCH_ACTIONS::lock );
+    locking->Add( SCH_ACTIONS::unlock );
+    locking->Add( SCH_ACTIONS::toggleLock );
+    editMenu->Add( locking );
+
     //-- View menu -----------------------------------------------------------
     //
     ACTION_MENU* viewMenu = new ACTION_MENU( false, selTool );

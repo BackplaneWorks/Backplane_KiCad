@@ -44,6 +44,8 @@ public:
 
     BOX2I GetBoundingBox() const override;
 
+    void ViewDraw( int aLayer, KIGFX::VIEW* aView ) const override;
+
     void SetScreen( SCH_SCREEN* aScreen ) { m_screen = aScreen; }
     SCH_SCREEN* GetScreen() { return m_screen; }
 
