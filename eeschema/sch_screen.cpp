@@ -1032,14 +1032,7 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
     std::vector<SCH_ITEM*>   bitmaps;
     std::vector<SCH_SYMBOL*> symbols;
     std::vector<SCH_ITEM*>   other;
-    double                   hopOverScale = 0.0;
-    int                      defaultLineWidth = schIUScale.MilsToIU( DEFAULT_LINE_WIDTH_MILS );
-
-    if( !aItems.empty() && aItems[0]->Schematic() )
-    {
-        hopOverScale = aItems[0]->Schematic()->Settings().GetHopOverScale();
-        defaultLineWidth = aItems[0]->Schematic()->Settings().m_DefaultLineWidth;
-    }
+    const double             hopRadius = aPlotOpts.m_plotHopOver ? Schematic()->Settings().GetHopOverRadius() : 0.0;
 
     for( SCH_ITEM* item : aItems )
     {
@@ -1110,29 +1103,32 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
         {
             SCH_LINE* aLine = static_cast<SCH_LINE*>( item );
 
-            if( ( !aLine->IsWire() && !aLine->IsBus() ) || !aPlotOpts.m_plotHopOver )
+            std::vector<VECTOR3I> curr_wire_shape;
+
+            if( hopRadius > 0 && ( aLine->IsWire() || aLine->IsBus() ) )
+                curr_wire_shape = aLine->BuildWireWithHopShape( this, hopRadius );
+
+            if( curr_wire_shape.size() <= 2 )
             {
                 item->Plot( aPlotter, !background, aPlotOpts, 0, 0, { 0, 0 }, false );
             }
             else
             {
-                double arcRadius = defaultLineWidth * hopOverScale;
-                std::vector<VECTOR3I> curr_wire_shape = aLine->BuildWireWithHopShape( this, arcRadius );
-
                 // The hop pieces are standalone copies/shapes without the connection map, so
                 // resolve the net-class width, color and style from the original wire and reuse them.
                 int        penWidth = aLine->GetPenWidth();
                 COLOR4D    lineColor = aLine->GetLineColor();
                 LINE_STYLE lineStyle = aLine->GetEffectiveLineStyle();
 
-                for( size_t ii = 1; ii < curr_wire_shape.size(); ii++ )
+                for( size_t ii = 0; ii < curr_wire_shape.size(); )
                 {
-                    VECTOR2I start( curr_wire_shape[ii-1].x, curr_wire_shape[ii-1].y );
+                    const VECTOR3I& first = curr_wire_shape[ii++];
+                    const VECTOR3I& second = curr_wire_shape[ii++];
+                    VECTOR2I        start( first.x, first.y );
 
-                    if( curr_wire_shape[ii-1].z == 0 )  // This is the start point of a segment
-                                                        // there are always 2 points in list for a segment
+                    if( first.z == 0 )
                     {
-                        VECTOR2I end( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
+                        VECTOR2I end( second.x, second.y );
 
                         SCH_LINE curr_line( *aLine );
                         curr_line.SetStartPoint( start );
@@ -1142,17 +1138,16 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
                         curr_line.SetLineStyle( lineStyle );
                         curr_line.Plot( aPlotter, !background, aPlotOpts, 0, 0, { 0, 0 }, false );
                     }
-                    else   // This is the start point of a arc. there are always 3 points in list for an arc
+                    else
                     {
-                        VECTOR2I arc_middle( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
-                        ii++;
-                        VECTOR2I arc_end( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
-                        ii++;
+                        const VECTOR3I& third = curr_wire_shape[ii++];
+                        VECTOR2I        arc_middle( second.x, second.y );
+                        VECTOR2I        arc_end( third.x, third.y );
 
                         SCH_SHAPE arc( SHAPE_T::ARC, aLine->GetLayer(), lineWidth );
 
                         arc.SetArcGeometry( start, arc_middle, arc_end );
-                        // Hop are a small arc, so use a solid line style gives best results
+                        // Use a solid stroke for the short arc.
                         arc.SetLineStyle( LINE_STYLE::SOLID );
                         arc.SetLineColor( lineColor );
                         arc.Plot( aPlotter, !background, aPlotOpts, 0, 0, { 0, 0 }, false );

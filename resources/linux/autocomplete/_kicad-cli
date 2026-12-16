@@ -1311,7 +1311,7 @@ _kicad_cli_sch_export_dxf() {
         '(--black-and-white -b)'{--black-and-white,-b}'[Black and white only]' \
         '--default-font[Default font name \[nargs=0..1\] \[default: ""\]]' \
         '(--define-var --variant -D)'{--define-var,--variant,-D}'[]' \
-        '--draw-hop-over[Draw hop over at wire crossings]' \
+        '--draw-hop-over[Draw hop-overs at wire and bus crossings]' \
         '--drawing-sheet[Path to drawing sheet, this overrides any existing project defined sheet when used \[nargs=0..1\] \[default: ""\]]' \
         '(--exclude-drawing-sheet -e)'{--exclude-drawing-sheet,-e}'[No drawing sheet]' \
         '(--help -h)'{--help,-h}'[Shows help message and exits]' \
@@ -1329,7 +1329,7 @@ _kicad_cli_sch_export_hpgl() {
         '(--black-and-white -b)'{--black-and-white,-b}'[Black and white only]' \
         '--default-font[Default font name \[nargs=0..1\] \[default: ""\]]' \
         '(--define-var --variant -D)'{--define-var,--variant,-D}'[]' \
-        '--draw-hop-over[Draw hop over at wire crossings]' \
+        '--draw-hop-over[Draw hop-overs at wire and bus crossings]' \
         '--drawing-sheet[Path to drawing sheet, this overrides any existing project defined sheet when used \[nargs=0..1\] \[default: ""\]]' \
         '(--exclude-drawing-sheet -e)'{--exclude-drawing-sheet,-e}'[No drawing sheet]' \
         '(--help -h)'{--help,-h}'[Shows help message and exits]' \
@@ -1361,7 +1361,7 @@ _kicad_cli_sch_export_pdf() {
         '(--black-and-white -b)'{--black-and-white,-b}'[Black and white only]' \
         '--default-font[Default font name \[nargs=0..1\] \[default: ""\]]' \
         '(--define-var --variant -D)'{--define-var,--variant,-D}'[]' \
-        '--draw-hop-over[Draw hop over at wire crossings]' \
+        '--draw-hop-over[Draw hop-overs at wire and bus crossings]' \
         '--drawing-sheet[Path to drawing sheet, this overrides any existing project defined sheet when used \[nargs=0..1\] \[default: ""\]]' \
         '(--exclude-drawing-sheet -e)'{--exclude-drawing-sheet,-e}'[No drawing sheet]' \
         '--exclude-pdf-hierarchical-links[Do not generate clickable links for hierarchical elements in PDF]' \
@@ -1383,7 +1383,7 @@ _kicad_cli_sch_export_ps() {
         '(--black-and-white -b)'{--black-and-white,-b}'[Black and white only]' \
         '--default-font[Default font name \[nargs=0..1\] \[default: ""\]]' \
         '(--define-var --variant -D)'{--define-var,--variant,-D}'[]' \
-        '--draw-hop-over[Draw hop over at wire crossings]' \
+        '--draw-hop-over[Draw hop-overs at wire and bus crossings]' \
         '--drawing-sheet[Path to drawing sheet, this overrides any existing project defined sheet when used \[nargs=0..1\] \[default: ""\]]' \
         '(--exclude-drawing-sheet -e)'{--exclude-drawing-sheet,-e}'[No drawing sheet]' \
         '(--help -h)'{--help,-h}'[Shows help message and exits]' \
@@ -1412,7 +1412,7 @@ _kicad_cli_sch_export_svg() {
         '(--black-and-white -b)'{--black-and-white,-b}'[Black and white only]' \
         '--default-font[Default font name \[nargs=0..1\] \[default: ""\]]' \
         '(--define-var --variant -D)'{--define-var,--variant,-D}'[]' \
-        '--draw-hop-over[Draw hop over at wire crossings]' \
+        '--draw-hop-over[Draw hop-overs at wire and bus crossings]' \
         '--drawing-sheet[Path to drawing sheet, this overrides any existing project defined sheet when used \[nargs=0..1\] \[default: ""\]]' \
         '(--exclude-drawing-sheet -e)'{--exclude-drawing-sheet,-e}'[No drawing sheet]' \
         '(--help -h)'{--help,-h}'[Shows help message and exits]' \

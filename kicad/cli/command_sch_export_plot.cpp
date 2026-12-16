@@ -77,7 +77,7 @@ CLI::SCH_EXPORT_PLOT_COMMAND::SCH_EXPORT_PLOT_COMMAND( const std::string& aName,
             .default_value( wxString( "" ).ToStdString() );
 
     m_argParser.add_argument( ARG_DRAW_HOP_OVER )
-            .help( UTF8STDSTR( _( "Draw hop over at wire crossings" ) ) )
+            .help( UTF8STDSTR( _( "Draw hop-overs at wire and bus crossings" ) ) )
             .flag();
 
     if( aPlotFormat == SCH_PLOT_FORMAT::PDF )

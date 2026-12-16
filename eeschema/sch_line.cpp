@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <map>
 #include <connectivity/conn_presentation.h>
 #include <base_units.h>
 #include <bitmaps.h>
@@ -1213,15 +1214,11 @@ double SCH_LINE::Similarity( const SCH_ITEM& aOther ) const
 
 bool SCH_LINE::ShouldHopOver( const SCH_LINE* aLine ) const
 {
-    // try to find if this should hop over aLine. Horizontal wires have preference for hop.
-    bool isMeVertical = ( m_end.x == m_start.x );
-    bool isCandidateVertical = ( aLine->GetEndPoint().x == aLine->GetStartPoint().x );
-
-    // Vertical vs. Horizontal: Horizontal should hop
-    if( isMeVertical && !isCandidateVertical )
+    // A vertical line never hops, even when both lines are vertical.
+    if( m_end.x == m_start.x )
         return false;
 
-    if( isCandidateVertical && !isMeVertical )
+    if( aLine->GetEndPoint().x == aLine->GetStartPoint().x )
         return true;
 
     // Both this and aLine have a slope. Try to find the best candidate
@@ -1238,122 +1235,129 @@ bool SCH_LINE::ShouldHopOver( const SCH_LINE* aLine ) const
 
 std::vector<VECTOR3I> SCH_LINE::BuildWireWithHopShape( const SCH_SCREEN* aScreen, double aArcRadius ) const
 {
-    // Note: Points are VECTOR3D, with Z coord used as flag
-    // for segments: start point and end point have the Z coord = 0
-    // for arcs: start point middle point and end point have the Z coord = 1
+    if( aArcRadius <= 0 || !aScreen || ( !IsWire() && !IsBus() ) || m_start.x == m_end.x )
+        return { { m_start.x, m_start.y, 0 }, { m_end.x, m_end.y, 0 } };
 
-    std::vector<VECTOR3I> wire_shape;       // List of coordinates:
-                                            // 2 points for a segment, 3 points for an arc
+    const SEG   segment( m_start, m_end );
+    const BOX2I bounds = GetBoundingBox();
 
-    if( !IsWire() && !IsBus() )
+    // Order crossings along the line, coalescing coincident hits regardless of R-tree order.
+    // A zero radius reserves a connection point that must stay on the straight line.
+    auto alongLine = [&]( const VECTOR2I& a, const VECTOR2I& b )
     {
-        wire_shape.emplace_back( GetStartPoint().x,GetStartPoint().y, 0 );
-        wire_shape.emplace_back( GetEndPoint().x, GetEndPoint().y, 0 );
-        return wire_shape;
-    }
+        return ( a - m_start ).SquaredEuclideanNorm() < ( b - m_start ).SquaredEuclideanNorm();
+    };
 
-    std::vector<SCH_LINE*> existingWires;   // wires to test (candidates)
-    std::vector<VECTOR2I> intersections;
+    std::map<VECTOR2I, double, decltype( alongLine )> radii( alongLine );
 
-    for( SCH_ITEM* item : aScreen->Items().Overlapping( SCH_LINE_T, GetBoundingBox() ) )
+    auto reserveConnection = [&]( const VECTOR2I& aPoint )
     {
-        SCH_LINE* line = static_cast<SCH_LINE*>( item );
+        if( !IsEndPoint( aPoint ) && bounds.Contains( aPoint ) && segment.Contains( aPoint, 0 ) )
+            radii[aPoint] = 0;
+    };
 
-        if( line->IsWire() || line->IsBus() )
-            existingWires.push_back( line );
-    }
-
-    VECTOR2I currentLineStartPoint = GetStartPoint();
-    VECTOR2I currentLineEndPoint = GetEndPoint();
-
-    for( SCH_LINE* existingLine : existingWires )
+    for( SCH_ITEM* item : aScreen->Items().Overlapping( SCH_LINE_T, bounds ) )
     {
-        VECTOR2I extLineStartPoint = existingLine->GetStartPoint();
-        VECTOR2I extLineEndPoint = existingLine->GetEndPoint();
+        const SCH_LINE* line = static_cast<const SCH_LINE*>( item );
 
-        if( extLineStartPoint == currentLineStartPoint && extLineEndPoint == currentLineEndPoint )
+        if( line == this || ( !line->IsWire() && !line->IsBus() ) )
             continue;
 
-        if( !ShouldHopOver( existingLine ) )
+        reserveConnection( line->GetStartPoint() );
+        reserveConnection( line->GetEndPoint() );
+
+        if( !ShouldHopOver( line ) )
             continue;
 
-        SEG currentSegment = SEG( currentLineStartPoint, currentLineEndPoint );
-        SEG existingSegment = SEG( extLineStartPoint, extLineEndPoint );
+        SEG          other( line->GetStartPoint(), line->GetEndPoint() );
+        OPT_VECTOR2I point = segment.Intersect( other, true, false );
 
-        if( OPT_VECTOR2I intersect = currentSegment.Intersect( existingSegment, true, false ) )
+        if( !point || IsEndPoint( *point ) || line->IsEndPoint( *point ) )
+            continue;
+
+        // Keep the selected radius as clear space between stroke edges at a bus crossing.
+        double radius = aArcRadius;
+
+        if( IsBus() || line->IsBus() )
+            radius += ( GetPenWidth() + line->GetPenWidth() ) / 2.0;
+
+        auto [it, inserted] = radii.emplace( *point, radius );
+
+        if( !inserted && it->second > 0 )
+            it->second = std::max( it->second, radius );
+    }
+
+    if( radii.empty() )
+        return { { m_start.x, m_start.y, 0 }, { m_end.x, m_end.y, 0 } };
+
+    // An entry or explicit dot may lie inside an unsplit segment. Only its connection
+    // points matter, not the entire bounding box of the diagonal entry.
+    for( KICAD_T type : { SCH_JUNCTION_T, SCH_BUS_WIRE_ENTRY_T, SCH_BUS_BUS_ENTRY_T } )
+    {
+        for( SCH_ITEM* item : aScreen->Items().Overlapping( type, bounds ) )
         {
-            if( IsEndPoint( *intersect ) || existingLine->IsEndPoint( *intersect ) )
-                continue;
-
-            // Ensure intersecting point is not yet entered. it can be already just entered
-            // if more than two wires are intersecting at the same point,
-            // creating bad hop over shapes for the current wire
-            if( intersections.size() == 0 || intersections.back() != *intersect )
-                intersections.push_back( *intersect );
+            for( const VECTOR2I& point : item->GetConnectionPoints() )
+                reserveConnection( point );
         }
     }
 
-    if( intersections.empty() )
+    const VECTOR2I direction = m_end - m_start;
+    const double   angle = std::atan2( direction.y, direction.x );
+    const double   dx = std::cos( angle );
+    const double   dy = std::sin( angle );
+
+    // Keep the same side of the line when its endpoints are reversed.
+    const int side = direction.y < 0 || ( direction.y == 0 && direction.x < 0 ) ? -1 : 1;
+
+    std::vector<VECTOR3I> shape;
+    VECTOR2I              start = m_start;
+
+    for( auto it = radii.begin(); it != radii.end(); ++it )
     {
-        wire_shape.emplace_back( currentLineStartPoint.x, currentLineStartPoint.y, 0 );
-        wire_shape.emplace_back( currentLineEndPoint.x, currentLineEndPoint.y, 0 );
-    }
-    else
-    {
-        auto getDistance =
-                []( const VECTOR2I& a, const VECTOR2I& b ) -> double
-                {
-                    return std::sqrt( std::pow( a.x - b.x, 2 ) + std::pow( a.y - b.y, 2 ) );
-                };
+        const auto& [point, radius] = *it;
 
-        std::sort( intersections.begin(), intersections.end(),
-                   [&]( const VECTOR2I& a, const VECTOR2I& b )
-                   {
-                       return getDistance( GetStartPoint(), a ) < getDistance( GetStartPoint(), b );
-                   } );
+        if( radius == 0 )
+            continue;
 
-        VECTOR2I currentStart = GetStartPoint();
-        double   R = aArcRadius;
-
-        for( const VECTOR2I& hopMid : intersections )
+        // Don't double back over an endpoint, another arc, or a nearby connection.
+        auto room = [&]( const auto& neighbor )
         {
-            // Calculate the angle of the line from start point to end point in radians
-            double lineAngle = std::atan2( GetEndPoint().y - GetStartPoint().y,
-                                           GetEndPoint().x - GetStartPoint().x );
+            return ( neighbor->first - point ).EuclideanNorm() / ( neighbor->second > 0 ? 2.0 : 1.0 );
+        };
 
-            // Normalize to [0, pi) so the arc side doesn't depend
-            // on which endpoint is start vs end
-            double arcAngle = lineAngle;
+        auto   next = std::next( it );
+        double before = it == radii.begin() ? ( point - m_start ).EuclideanNorm() : room( std::prev( it ) );
+        double after = next == radii.end() ? ( m_end - point ).EuclideanNorm() : room( next );
+        double r = std::min( { radius, before, after } );
 
-            if( arcAngle < 0.0 )
-                arcAngle += M_PI;
-            else if( arcAngle >= M_PI )
-                arcAngle -= M_PI;
+        // A bus hop narrower than the two half-strokes would look like a junction.
+        if( r <= radius - aArcRadius )
+            continue;
 
-            VECTOR2I arcMidPoint = { hopMid.x + static_cast<int>( R * std::sin( arcAngle ) ),
-                                     hopMid.y - static_cast<int>( R * std::cos( arcAngle ) ) };
+        VECTOR2I offset = KiROUND( r * dx, r * dy );
+        VECTOR2I arcStart = point - offset;
+        VECTOR2I arcMid = point + KiROUND( side * r * dy, -side * r * dx );
+        VECTOR2I arcEnd = point + offset;
 
-            VECTOR2I beforeHop = hopMid - KiROUND( R * std::cos( lineAngle ), R * std::sin( lineAngle ) );
-            VECTOR2I afterHop = hopMid + KiROUND( R * std::cos( lineAngle ), R * std::sin( lineAngle ) );
-
-            // Draw the line from the current start point to the before-hop point
-            wire_shape.emplace_back( currentStart.x, currentStart.y, 0 );
-            wire_shape.emplace_back( beforeHop.x, beforeHop.y, 0 );
-
-            // Create an arc object
-            wire_shape.emplace_back( beforeHop.x, beforeHop.y, 1 );
-            wire_shape.emplace_back( arcMidPoint.x, arcMidPoint.y, 1 );
-            wire_shape.emplace_back( afterHop.x, afterHop.y, 1 );
-
-            currentStart = afterHop;
+        if( start != arcStart )
+        {
+            shape.emplace_back( start.x, start.y, 0 );
+            shape.emplace_back( arcStart.x, arcStart.y, 0 );
         }
 
-        // Draw the final line from the current start point to the end point of the original line
-        wire_shape.emplace_back( currentStart. x,currentStart.y, 0 );
-        wire_shape.emplace_back( GetEndPoint().x, GetEndPoint().y, 0 );
+        shape.emplace_back( arcStart.x, arcStart.y, 1 );
+        shape.emplace_back( arcMid.x, arcMid.y, 1 );
+        shape.emplace_back( arcEnd.x, arcEnd.y, 1 );
+        start = arcEnd;
     }
 
-    return wire_shape;
+    if( start != m_end )
+    {
+        shape.emplace_back( start.x, start.y, 0 );
+        shape.emplace_back( m_end.x, m_end.y, 0 );
+    }
+
+    return shape;
 }
 
 

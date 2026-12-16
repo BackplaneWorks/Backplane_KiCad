@@ -669,7 +669,7 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
         if( connectivityCleanUp == GLOBAL_CLEANUP )
             SetSheetNumberAndCount();
 
-        // Restore hop over shapes of wires, if any
+        // Refresh each wire and bus once, including crossings exposed by a deletion.
         if( m_schematic->Settings().GetHopOverScale() > 0.0 )
         {
             for( SCH_ITEM* item : GetScreen()->Items() )
@@ -680,7 +680,7 @@ void SCH_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList )
                 SCH_LINE* line = static_cast<SCH_LINE*>( item );
 
                 if( line->IsWire() || line->IsBus() )
-                    UpdateHopOveredWires( line );
+                    GetCanvas()->GetView()->Update( line );
             }
         }
     }

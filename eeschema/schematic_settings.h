@@ -80,6 +80,9 @@ public:
      */
     double GetHopOverScale();
 
+    /// Base radius in schematic units. SCH_LINE adds clearance for bus strokes at each crossing.
+    double GetHopOverRadius() { return m_DefaultLineWidth * GetHopOverScale(); }
+
     /**
      * @return the set of flags to be used for Compare Symbol with Library (and ERC).
      */
