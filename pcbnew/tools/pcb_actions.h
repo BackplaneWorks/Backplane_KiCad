@@ -120,6 +120,7 @@ public:
     /// Rotation of selected objects
     static TOOL_ACTION rotateCw;
     static TOOL_ACTION rotateCcw;
+    static TOOL_ACTION rotateInteractive;
 
     /// Flipping of selected objects
     static TOOL_ACTION flip;
