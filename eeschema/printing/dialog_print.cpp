@@ -21,6 +21,7 @@
 #include <pgm_base.h>
 #include <confirm.h>
 #include <sch_screen.h>
+#include <schematic.h>
 #include <sch_edit_frame.h>
 #include <math/vector2wx.h>
 #include <settings/color_settings.h>
@@ -447,6 +448,7 @@ bool DIALOG_PRINT::printViaPdf()
     plotOpts.m_blackAndWhite = cfg->m_Printing.monochrome;
     plotOpts.m_useBackgroundColor = cfg->m_Printing.background;
     plotOpts.m_theme = themeName;
+    plotOpts.m_plotHopOver = m_parent->Schematic().Settings().GetHopOverScale() > 0.0;
 
     // The platform names the print job and any print-to-file output after the PDF
     SCOPED_TEMP_PATH tmpDir;

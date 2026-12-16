@@ -1785,14 +1785,6 @@ void SCH_PAINTER::draw( const SCH_LINE* aLine, int aLayer )
     bool   drawingOP = aLayer == LAYER_OP_VOLTAGES;
     bool   highlightNetclassColors = false;
     double highlightAlpha = 0.6;
-    double hopOverScale = 0.0;
-    int    defaultLineWidth = schIUScale.MilsToIU( DEFAULT_LINE_WIDTH_MILS );
-
-    if( aLine->Schematic() )    // Can be nullptr when run from the color selection panel
-    {
-        hopOverScale = aLine->Schematic()->Settings().GetHopOverScale();
-        defaultLineWidth = aLine->Schematic()->Settings().m_DefaultLineWidth;
-    }
 
     if( EESCHEMA_SETTINGS* eeschemaCfg = eeconfig() )
     {
@@ -1937,10 +1929,13 @@ void SCH_PAINTER::draw( const SCH_LINE* aLine, int aLayer )
 
     std::vector<VECTOR3I> curr_wire_shape;
 
-    if( ( aLine->IsWire() || aLine->IsBus() ) && hopOverScale > 0.0 )
+    // The color selection panel has no schematic.
+    SCHEMATIC* schematic = aLine->Schematic();
+    double     radius = schematic ? schematic->Settings().GetHopOverRadius() : 0.0;
+
+    if( radius > 0 && ( aLine->IsWire() || aLine->IsBus() ) )
     {
-        double arcRadius = defaultLineWidth * hopOverScale;
-        curr_wire_shape = aLine->BuildWireWithHopShape( aLine->Schematic()->GetCurrentScreen(), arcRadius );
+        curr_wire_shape = aLine->BuildWireWithHopShape( schematic->GetCurrentScreen(), radius );
     }
     else
     {
@@ -1961,23 +1956,22 @@ void SCH_PAINTER::draw( const SCH_LINE* aLine, int aLayer )
         }
     }
 
-    for( size_t ii = 1; ii < curr_wire_shape.size(); ii++ )
+    for( size_t ii = 0; ii < curr_wire_shape.size(); )
     {
-        VECTOR2I start( curr_wire_shape[ii-1].x, curr_wire_shape[ii-1].y );
+        const VECTOR3I& first = curr_wire_shape[ii++];
+        const VECTOR3I& second = curr_wire_shape[ii++];
+        VECTOR2I        start( first.x, first.y );
 
-        if( curr_wire_shape[ii-1].z == 0 )  // This is the start point of a segment
-                                            // there are always 2 points in list for a segment
+        if( first.z == 0 )
         {
-            VECTOR2I end( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
+            VECTOR2I end( second.x, second.y );
             drawLine( start, end, lineStyle, ( lineStyle <= LINE_STYLE::FIRST_TYPE || drawingShadows ), width );
         }
-        else   // This is the start point of a arc. there are always 3 points in list for an arc
+        else
         {
-            // Hop are a small arc, so use a solid line style gives best results
-            VECTOR2I arc_middle( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
-            ii++;
-            VECTOR2I arc_end( curr_wire_shape[ii].x, curr_wire_shape[ii].y );
-            ii++;
+            const VECTOR3I& third = curr_wire_shape[ii++];
+            VECTOR2I        arc_middle( second.x, second.y );
+            VECTOR2I        arc_end( third.x, third.y );
 
             VECTOR2D dstart = start;
             VECTOR2D dmid = arc_middle;

@@ -272,19 +272,19 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
         Modify( enteredGroup, frame->GetScreen() );
 
 
-    // Handle wires with Hop Over shapes (view update only; skipped headless):
-    if( frame )
+    // A moved connection can expose a crossing at its old position and hide one at its new one.
+    if( frame && frame->Schematic().Settings().GetHopOverScale() > 0.0 )
     {
         for( COMMIT_LINE& entry : m_entries )
         {
-            SCH_ITEM* schCopyItem = dynamic_cast<SCH_ITEM*>( entry.m_copy );
-            SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( entry.m_item );
-
-            if( schCopyItem && schCopyItem->Type() == SCH_LINE_T )
-                frame->UpdateHopOveredWires( schCopyItem );
-
-            if( schItem && schItem->Type() == SCH_LINE_T )
-                frame->UpdateHopOveredWires( schItem );
+            for( EDA_ITEM* item : { entry.m_copy, entry.m_item } )
+            {
+                if( item && item->IsType( { SCH_LINE_T, SCH_JUNCTION_T, SCH_BUS_WIRE_ENTRY_T,
+                                            SCH_BUS_BUS_ENTRY_T } ) )
+                {
+                    frame->UpdateHopOveredWires( static_cast<SCH_ITEM*>( item ) );
+                }
+            }
         }
     }
 

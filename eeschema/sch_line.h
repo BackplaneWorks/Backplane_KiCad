@@ -302,20 +302,18 @@ public:
     bool IsParallel( const SCH_LINE* aLine ) const;
 
     /**
-     * For wires only:
-     * @return true if a wire can accept a hop over arc shape
-     * (when 2 wires are crossing, only one must accept the hop over arc)
+     * Choose the shallower wire or bus to hop, breaking slope ties by sign.
      */
     bool ShouldHopOver( const SCH_LINE* aLine ) const;
 
     /**
-     * For wires only: build the list of points to draw the shape using segments and 180 deg arcs
+     * Build the segments and semicircles for a wire or bus, in drawing order.
      * Points are VECTOR3D, with Z coord used as flag:
      * for segments: start point and end point have the Z coord = 0
      * for arcs (hop over): start point middle point and end point have the Z coord = 1
      * @return the list of points
      * @param aScreen is the current screen to draw/plot
-     * @param aArcRadius is the radius of the hop over arc
+     * @param aArcRadius is the base radius before bus stroke clearance, or zero to disable hops.
      */
     std::vector<VECTOR3I> BuildWireWithHopShape( const SCH_SCREEN* aScreen, double aArcRadius ) const;
 
