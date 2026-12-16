@@ -22,6 +22,8 @@
 #include <3d_rendering/raytracing/shapes3D/bbox_3d.h>
 #include <3d_rendering/raytracing/accelerators/bvh_ray_test.h>
 #include <3d_fastmath.h>
+#include <3d_rendering/raytracing/accelerators/bvh_pbrt.h>
+#include <3d_rendering/raytracing/shapes3D/plane_3d.h>
 #include <random>
 
 
@@ -33,6 +35,44 @@ BOOST_AUTO_TEST_CASE( MaxDimensionUsesLongestAxis )
     const BBOX_3D bbox( SFVEC3F( 0.0f, 0.0f, 0.0f ), SFVEC3F( 10.0f, 2.0f, 5.0f ) );
 
     BOOST_CHECK_EQUAL( bbox.MaxDimension(), 0u );
+}
+
+
+BOOST_AUTO_TEST_CASE( WideTraversalUsesOriginalOrderForTies )
+{
+    CONTAINER_3D objects;
+    auto* first = new XY_PLANE( SFVEC3F( 1, 0, 0 ), 6, 6 );
+    objects.Add( first );
+    objects.Add( new XY_PLANE( SFVEC3F( -1, 0, 0 ), 6, 6 ) );
+
+    for( int i = 0; i < 300; ++i )
+        objects.Add( new XY_PLANE( SFVEC3F( i + 20, i % 5, i % 3 ), 1, 1 ) );
+
+    BVH_PBRT tree( objects, 8, SPLITMETHOD::MIDDLE );
+
+    for( float dx : { -0.25f, 0.0f, 0.25f } )
+    {
+        for( float dy : { -0.25f, 0.0f, 0.25f } )
+        {
+            for( float dz : { -1.0f, 1.0f } )
+            {
+                RAY ray;
+                ray.Init( SFVEC3F( 0, 0, -dz ), SFVEC3F( dx, dy, dz ) );
+                HITINFO hit{};
+                hit.m_tHit = FLT_MAX;
+                BOOST_REQUIRE( tree.Intersect( ray, hit ) );
+                BOOST_CHECK_EQUAL( hit.pHitObject, first );
+                BOOST_CHECK_EQUAL( hit.m_tHit, 1.0f );
+                HITINFO hinted{};
+                hinted.m_tHit = FLT_MAX;
+                BOOST_REQUIRE( tree.Intersect( ray, hinted, hit.m_acc_node_info ) );
+                BOOST_CHECK_EQUAL( hinted.pHitObject, first );
+                BOOST_CHECK_EQUAL( tree.IntersectP( ray, NextFloatUp( 1.0f ) ),
+                                   first->GetMaterial()->GetCastShadows() );
+                BOOST_CHECK( !tree.IntersectP( ray, 1.0f ) );
+            }
+        }
+    }
 }
 
 

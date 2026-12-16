@@ -12,7 +12,7 @@ here = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument("build", type=Path)
 ap.add_argument("tracks", nargs="+", choices=("render", "router"))
-ap.add_argument("--radiance", choices=("reference", "scalar", "current"))
+ap.add_argument("--radiance", choices=("reference", "scalar", "current", "binary", "quad"))
 args = ap.parse_args()
 build = args.build.resolve()
 out = build / (args.radiance or "timers")
@@ -39,6 +39,8 @@ router = {
     "pns_optimizer.cpp": [("bool OPTIMIZER::Optimize( const LINE", "OPTIMIZE")],
     "time_limit.cpp": [],
 }
+if args.radiance == "binary":
+    render["bvh_pbrt.cpp"] = []
 if args.radiance in ("reference", "scalar"):
     render.update({"bvh_pbrt.cpp": [], "render_3d_raytrace_ram.cpp": [], "3d_fastmath.cpp": []})
     actual = "3d-viewer/3d_rendering/raytracing/accelerators/bvh_pbrt.h"
@@ -52,6 +54,8 @@ def compile_one(spec):
               and "/opengl/" not in e["file"]]
     src = Path(entry["file"])
     text = src.read_text()
+    if args.radiance == "binary" and name == "bvh_pbrt.cpp":
+        text = "#define KPERF_SCALAR_BVH\n" + text
     if args.radiance == "reference" or (args.radiance == "scalar" and name == "bvh_pbrt.cpp"):
         relative = src.relative_to(here.parents[2])
         text = subprocess.check_output(["git", "show", f"8f5e96421bb:{relative}"], text=True)

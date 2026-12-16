@@ -4,7 +4,7 @@
 #include "../shapes3D/bbox_3d.h"
 #include "../ray.h"
 
-#if defined( __SSE2__ ) && !defined( __FMA__ )
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
 #include <emmintrin.h>
 #endif
 
@@ -18,7 +18,7 @@ class BVH_RAY_TEST
 public:
     explicit BVH_RAY_TEST( const RAY& aRay ) : m_ray( aRay )
     {
-#if defined( __SSE2__ ) && !defined( __FMA__ )
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
         m_general = aRay.m_Classification <= RAY_CLASSIFICATION::PPP;
         m_origin = pack( aRay.m_Origin );
         m_inv = pack( aRay.m_InvDir );
@@ -33,7 +33,7 @@ public:
 
     bool intersects( const BBOX_3D& aBox, float aMax ) const
     {
-#if defined( __SSE2__ ) && !defined( __FMA__ )
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
         if( m_general )
         {
             __m128 lo = pack( aBox.Min() );
@@ -62,7 +62,7 @@ public:
 
 private:
     const RAY& m_ray;
-#if defined( __SSE2__ ) && !defined( __FMA__ )
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
     static __m128 pack( const SFVEC3F& aV ) { return _mm_setr_ps( aV.x, aV.y, aV.z, 0.0f ); }
 
     bool m_general;

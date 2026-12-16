@@ -54,6 +54,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root", type=Path)
     ap.add_argument("run")
+    ap.add_argument("--captures", nargs=2, default=["scalar", "current"])
     args = ap.parse_args()
     results = {}
     dest = args.root / args.run
@@ -61,7 +62,7 @@ def main():
         after = pngs(dest, board)
         frames = [read_png(p) for p in pngs(args.root / "baseline", board)]
         radiance = [args.root / ("radiance-" + kind) / board / "render/timer"
-                    for kind in ["reference", "scalar", "current"]]
+                    for kind in ["reference", *args.captures]]
         ref, scalar, current = radiance
         if len({p.read_bytes() for p in after + [p / "output/render.png" for p in (scalar, current)]}) != 1:
             raise ValueError(f"{board} PNGs differ between trials or scalar and optimized code")

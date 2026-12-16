@@ -66,9 +66,11 @@
 #include "bvh_ray_test.h"
 #include "../../../3d_fastmath.h"
 #include <macros.h>
+#include <thread_pool.h>
 
 #include <boost/range/algorithm/nth_element.hpp>
 #include <boost/range/algorithm/partition.hpp>
+#include <bit>
 #include <cstdlib>
 #include <vector>
 
@@ -241,6 +243,36 @@ BVH_PBRT::BVH_PBRT( const CONTAINER_3D_BASE& aObjectContainer, int aMaxPrimsInNo
         return;
     }
 
+    // Packet frustum culling and neighbour probes are sensitive to leaf
+    // grouping. Build a separate SAH index for individual rays, translating
+    // its winners back to the packet tree by original primitive number.
+    if( aSplitMethod == SPLITMETHOD::MIDDLE && aObjectContainer.GetList().size() >= 256 )
+    {
+        ParallelForIdle( 2, [&]( int aIndex )
+        {
+            if( aIndex == 0 )
+                build( aObjectContainer );
+            else
+                m_secondary = std::make_unique<BVH_PBRT>( aObjectContainer, 1, SPLITMETHOD::SAH );
+        } );
+
+        m_packetLeaf.resize( m_primitives.size() );
+
+        for( int i = 0; i < m_nodeCount; ++i )
+        {
+            for( int j = 0; j < m_nodes[i].nPrimitives; ++j )
+                m_packetLeaf[m_original[m_nodes[i].primitivesOffset + j]] = i;
+        }
+    }
+    else
+    {
+        build( aObjectContainer );
+    }
+}
+
+
+void BVH_PBRT::build( const CONTAINER_3D_BASE& aObjectContainer )
+{
     // Initialize the indexes of ray packet for partition traversal
     for( unsigned int i = 0; i < RAYPACKET_RAYS_PER_PACKET; ++i )
     {
@@ -266,44 +298,50 @@ BVH_PBRT::BVH_PBRT( const CONTAINER_3D_BASE& aObjectContainer, int aMaxPrimsInNo
     int totalNodes = 0;
 
     std::vector<const OBJECT_3D*> orderedPrims;
-    orderedPrims.clear();
-    orderedPrims.reserve( m_primitives.size() );
-
     BVHBuildNode* root;
     std::vector<BVHBuildNode> buildNodes;
+    m_original.resize( m_primitives.size() );
 
     if( m_splitMethod == SPLITMETHOD::HLBVH )
+    {
         root = HLBVHBuild( primitiveInfo, &totalNodes, orderedPrims );
+    }
     else
     {
-        // A binary tree with N nonempty leaves needs at most 2N-1 nodes.
-        // Reserve once so that child pointers remain valid until flattening.
-        buildNodes.reserve( 2 * m_primitives.size() - 1 );
-        root = recursiveBuild( primitiveInfo, 0, m_primitives.size(), buildNodes, orderedPrims );
-        totalNodes = buildNodes.size();
+        // Assign disjoint ranges before partitioning. A binary subtree with N
+        // nonempty leaves needs at most 2N-1 nodes, independent of its shape.
+        buildNodes.resize( 2 * m_primitives.size() - 1 );
+        root = buildNodes.data();
+        totalNodes = recursiveBuild( primitiveInfo, 0, m_primitives.size(), root );
+        orderedPrims.resize( m_primitives.size() );
+
+        for( size_t i = 0; i < m_primitives.size(); ++i )
+        {
+            m_original[i] = primitiveInfo[i].primitiveNumber;
+            orderedPrims[i] = m_primitives[m_original[i]];
+        }
     }
 
     wxASSERT( m_primitives.size() == orderedPrims.size() );
-
     m_primitives.swap( orderedPrims );
 
     // Compute representation of depth-first traversal of BVH tree
     m_nodes = static_cast<LinearBVHNode*>( malloc( sizeof( LinearBVHNode ) * totalNodes ) );
     m_nodesToFree.push_back( m_nodes );
 
-    for( int i = 0; i < totalNodes; ++i )
-    {
-        m_nodes[i].bounds.Reset();
-        m_nodes[i].primitivesOffset = 0;
-        m_nodes[i].nPrimitives = 0;
-        m_nodes[i].axis = 0;
-    }
-
     uint32_t offset = 0;
 
     flattenBVHTree( root, &offset );
 
     wxASSERT( offset == (unsigned int)totalNodes );
+    m_nodeCount = totalNodes;
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
+    if( totalNodes > 1 && m_splitMethod == SPLITMETHOD::SAH )
+    {
+        m_quads.reserve( totalNodes / 4 );
+        collapse( 0, 0 );
+    }
+#endif
 }
 
 
@@ -427,9 +465,8 @@ struct BucketInfo
 };
 
 
-BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiveInfo,
-                                         int start, int end, std::vector<BVHBuildNode>& aNodes,
-                                         std::vector<const OBJECT_3D*>& orderedPrims )
+int BVH_PBRT::recursiveBuild( std::vector<BVHPrimitiveInfo>& primitiveInfo,
+                              int start, int end, BVHBuildNode* node )
 {
     wxASSERT( start >= 0 );
     wxASSERT( end   >= 0 );
@@ -437,15 +474,6 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
     wxASSERT( start < end );
     wxASSERT( start <= (int)primitiveInfo.size() );
     wxASSERT( end   <= (int)primitiveInfo.size() );
-
-    BVHBuildNode* node = &aNodes.emplace_back();
-
-    node->bounds.Reset();
-    node->firstPrimOffset = 0;
-    node->nPrimitives = 0;
-    node->splitAxis = 0;
-    node->children[0] = nullptr;
-    node->children[1] = nullptr;
 
     // Compute bounds of all primitives in BVH node
     BBOX_3D bounds;
@@ -458,17 +486,7 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
 
     if( nPrimitives == 1 )
     {
-        // Create leaf _BVHBuildNode_
-        int firstPrimOffset = orderedPrims.size();
-
-        for( int i = start; i < end; ++i )
-        {
-            int primitiveNr = primitiveInfo[i].primitiveNumber;
-            wxASSERT( primitiveNr < (int)m_primitives.size() );
-            orderedPrims.push_back( m_primitives[ primitiveNr ] );
-        }
-
-        node->InitLeaf( firstPrimOffset, nPrimitives, bounds );
+        node->InitLeaf( start, nPrimitives, bounds );
     }
     else
     {
@@ -487,23 +505,7 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
         if( fabs( centroidBounds.Max()[dim] -
                   centroidBounds.Min()[dim] ) < (FLT_EPSILON + FLT_EPSILON) )
         {
-            // Create leaf _BVHBuildNode_
-            const int firstPrimOffset = orderedPrims.size();
-
-            for( int i = start; i < end; ++i )
-            {
-                int primitiveNr = primitiveInfo[i].primitiveNumber;
-
-                wxASSERT( ( primitiveNr >= 0 ) && ( primitiveNr < (int) m_primitives.size() ) );
-
-                const OBJECT_3D* obj = static_cast<const OBJECT_3D*>( m_primitives[ primitiveNr ] );
-
-                wxCHECK2( obj != nullptr, continue );
-
-                orderedPrims.push_back( obj );
-            }
-
-            node->InitLeaf( firstPrimOffset, nPrimitives, bounds );
+            node->InitLeaf( start, nPrimitives, bounds );
         }
         else
         {
@@ -581,39 +583,37 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
                         buckets[b].bounds.Union( primitiveInfo[i].bounds );
                     }
 
-                    // Compute costs for splitting after each bucket
+                    // Accumulate both sides once. The first and last buckets
+                    // contain the two extrema of the centroid range.
                     float cost[nBuckets - 1];
+                    BBOX_3D side;
+                    side.Reset();
+                    int count = 0;
 
-                    for( int i = 0; i < ( nBuckets - 1 ); ++i )
+                    for( int i = 0; i < nBuckets - 1; ++i )
                     {
-                        BBOX_3D b0, b1;
-
-                        b0.Reset();
-                        b1.Reset();
-
-                        int count0 = 0;
-                        int count1 = 0;
-
-                        for( int j = 0; j <= i; ++j )
+                        if( buckets[i].count )
                         {
-                            if( buckets[j].count )
-                            {
-                                count0 += buckets[j].count;
-                                b0.Union( buckets[j].bounds );
-                            }
+                            count += buckets[i].count;
+                            side.Union( buckets[i].bounds );
                         }
 
-                        for( int j = i + 1; j < nBuckets; ++j )
+                        cost[i] = count * side.SurfaceArea();
+                    }
+
+                    side.Reset();
+                    count = 0;
+
+                    for( int i = nBuckets - 1; i > 0; --i )
+                    {
+                        if( buckets[i].count )
                         {
-                            if( buckets[j].count )
-                            {
-                                count1 += buckets[j].count;
-                                b1.Union( buckets[j].bounds );
-                            }
+                            count += buckets[i].count;
+                            side.Union( buckets[i].bounds );
                         }
 
-                        cost[i] = 1.0f + ( count0 * b0.SurfaceArea() +
-                                           count1 * b1.SurfaceArea() ) / bounds.SurfaceArea();
+                        cost[i - 1] = 1.0f + ( cost[i - 1] + count * side.SurfaceArea() )
+                                              / bounds.SurfaceArea();
                     }
 
                     // Find bucket to split at that minimizes SAH metric
@@ -642,35 +642,39 @@ BVHBuildNode *BVH_PBRT::recursiveBuild ( std::vector<BVHPrimitiveInfo>& primitiv
                     }
                     else
                     {
-                        // Create leaf _BVHBuildNode_
-                        const int firstPrimOffset = orderedPrims.size();
+                        node->InitLeaf( start, nPrimitives, bounds );
 
-                        for( int i = start; i < end; ++i )
-                        {
-                            const int primitiveNr = primitiveInfo[i].primitiveNumber;
-
-                            wxASSERT( primitiveNr < (int)m_primitives.size() );
-
-                            orderedPrims.push_back( m_primitives[ primitiveNr ] );
-                        }
-
-                        node->InitLeaf( firstPrimOffset, nPrimitives, bounds );
-
-                        return node;
+                        return 1;
                     }
                 }
                 break;
             }
             }
 
-            node->InitInterior( dim, recursiveBuild( primitiveInfo, start, mid, aNodes,
-                                                     orderedPrims ),
-                                recursiveBuild( primitiveInfo, mid, end, aNodes,
-                                                orderedPrims) );
+            BVHBuildNode* left = node + 1;
+            BVHBuildNode* right = node + 2 * ( mid - start );
+            int sizes[2];
+
+            auto build = [&]( int aRight )
+            {
+                sizes[aRight] = aRight ? recursiveBuild( primitiveInfo, mid, end, right )
+                                       : recursiveBuild( primitiveInfo, start, mid, left );
+            };
+
+            if( std::min( mid - start, end - mid ) >= 4096 )
+                ParallelForIdle( 2, build );
+            else
+            {
+                build( 0 );
+                build( 1 );
+            }
+
+            node->InitInterior( dim, left, right );
+            return 1 + sizes[0] + sizes[1];
         }
     }
 
-    return node;
+    return 1;
 }
 
 
@@ -821,6 +825,7 @@ BVHBuildNode *BVH_PBRT::emitLBVH( BVHBuildNode* &buildNodes, const std::vector<B
 
             wxASSERT( primitiveIndex < (int)m_primitives.size() );
 
+            m_original[firstPrimOffset + i] = primitiveIndex;
             orderedPrims[firstPrimOffset + i] = m_primitives[primitiveIndex];
             bounds.Union( primitiveInfo[primitiveIndex].bounds );
         }
@@ -1059,11 +1064,242 @@ int BVH_PBRT::flattenBVHTree( BVHBuildNode* node, uint32_t* offset )
 
 #define MAX_TODOS 64
 
+bool BVH_PBRT::intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo ) const
+{
+    unsigned id = m_original[aIndex];
+    float limit = aInfo.m_tHit;
+
+    // Primitives use a strict upper bound. Open it by one representable step
+    // only for a potential winner of an exact tie with an existing hit.
+    if( id < aInfo.m_primitiveIndex && aInfo.m_primitiveIndex != ~0U && limit < FLT_MAX )
+        aInfo.m_tHit = NextFloatUp( limit );
+
+    if( m_primitives[aIndex]->Intersect( aRay, aInfo ) )
+    {
+        aInfo.m_primitiveIndex = id;
+        return true;
+    }
+
+    aInfo.m_tHit = limit;
+    return false;
+}
+
+
+
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
+
+// Expand the largest remaining surface first. Keep the binary leaf identity
+// for packet traversal and the neighbouring-pixel antialiasing probes.
+int BVH_PBRT::collapse( int aNode, int aPending )
+{
+    if( m_nodes[aNode].nPrimitives )
+        return ~aNode;
+
+    int nodes[4] = { aNode };
+    int count = 1;
+
+    while( count < 4 )
+    {
+        int best = -1;
+        float area = -1;
+
+        for( int i = 0; i < count; ++i )
+        {
+            const auto& node = m_nodes[nodes[i]];
+
+            if( !node.nPrimitives && node.bounds.SurfaceArea() > area )
+            {
+                best = i;
+                area = node.bounds.SurfaceArea();
+            }
+        }
+
+        if( best < 0 )
+            break;
+
+        nodes[count++] = m_nodes[nodes[best]].secondChildOffset;
+        ++nodes[best];
+    }
+
+    int index = m_quads.size();
+    m_quads.emplace_back();
+    m_stackSize = std::max( m_stackSize, aPending + count );
+    m_quads[index].mask = ( 1 << count ) - 1;
+
+    for( int i = 0; i < count; ++i )
+    {
+        const BBOX_3D& box = m_nodes[nodes[i]].bounds;
+
+        for( int d = 0; d < 3; ++d )
+        {
+            m_quads[index].bounds[d][0][i] = box.Min()[d];
+            m_quads[index].bounds[d][1][i] = box.Max()[d];
+        }
+
+        int child = collapse( nodes[i], aPending + count - 1 );
+        m_quads[index].child[i] = child;
+    }
+
+    return index;
+}
+
+
+template<bool Shadow>
+bool BVH_PBRT::traverse( const RAY& r, HITINFO* aInfo, float limit ) const
+{
+    // A hint holds an index only. Revalidate even the box and material in
+    // the current tree, including on the first ray of a different scene.
+    static thread_local int last = 0;
+
+    if constexpr( Shadow )
+    {
+        if( last && last < m_nodeCount )
+        {
+            const LinearBVHNode& leaf = m_nodes[last];
+            if( leaf.nPrimitives == 1 && BVH_RAY_TEST( r ).intersects( leaf.bounds, limit ) )
+            {
+                const auto* obj = m_primitives[leaf.primitivesOffset];
+                if( obj->GetMaterial()->GetCastShadows() && obj->IntersectP( r, limit ) )
+                    return true;
+            }
+        }
+    }
+
+    // Evaluate the six slope inequalities with the same rounding as the
+    // scalar ray-box test. Each lane corresponds to a distinct child.
+    unsigned sign[3];
+    __m128 origin[3], inv[3], flip[3];
+
+    for( int d = 0; d < 3; ++d )
+    {
+        sign[d] = r.m_dirIsNeg[d];
+        origin[d] = _mm_set1_ps( r.m_Origin[d] );
+        inv[d] = _mm_set1_ps( r.m_InvDir[d] );
+        flip[d] = _mm_set1_ps( sign[d] ? -0.0f : 0.0f );
+    }
+
+    struct VISIT { int node; float nearT; };
+    VISIT todo[128];
+    int top = 0;
+    int index = 0;
+    bool hit = false;
+
+    for( ;; )
+    {
+        if( index >= 0 )
+        {
+            const QUAD& node = m_quads[index];
+            __m128 entry[3], exit[3], t[3];
+            __m128 miss = _mm_setzero_ps();
+
+            for( int d = 0; d < 3; ++d )
+            {
+                entry[d] = _mm_load_ps( node.bounds[d][sign[d]] );
+                exit[d] = _mm_load_ps( node.bounds[d][1 - sign[d]] );
+                t[d] = _mm_mul_ps( _mm_sub_ps( entry[d], origin[d] ), inv[d] );
+                miss = _mm_or_ps( miss, _mm_cmpgt_ps( _mm_xor_ps( origin[d], flip[d] ),
+                                                       _mm_xor_ps( exit[d], flip[d] ) ) );
+            }
+
+            auto slope = [&]( int d, int other, float m, float b )
+            {
+                __m128 v = _mm_mul_ps( _mm_set1_ps( m ), exit[other] );
+                v = _mm_add_ps( _mm_sub_ps( v, entry[d] ), _mm_set1_ps( b ) );
+                miss = _mm_or_ps( miss, _mm_cmplt_ps( _mm_xor_ps( v, flip[d] ), _mm_setzero_ps() ) );
+            };
+
+            slope( 0, 1, r.ibyj, r.c_yx );
+            slope( 0, 2, r.ibyk, r.c_zx );
+            slope( 1, 2, r.jbyk, r.c_zy );
+            slope( 1, 0, r.jbyi, r.c_xy );
+            slope( 2, 0, r.kbyi, r.c_xz );
+            slope( 2, 1, r.kbyj, r.c_yz );
+
+            __m128 dist = _mm_max_ps( t[2], _mm_max_ps( t[1], t[0] ) );
+            __m128 near = Shadow ? _mm_cmplt_ps( dist, _mm_set1_ps( limit ) )
+                                 : _mm_cmple_ps( dist, _mm_set1_ps( limit ) );
+            int mask = node.mask & _mm_movemask_ps( _mm_andnot_ps( miss, near ) );
+            alignas( 16 ) float ts[4];
+            _mm_store_ps( ts, dist );
+
+            if( mask && !( mask & ( mask - 1 ) ) )
+            {
+                index = node.child[std::countr_zero( unsigned( mask ) )];
+                continue;
+            }
+
+            int start = top;
+
+            while( mask )
+            {
+                int lane = std::countr_zero( unsigned( mask ) );
+                mask &= mask - 1;
+                int pos = top++;
+
+                while( pos > start && todo[pos - 1].nearT < ts[lane] )
+                {
+                    todo[pos] = todo[pos - 1];
+                    --pos;
+                }
+
+                todo[pos] = { node.child[lane], ts[lane] };
+            }
+        }
+        else
+        {
+            const auto& leaf = m_nodes[~index];
+
+            for( int i = 0; i < leaf.nPrimitives; ++i )
+            {
+                int prim = leaf.primitivesOffset + i;
+                if constexpr( Shadow )
+                {
+                    const auto* obj = m_primitives[prim];
+                    if( obj->GetMaterial()->GetCastShadows() && obj->IntersectP( r, limit ) )
+                    {
+                        last = ~index;
+                        return true;
+                    }
+                }
+                else if( intersectPrimitive( prim, r, *aInfo ) )
+                {
+                    aInfo->m_acc_node_info = ~index;
+                    limit = aInfo->m_tHit;
+                    hit = true;
+                }
+            }
+        }
+
+        while( !Shadow && top && todo[top - 1].nearT > limit )
+            --top;
+
+        if( !top )
+            return hit;
+
+        index = todo[--top].node;
+    }
+}
+#endif
+
 
 bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo ) const
 {
     if( !m_nodes )
         return false;
+
+    if( m_secondary )
+    {
+        if( !m_secondary->Intersect( aRay, aHitInfo ) )
+            return false;
+
+        aHitInfo.m_acc_node_info = m_packetLeaf[aHitInfo.m_primitiveIndex];
+        return true;
+    }
+
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
+    if( !m_quads.empty() && m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
+        return traverse<false>( aRay, &aHitInfo, aHitInfo.m_tHit );
+#endif
 
     bool hit = false;
 
@@ -1078,14 +1314,14 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo ) const
 
         wxASSERT( todoOffset < MAX_TODOS );
 
-        if( test.intersects( node->bounds, aHitInfo.m_tHit ) )
+        if( test.intersects( node->bounds, NextFloatUp( aHitInfo.m_tHit ) ) )
         {
             if( node->nPrimitives > 0 )
             {
                 // Intersect ray with primitives in leaf BVH node
                 for( int i = 0; i < node->nPrimitives; ++i )
                 {
-                    if( m_primitives[node->primitivesOffset + i]->Intersect( aRay, aHitInfo ) )
+                    if( intersectPrimitive( node->primitivesOffset + i, aRay, aHitInfo ) )
                     {
                         aHitInfo.m_acc_node_info = nodeNum;
                         hit = true;
@@ -1139,14 +1375,14 @@ bool BVH_PBRT::Intersect( const RAY& aRay, HITINFO& aHitInfo, unsigned int aAccN
 
         wxASSERT( todoOffset < MAX_TODOS );
 
-        if( test.intersects( node->bounds, aHitInfo.m_tHit ) )
+        if( test.intersects( node->bounds, NextFloatUp( aHitInfo.m_tHit ) ) )
         {
             if( node->nPrimitives > 0 )
             {
                 // Intersect ray with primitives in leaf BVH node
                 for( int i = 0; i < node->nPrimitives; ++i )
                 {
-                    if( m_primitives[node->primitivesOffset + i]->Intersect( aRay, aHitInfo ) )
+                    if( intersectPrimitive( node->primitivesOffset + i, aRay, aHitInfo ) )
                     {
                         //aHitInfo.m_acc_node_info = nodeNum;
                         hit = true;
@@ -1185,6 +1421,14 @@ bool BVH_PBRT::IntersectP( const RAY& aRay, float aMaxDistance ) const
 {
     if( !m_nodes )
         return false;
+
+    if( m_secondary )
+        return m_secondary->IntersectP( aRay, aMaxDistance );
+
+#if defined( __SSE2__ ) && !defined( __FMA__ ) && !defined( KPERF_SCALAR_BVH )
+    if( !m_quads.empty() && m_stackSize < 128 && aRay.m_Classification <= RAY_CLASSIFICATION::PPP )
+        return traverse<true>( aRay, nullptr, aMaxDistance );
+#endif
 
     // Follow ray through BVH nodes to find primitive intersections
     int todoOffset = 0, nodeNum = 0;

@@ -272,22 +272,33 @@ void RENDER_3D_RAYTRACE_BASE::renderTracing( uint8_t* ptrPBO )
 
     auto processBlocks = [&]()
     {
-        for( size_t iBlock = currentBlock.fetch_add( 1 ); iBlock < m_blockPositions.size();
-             iBlock = currentBlock.fetch_add( 1 ) )
+        // Keep the processed bitmap and random stream per tile. Publish one
+        // count per worker and claim adjacent tiles together for locality.
+        constexpr size_t chunk = 4;
+        size_t count = 0;
+
+        for( ;; )
         {
-            if( !m_blockPositionsWasProcessed[iBlock] )
+            size_t start = currentBlock.fetch_add( chunk, std::memory_order_relaxed );
+
+            if( start >= m_blockPositions.size() )
+                break;
+
+            for( size_t i = start; i < std::min( start + chunk, m_blockPositions.size() ); ++i )
             {
-                renderBlockTracing( ptrPBO, iBlock );
-                m_blockPositionsWasProcessed[iBlock] = 1;
-                numBlocksRendered++;
+                if( !m_blockPositionsWasProcessed[i] )
+                {
+                    renderBlockTracing( ptrPBO, i );
+                    m_blockPositionsWasProcessed[i] = 1;
+                    ++count;
+                }
             }
 
-            auto diff = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now()
-                                                                               - startTime );
-
-            if( diff.count() > timeLimit )
+            if( std::chrono::steady_clock::now() - startTime > std::chrono::milliseconds( timeLimit ) )
                 break;
         }
+
+        numBlocksRendered.fetch_add( count, std::memory_order_relaxed );
     };
 
     runRenderWorkers( m_renderHelpers.get(), processBlocks );
@@ -341,6 +352,7 @@ static void HITINFO_PACKET_init( HITINFO_PACKET* aHitPacket )
     {
         aHitPacket[i].m_HitInfo.m_tHit = std::numeric_limits<float>::infinity();
         aHitPacket[i].m_HitInfo.m_acc_node_info = 0;
+        aHitPacket[i].m_HitInfo.m_primitiveIndex = ~0U;
         aHitPacket[i].m_hitresult = false;
         aHitPacket[i].m_HitInfo.m_HitNormal = SFVEC3F( 0.0f );
         aHitPacket[i].m_HitInfo.m_ShadowFactor = 1.0f;

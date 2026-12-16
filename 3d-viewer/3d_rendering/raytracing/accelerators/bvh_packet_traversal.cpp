@@ -46,7 +46,7 @@ static inline unsigned int getFirstHit( const RAYPACKET& aRayPacket, const BBOX_
     float hitT;
 
     if( aBBox.Intersect( aRayPacket.m_ray[ia], &hitT )
-      && ( hitT < aHitInfoPacket[ia].m_HitInfo.m_tHit ) )
+      && ( hitT <= aHitInfoPacket[ia].m_HitInfo.m_tHit ) )
         return ia;
 
     if( !aRayPacket.m_Frustum.Intersect( aBBox ) )
@@ -55,7 +55,7 @@ static inline unsigned int getFirstHit( const RAYPACKET& aRayPacket, const BBOX_
     for( unsigned int i = ia + 1; i < RAYPACKET_RAYS_PER_PACKET; ++i )
     {
         if( aBBox.Intersect( aRayPacket.m_ray[i], &hitT )
-          && ( hitT < aHitInfoPacket[i].m_HitInfo.m_tHit ) )
+          && ( hitT <= aHitInfoPacket[i].m_HitInfo.m_tHit ) )
             return i;
     }
 
@@ -73,7 +73,7 @@ static inline unsigned int getLastHit( const RAYPACKET& aRayPacket, const BBOX_3
         float hitT;
 
         if( aBBox.Intersect( aRayPacket.m_ray[ie], &hitT )
-          && ( hitT < aHitInfoPacket[ie].m_HitInfo.m_tHit ) )
+          && ( hitT <= aHitInfoPacket[ie].m_HitInfo.m_tHit ) )
             return ie + 1;
     }
 
@@ -128,8 +128,8 @@ bool BVH_PBRT::Intersect( const RAYPACKET& aRayPacket, HITINFO_PACKET* aHitInfoP
                     {
                         for( unsigned int i = ia; i < ie; ++i )
                         {
-                            const bool hit = obj->Intersect( aRayPacket.m_ray[i],
-                                                             aHitInfoPacket[i].m_HitInfo );
+                            const bool hit = intersectPrimitive( curCell->primitivesOffset + j,
+                                    aRayPacket.m_ray[i], aHitInfoPacket[i].m_HitInfo );
 
                             if( hit )
                             {
@@ -172,7 +172,7 @@ static inline unsigned int getLastHit( const RAYPACKET& aRayPacket, const BBOX_3
         float hitT;
 
         if( aBBox.Intersect( aRayPacket.m_ray[ aRayIndex[ie] ], &hitT )
-          && ( hitT < aHitInfoPacket[ aRayIndex[ie] ].m_HitInfo.m_tHit ) )
+          && ( hitT <= aHitInfoPacket[ aRayIndex[ie] ].m_HitInfo.m_tHit ) )
             return ie + 1;
     }
 
@@ -195,7 +195,7 @@ static inline unsigned int partRays( const RAYPACKET& aRayPacket, const BBOX_3D&
         float hitT;
 
         if( aBBox.Intersect( aRayPacket.m_ray[ aRayIndex[i] ], &hitT )
-          && ( hitT < aHitInfoPacket[ aRayIndex[i] ].m_HitInfo.m_tHit ) )
+          && ( hitT <= aHitInfoPacket[ aRayIndex[i] ].m_HitInfo.m_tHit ) )
             std::swap( aRayIndex[ie++], aRayIndex[i] );
     }
 
@@ -246,8 +246,8 @@ bool BVH_PBRT::Intersect( const RAYPACKET& aRayPacket, HITINFO_PACKET* aHitInfoP
                         {
                             unsigned int idx = I[i];
 
-                            bool hit = obj->Intersect( aRayPacket.m_ray[idx],
-                                                       aHitInfoPacket[idx].m_HitInfo );
+                            bool hit = intersectPrimitive( curCell->primitivesOffset + j,
+                                    aRayPacket.m_ray[idx], aHitInfoPacket[idx].m_HitInfo );
 
                             if( hit )
                             {

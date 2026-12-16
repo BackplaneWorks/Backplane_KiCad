@@ -69,6 +69,7 @@
 #include "accelerator_3d.h"
 #include <cstdint>
 #include <list>
+#include <memory>
 
 // Forward Declarations
 struct BVHBuildNode;
@@ -122,9 +123,10 @@ public:
     bool IntersectP( const RAY& aRay, float aMaxDistance ) const override;
 
 private:
-    BVHBuildNode* recursiveBuild( std::vector<BVHPrimitiveInfo>& primitiveInfo, int start, int end,
-                                  std::vector<BVHBuildNode>& aNodes,
-                                  std::vector<const OBJECT_3D*>& orderedPrims );
+    void build( const CONTAINER_3D_BASE& aObjects );
+
+    int recursiveBuild( std::vector<BVHPrimitiveInfo>& aInfo, int aStart, int aEnd,
+                        BVHBuildNode* aNode );
 
     BVHBuildNode* HLBVHBuild( const std::vector<BVHPrimitiveInfo>& primitiveInfo, int* totalNodes,
                               std::vector<const OBJECT_3D*>& orderedPrims );
@@ -136,6 +138,26 @@ private:
     BVHBuildNode* buildUpperSAH( std::vector<BVHBuildNode*>& treeletRoots, int start, int end, int* totalNodes );
 
     int flattenBVHTree( BVHBuildNode* node, uint32_t* offset );
+
+    bool intersectPrimitive( int aIndex, const RAY& aRay, HITINFO& aInfo ) const;
+    std::vector<unsigned> m_original;
+
+    struct alignas( 64 ) QUAD
+    {
+        float bounds[3][2][4];    // axis, lower/upper, child
+        int   child[4];           // negative indices encode original leaves
+        int   mask;
+    };
+
+    int collapse( int aNode, int aPending );
+    template<bool Shadow>
+    bool traverse( const RAY& aRay, HITINFO* aInfo, float aLimit ) const;
+
+    std::unique_ptr<BVH_PBRT> m_secondary;
+    std::vector<unsigned>     m_packetLeaf;
+    std::vector<QUAD> m_quads;
+    int               m_stackSize = 0;
+    int               m_nodeCount = 0;
 
     // BVH Private Data
     const int                     m_maxPrimsInNode;
