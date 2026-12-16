@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <sch_line.h>
 #include <sch_bus_entry.h>
@@ -54,6 +55,8 @@ DIALOG_WIRE_BUS_PROPERTIES::DIALOG_WIRE_BUS_PROPERTIES( SCH_EDIT_FRAME* aParent,
         m_typeCombo->Append( lineStyleDesc.name, KiBitmapBundle( lineStyleDesc.bitmap ) );
 
     m_typeCombo->Append( DEFAULT_WIRE_STYLE_LABEL );
+
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, m_items );
 
     SetupStandardButtons( { { wxID_APPLY, _( "Default" ) } } );
 
@@ -180,6 +183,8 @@ bool DIALOG_WIRE_BUS_PROPERTIES::TransferDataFromWindow()
     for( SCH_ITEM* item : m_items )
     {
         commit.Modify( item, m_frame->GetScreen() );
+
+        m_lockCheckbox->ApplyTo( *item );
 
         if( item->HasLineStroke() )
         {

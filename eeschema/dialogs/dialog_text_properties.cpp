@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <sch_edit_frame.h>
 #include <symbol_edit_frame.h>
@@ -197,6 +198,9 @@ DIALOG_TEXT_PROPERTIES::DIALOG_TEXT_PROPERTIES( SCH_BASE_FRAME* aParent, SCH_ITE
         m_hyperlinkCb->Hide();
         m_hyperlinkCombo->Hide();
     }
+
+    if( !m_isSymbolEditor )
+        m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_currentItem );
 
     SetupStandardButtons();
     Layout();
@@ -472,6 +476,9 @@ bool DIALOG_TEXT_PROPERTIES::TransferDataFromWindow()
     /* save old text in undo list if not already in edit */
     if( m_currentItem->GetEditFlags() == 0 )
         commit.Modify( m_currentItem, m_frame->GetScreen() );
+
+    if( m_lockCheckbox )
+        m_lockCheckbox->ApplyTo( *m_currentItem );
 
     m_frame->GetCanvas()->Refresh();
 

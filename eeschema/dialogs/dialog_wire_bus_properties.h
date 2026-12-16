@@ -38,6 +38,8 @@ public:
     bool TransferDataFromWindow() override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_EDIT_FRAME*       m_frame;
     std::deque<SCH_ITEM*> m_items;
 

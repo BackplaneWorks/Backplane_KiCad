@@ -926,7 +926,8 @@ bool SCH_EDIT_TOOL::Init()
     selToolMenu.AddMenu( makeConvertToMenu(), toChangeCondition, 200 );
 
     selToolMenu.AddItem( SCH_ACTIONS::cleanupSheetPins, sheetHasUndefinedPins, 250 );
-    selToolMenu.AddMenu( makeLockMenu( m_selectionTool ), S_C::NotEmpty, 250 );
+    selToolMenu.AddMenu( makeLockMenu( m_selectionTool ),
+                         SCH_CONDITIONS::HasLockedItems || SCH_CONDITIONS::HasUnlockedItems, 250 );
 
     // Backplane fork: only when a Backplane host is there
     auto backplaneCondition =
@@ -1013,7 +1014,8 @@ int SCH_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
     bool           clockwise = ( aEvent.Matches( SCH_ACTIONS::rotateCW.MakeEvent() ) );
     SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems, true, false );
 
-    m_selectionTool->FilterSelectionForLockedItems();
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
 
     wxLogTrace( "KICAD_SCH_MOVE", "SCH_EDIT_TOOL::Rotate: start, clockwise=%d, selection size=%u", clockwise,
                 selection.GetSize() );
@@ -1367,7 +1369,8 @@ int SCH_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
 {
     SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems, false, false );
 
-    m_selectionTool->FilterSelectionForLockedItems();
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
 
     if( selection.GetSize() == 0 )
         return 0;
@@ -1691,7 +1694,8 @@ int SCH_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
 {
     SCH_SELECTION&         selection = m_selectionTool->RequestSelection( SwappableItems );
 
-    m_selectionTool->FilterSelectionForLockedItems();
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
 
     std::vector<EDA_ITEM*> sorted = selection.GetItemsSortedBySelectionOrder();
 
@@ -1904,8 +1908,11 @@ int SCH_EDIT_TOOL::SwapPins( const TOOL_EVENT& aEvent )
     if( !m_frame->eeconfig()->m_Input.allow_unconstrained_pin_swaps )
         return 0;
 
-    SCH_SELECTION&         selection = m_selectionTool->RequestSelection( { SCH_PIN_T } );
-    m_selectionTool->FilterSelectionForLockedItems();
+    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_PIN_T } );
+
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
+
     std::vector<EDA_ITEM*> sorted = selection.GetItemsSortedBySelectionOrder();
 
     if( selection.Size() < 2 )
@@ -2391,7 +2398,9 @@ int SCH_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
     SCH_SCREEN*           screen = m_frame->GetScreen();
 
     m_selectionTool->RequestSelection( SCH_COLLECTOR::DeletableItems );
-    m_selectionTool->FilterSelectionForLockedItems();
+
+    if( !m_selectionTool->CheckEditLocks() )
+        return 0;
 
     std::deque<EDA_ITEM*> items = m_selectionTool->GetSelection().GetItems();
     SCH_COMMIT            commit( m_toolMgr );
@@ -2651,7 +2660,7 @@ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
 
     for( SCH_ITEM* sch_item : autoplaceItems )
     {
-        if( sch_item->IsLocked() )
+        if( sch_item->IsLocked() && !m_frame->GetOverrideLocks() )
             continue;
 
         if( !moving && !sch_item->IsNew() )
@@ -3631,6 +3640,7 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
             // in the new text item type.
             //
             newtext->SetFlags( item->GetEditFlags() );
+            newtext->SetLocked( item->IsLockedLocally() );
 
             EDA_TEXT* eda_text = dynamic_cast<EDA_TEXT*>( item );
             EDA_TEXT* new_eda_text = dynamic_cast<EDA_TEXT*>( newtext );
@@ -4195,73 +4205,47 @@ void SCH_EDIT_TOOL::FixERCError( const std::shared_ptr<RC_ITEM>& aERCItem )
 }
 
 
-int SCH_EDIT_TOOL::ToggleLock( const TOOL_EVENT& aEvent )
+bool SCH_EDIT_TOOL::ApplyLockAction( const TOOL_EVENT& aEvent, const SCH_SELECTION& aSelection,
+                                     SCH_COMMIT& aCommit, SCH_SCREEN* aScreen )
 {
-    return modifyLockSelected( TOGGLE );
+    const bool lock = aEvent.IsAction( &SCH_ACTIONS::lock )
+                      || ( aEvent.IsAction( &SCH_ACTIONS::toggleLock )
+                           && !SCH_CONDITIONS::HasLockedItems( aSelection ) );
+
+    for( EDA_ITEM* item : aSelection )
+    {
+        auto* schItem = dynamic_cast<SCH_ITEM*>( item );
+
+        if( !schItem || !schItem->IsLockable() || schItem->IsLockedLocally() == lock )
+            continue;
+
+        aCommit.Modify( schItem, aScreen );
+        schItem->SetLocked( lock );
+    }
+
+    return lock;
 }
 
 
-int SCH_EDIT_TOOL::Lock( const TOOL_EVENT& aEvent )
+int SCH_EDIT_TOOL::ModifyLock( const TOOL_EVENT& aEvent )
 {
-    return modifyLockSelected( ON );
-}
+    SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_LOCATE_ANY_T }, true );
 
-
-int SCH_EDIT_TOOL::Unlock( const TOOL_EVENT& aEvent )
-{
-    return modifyLockSelected( OFF );
-}
-
-
-int SCH_EDIT_TOOL::modifyLockSelected( MODIFY_MODE aMode )
-{
-    SCH_SELECTION& selection = m_selectionTool->RequestSelection();
-
-    if( selection.Empty() )
-        m_toolMgr->RunAction( ACTIONS::cursorClick );
-
-    if( selection.Empty() )
+    if( selection.Empty() || selection.Front()->IsMoving() )
         return 0;
 
-    if( aMode == TOGGLE )
-    {
-        aMode = ON;
-
-        for( EDA_ITEM* item : selection )
-        {
-            if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
-            {
-                if( schItem->IsLocked() )
-                {
-                    aMode = OFF;
-                    break;
-                }
-            }
-        }
-    }
-
-    wxString   commitMsg = ( aMode == ON ) ? _( "Lock" ) : _( "Unlock" );
+    const bool hover = selection.IsHover();
     SCH_COMMIT commit( m_toolMgr );
-
-    for( EDA_ITEM* item : selection )
-    {
-        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
-        {
-            // Don't lock/unlock pins, fields, or sheet pins - they inherit from parent
-            if( schItem->Type() == SCH_PIN_T || schItem->Type() == SCH_FIELD_T
-                    || schItem->Type() == SCH_SHEET_PIN_T )
-                continue;
-
-            commit.Modify( schItem, m_frame->GetScreen() );
-            schItem->SetLocked( aMode == ON );
-        }
-    }
+    const bool lock = ApplyLockAction( aEvent, selection, commit, m_frame->GetScreen() );
 
     if( !commit.Empty() )
     {
-        commit.Push( commitMsg );
+        commit.Push( lock ? _( "Lock" ) : _( "Unlock" ) );
         m_toolMgr->PostEvent( EVENTS::SelectedEvent );
     }
+
+    if( hover )
+        m_toolMgr->RunAction( ACTIONS::selectionClear );
 
     return 0;
 }
@@ -4317,9 +4301,9 @@ void SCH_EDIT_TOOL::setTransitions()
     Go( &SCH_EDIT_TOOL::SetAttribute,       SCH_ACTIONS::setExcludeFromPosFiles.MakeEvent() );
     Go( &SCH_EDIT_TOOL::SetAttribute,       SCH_ACTIONS::setExcludeFromSim.MakeEvent() );
 
-    Go( &SCH_EDIT_TOOL::ToggleLock,         SCH_ACTIONS::toggleLock.MakeEvent() );
-    Go( &SCH_EDIT_TOOL::Lock,               SCH_ACTIONS::lock.MakeEvent() );
-    Go( &SCH_EDIT_TOOL::Unlock,             SCH_ACTIONS::unlock.MakeEvent() );
+    Go( &SCH_EDIT_TOOL::ModifyLock,         SCH_ACTIONS::toggleLock.MakeEvent() );
+    Go( &SCH_EDIT_TOOL::ModifyLock,         SCH_ACTIONS::lock.MakeEvent() );
+    Go( &SCH_EDIT_TOOL::ModifyLock,         SCH_ACTIONS::unlock.MakeEvent() );
 
     Go( &SCH_EDIT_TOOL::CleanupSheetPins,   SCH_ACTIONS::cleanupSheetPins.MakeEvent() );
     Go( &SCH_EDIT_TOOL::GlobalEdit,         SCH_ACTIONS::editTextAndGraphics.MakeEvent() );

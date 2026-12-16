@@ -68,6 +68,9 @@ bool SCH_EDIT_FRAME::TrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, cons
 
     for( SCH_LINE* line : wires )
     {
+        if( line->IsLocked() && !GetOverrideLocks() )
+            continue;
+
         // Don't remove wires that are already deleted or are currently being dragged
         if( line->GetEditFlags() & ( STRUCT_DELETED | IS_MOVING | SKIP_STRUCT ) )
             continue;
@@ -116,6 +119,9 @@ void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
     PICKED_ITEMS_LIST   undoList;
     SCH_SELECTION_TOOL* selectionTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>();
 
+    if( aJunction->IsLocked() && !GetOverrideLocks() )
+        return;
+
     aJunction->SetFlags( STRUCT_DELETED );
     RemoveFromScreen( aJunction, screen );
     aCommit->Removed( aJunction, screen );
@@ -129,6 +135,7 @@ void SCH_EDIT_FRAME::DeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction )
         SCH_LINE* line = static_cast<SCH_LINE*>( item );
 
         if( ( line->IsWire() || line->IsBus() )
+                && ( !line->IsLocked() || GetOverrideLocks() )
                 && line->IsEndPoint( aJunction->GetPosition() )
                 && !( line->GetEditFlags() & STRUCT_DELETED ) )
         {

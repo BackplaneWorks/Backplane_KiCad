@@ -19,6 +19,10 @@
  */
 
 #include <tools/sch_selection.h>
+#include <gal/graphics_abstraction_layer.h>
+#include <gal/painter.h>
+#include <render_settings.h>
+#include <view/view.h>
 #include <sch_item.h>
 #include <sch_reference_list.h>
 #include <sch_sheet_path.h>
@@ -108,6 +112,43 @@ BOX2I SCH_SELECTION::GetBoundingBox() const
     }
 
     return bbox;
+}
+
+
+void SCH_SELECTION::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+{
+    SELECTION::ViewDraw( aLayer, aView );
+
+    if( aLayer != LAYER_SELECT_OVERLAY || aView->GetPainter()->GetSettings()->IsPrinting() )
+        return;
+
+    // Draw once per selected owner, independent of zoom and of the item's layer count.
+    KIGFX::GAL& gal = *aView->GetGAL();
+    KIGFX::GAL_SCOPED_ATTRS attrs( gal, KIGFX::GAL_SCOPED_ATTRS::ALL_ATTRS );
+    KIGFX::COLOR4D color = aView->GetPainter()->GetSettings()->GetLayerColor( LAYER_SELECTION_SHADOWS );
+    color.a = 1.0;
+    const double pixel = aView->ToWorld( 1.0 );
+
+    for( EDA_ITEM* item : m_items )
+    {
+        if( !item->IsLocked() || item->HasSelectedAncestorGroup() || aView->IsHiddenOnOverlay( item ) )
+            continue;
+
+        const BOX2I    bounds = item->GetBoundingBox();
+        const VECTOR2D center( bounds.GetRight() + 9 * pixel, bounds.GetTop() - 9 * pixel );
+
+        gal.SetIsFill( false );
+        gal.SetIsStroke( true );
+        gal.SetStrokeColor( color );
+        gal.SetLineWidth( 2 * pixel );
+        gal.DrawCircle( center - VECTOR2D( 0, 2 * pixel ), 4 * pixel );
+        gal.SetIsStroke( false );
+        gal.SetIsFill( true );
+        gal.SetFillColor( color );
+        gal.DrawRectangle( center - VECTOR2D( 6 * pixel, pixel ), center + VECTOR2D( 6 * pixel, 7 * pixel ) );
+        gal.SetFillColor( aView->GetPainter()->GetSettings()->GetBackgroundColor() );
+        gal.DrawCircle( center + VECTOR2D( 0, 3 * pixel ), 1.5 * pixel );
+    }
 }
 
 

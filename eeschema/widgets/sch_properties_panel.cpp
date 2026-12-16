@@ -555,6 +555,10 @@ void SCH_PROPERTIES_PANEL::valueChanged( wxPropertyGridEvent& aEvent )
 
     changes.Push( _( "Edit Properties" ) );
 
+    // Re-evaluate point handles when a lock changes without a selection change.
+    if( aEvent.GetPropertyName() == wxS( "Locked" ) )
+        m_frame->GetToolManager()->PostEvent( EVENTS::SelectedEvent );
+
     // Force a repaint of the items whose properties were changed
     // This is necessary to update field displays in the schematic view
     for( EDA_ITEM* edaItem : selection )

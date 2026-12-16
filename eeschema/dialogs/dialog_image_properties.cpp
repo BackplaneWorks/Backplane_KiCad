@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <dialogs/dialog_image_properties.h>
 #include <dialogs/panel_image_editor.h>
 
@@ -42,6 +43,8 @@ DIALOG_IMAGE_PROPERTIES::DIALOG_IMAGE_PROPERTIES( SCH_EDIT_FRAME* aParent, SCH_B
     m_posX.SetCoordType( ORIGIN_TRANSFORMS::ABS_X_COORD );
     m_posY.SetCoordType( ORIGIN_TRANSFORMS::ABS_Y_COORD );
     m_rotation.SetUnits( EDA_UNITS::DEGREES );
+
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, m_bitmap );
 
     SetupStandardButtons();
 
@@ -74,6 +77,8 @@ bool DIALOG_IMAGE_PROPERTIES::TransferDataFromWindow()
         // Save old image in undo list if not already in edit
         if( m_bitmap.GetEditFlags() == 0 )
             commit.Modify( &m_bitmap, m_frame->GetScreen() );
+
+        m_lockCheckbox->ApplyTo( m_bitmap );
 
         // Update our bitmap from the editor
         m_imageEditor->TransferToImage( refImage.MutableImage() );

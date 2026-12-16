@@ -980,6 +980,7 @@ TOOL_ACTION SCH_ACTIONS::swapUnitLabels( TOOL_ACTION_ARGS()
 TOOL_ACTION SCH_ACTIONS::toggleLock( TOOL_ACTION_ARGS()
         .Name( "eeschema.InteractiveEdit.toggleLock" )
         .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_CTRL + MD_SHIFT + 'L' )
         .FriendlyName( _( "Toggle Lock" ) )
         .Tooltip( _( "Lock or unlock selected items" ) )
         .Icon( BITMAPS::lock_unlock ) );

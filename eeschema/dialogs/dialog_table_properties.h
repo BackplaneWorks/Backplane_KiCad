@@ -46,6 +46,8 @@ private:
     void onSize( wxSizeEvent& aEvent ) override;
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_EDIT_FRAME*   m_frame;
     SCH_TABLE*        m_table;
 

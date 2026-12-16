@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sch_lock_checkbox.h"
 #include <bitmaps.h>
 #include <scintilla_tricks.h>
 #include <kiplatform/ui.h>
@@ -106,6 +107,8 @@ DIALOG_TABLE_PROPERTIES::DIALOG_TABLE_PROPERTIES( SCH_EDIT_FRAME* aFrame, SCH_TA
 
     if( m_frame->GetColorSettings()->GetOverrideSchItemColors() )
         m_infoBar->ShowMessage( _( "Note: individual item colors overridden in Preferences." ) );
+
+    m_lockCheckbox = new SCH_LOCK_CHECKBOX( this, *m_table );
 
     SetupStandardButtons();
     Layout();
@@ -315,6 +318,8 @@ bool DIALOG_TABLE_PROPERTIES::TransferDataFromWindow()
     /* save table in undo list if not already in edit */
     if( m_table->GetEditFlags() == 0 )
         commit.Modify( m_table, m_frame->GetScreen() );
+
+    m_lockCheckbox->ApplyTo( *m_table );
 
     for( int row = 0; row < m_table->GetRowCount(); ++row )
     {

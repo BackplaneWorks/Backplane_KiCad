@@ -1410,6 +1410,9 @@ int SCH_INSPECTION_TOOL::UpdateMessagePanel( const TOOL_EVENT& aEvent )
             if( std::optional<wxString> uuid = GetMsgPanelDisplayUuid( item->m_Uuid ) )
                 msgItems.emplace_back( _( "UUID" ), *uuid );
 
+            if( schEditFrame && item->IsLocked() )
+                msgItems.emplace_back( _( "Status" ), _( "Locked" ) );
+
             item->GetMsgPanelInfo( m_frame, msgItems );
             m_frame->SetMsgPanel( msgItems );
         }

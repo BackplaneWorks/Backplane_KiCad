@@ -61,6 +61,11 @@ private:
     TOOL_MANAGER* getToolMgr() override { return m_toolMgr; }
     BASE_SCREEN* getScreen() override { return m_frame->GetScreen(); }
 
+    bool canEditTableStructure( const SCH_TABLE* aTable ) const override
+    {
+        return aTable && ( !aTable->IsLocked() || m_frame->GetOverrideLocks() );
+    }
+
     const SELECTION& getTableCellSelection() override;
     void             clearSelection() override { m_toolMgr->RunAction( ACTIONS::selectionClear ); };
 

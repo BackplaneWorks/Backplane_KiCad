@@ -2608,6 +2608,9 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
 
         if( clipboardTable )
         {
+            if( !selTool->CheckEditLocks() )
+                return 0;
+
             SCH_EDIT_TABLE_TOOL* tableEditTool = m_toolMgr->GetTool<SCH_EDIT_TABLE_TOOL>();
 
             if( tableEditTool )
@@ -2782,9 +2785,6 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
 
         if( schItem->IsConnectable() )
             schItem->SetConnectivityDirty();
-
-        // Clear lock state on paste to match PCB editor behavior
-        schItem->SetLocked( false );
 
         if( item->Type() == SCH_SYMBOL_T )
         {

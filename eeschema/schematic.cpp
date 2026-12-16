@@ -2825,7 +2825,7 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
     {
         if( !aScreen->IsExplicitJunctionAllowed( item->GetPosition() ) )
         {
-            if( item->IsSelected() || item->HasFlag( SELECTED_BY_DRAG ) )
+            if( item->IsLocked() || item->IsSelected() || item->HasFlag( SELECTED_BY_DRAG ) )
                 continue;
 
             items_to_remove.push_back( item );
@@ -2850,7 +2850,12 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
                             }
 
                             if( aFirst->GetPosition() == aSecond->GetPosition() )
-                                remove_item( aSecond );
+                            {
+                                if( !aSecond->IsLocked() )
+                                    remove_item( aSecond );
+                                else if( !aFirst->IsLocked() )
+                                    remove_item( aFirst );
+                            }
                         } );
 
     alg::for_all_pairs( ncs.begin(), ncs.end(),
@@ -2863,7 +2868,12 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
                             }
 
                             if( aFirst->GetPosition() == aSecond->GetPosition() )
-                                remove_item( aSecond );
+                            {
+                                if( !aSecond->IsLocked() )
+                                    remove_item( aSecond );
+                                else if( !aFirst->IsLocked() )
+                                    remove_item( aFirst );
+                            }
                         } );
 
 
@@ -2918,7 +2928,7 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
             if( firstLine->GetEditFlags() & STRUCT_DELETED )
                 continue;
 
-            if( firstLine->IsNull() )
+            if( firstLine->IsNull() && !firstLine->IsLocked() )
             {
                 remove_item( firstLine );
                 continue;
@@ -2956,9 +2966,20 @@ void SCHEMATIC::CleanUp( SCH_COMMIT* aCommit, SCH_SCREEN* aScreen )
                 if( firstLine->IsEndPoint( secondLine->GetStartPoint() )
                     && firstLine->IsEndPoint( secondLine->GetEndPoint() ) )
                 {
-                    remove_item( secondLine );
+                    if( !secondLine->IsLocked() )
+                        remove_item( secondLine );
+                    else if( !firstLine->IsLocked() )
+                    {
+                        remove_item( firstLine );
+                        break;
+                    }
+
                     continue;
                 }
+
+                // Automatic cleanup must not replace a locked segment with a longer wire.
+                if( firstLine->IsLocked() || secondLine->IsLocked() )
+                    continue;
 
                 // See if we can merge an overlap (or two colinear touching segments with
                 // no junction where they meet).

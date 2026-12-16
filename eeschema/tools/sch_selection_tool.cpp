@@ -438,33 +438,33 @@ static bool addCreateNetChainBetweenPinsIfApplicable( NET_CHAIN_MENU* aMenu, SCH
 }
 
 
-SELECTION_CONDITION SCH_CONDITIONS::HasLockedItems = []( const SELECTION& aSel )
+static bool hasLockState( const SELECTION& aSelection, bool aLocked )
 {
-    for( EDA_ITEM* item : aSel.Items() )
+    for( EDA_ITEM* item : aSelection )
     {
-        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
-        {
-            if( schItem->IsLocked() )
-                return true;
-        }
+        // Lock actions promote cells to the owning table.
+        if( item->Type() == SCH_TABLECELL_T )
+            item = item->GetParent();
+
+        auto* schItem = dynamic_cast<SCH_ITEM*>( item );
+
+        if( schItem && schItem->IsLockable() && schItem->IsLockedLocally() == aLocked )
+            return true;
     }
 
     return false;
+}
+
+
+SELECTION_CONDITION SCH_CONDITIONS::HasLockedItems = []( const SELECTION& aSel )
+{
+    return hasLockState( aSel, true );
 };
 
 
 SELECTION_CONDITION SCH_CONDITIONS::HasUnlockedItems = []( const SELECTION& aSel )
 {
-    for( EDA_ITEM* item : aSel.Items() )
-    {
-        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
-        {
-            if( !schItem->IsLocked() )
-                return true;
-        }
-    }
-
-    return false;
+    return hasLockState( aSel, false );
 };
 
 
@@ -503,8 +503,11 @@ SCH_SELECTION_TOOL::SCH_SELECTION_TOOL() :
 
 SCH_SELECTION_TOOL::~SCH_SELECTION_TOOL()
 {
-    getView()->Remove( &m_selection );
-    getView()->Remove( &m_enteredGroupOverlay );
+    if( m_frame )
+    {
+        getView()->Remove( &m_selection );
+        getView()->Remove( &m_enteredGroupOverlay );
+    }
 }
 
 
@@ -1093,6 +1096,7 @@ int SCH_SELECTION_TOOL::Main( const TOOL_EVENT& aEvent )
             // Allow drag selecting table cells, except when the table is already selected
             // or inside a group that we haven't entered
             else if( CollectHits( collector, evt->DragOrigin(), { SCH_TABLECELL_T } )
+                     && itemPassesFilter( collector[0] )
                      && !collector[0]->GetParent()->IsSelected()
                      && ( collector[0]->GetParent()->GetParentGroup() == nullptr
                           || collector[0]->GetParent()->GetParentGroup() == m_enteredGroup ) )
@@ -1874,12 +1878,6 @@ void SCH_SELECTION_TOOL::narrowSelection( SCH_COLLECTOR& collector, const VECTOR
             continue;
         }
 
-        if( !itemPassesFilter( collector[i], aRejected ) )
-        {
-            collector.Remove( i );
-            continue;
-        }
-
         if( aSelectedOnly && !collector[i]->IsSelected() )
         {
             collector.Remove( i );
@@ -1887,6 +1885,7 @@ void SCH_SELECTION_TOOL::narrowSelection( SCH_COLLECTOR& collector, const VECTOR
         }
     }
 
+    FilterCollectedItems( collector, aRejected );
     FilterCollectorForHierarchy( collector, false );
 
     // Apply some ugly heuristics to avoid disambiguation menus whenever possible
@@ -2440,21 +2439,14 @@ SCH_SELECTION& SCH_SELECTION_TOOL::RequestSelection( const std::vector<KICAD_T>&
 }
 
 
-void SCH_SELECTION_TOOL::filterCollectedItems( SCH_COLLECTOR& aCollector, bool aMultiSelect )
+void SCH_SELECTION_TOOL::FilterCollectedItems( SCH_COLLECTOR& aCollector,
+                                               SCH_SELECTION_FILTER_OPTIONS* aRejected )
 {
-    if( aCollector.GetCount() == 0 )
-        return;
-
-    std::set<EDA_ITEM*> rejected;
-
-    for( EDA_ITEM* item : aCollector )
+    for( int i = aCollector.GetCount() - 1; i >= 0; --i )
     {
-        if( !itemPassesFilter( item, nullptr ) )
-            rejected.insert( item );
+        if( !itemPassesFilter( aCollector[i], aRejected ) )
+            aCollector.Remove( i );
     }
-
-    for( EDA_ITEM* item : rejected )
-        aCollector.Remove( item );
 }
 
 
@@ -2954,13 +2946,13 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea, 
         }
     }
 
-    filterCollectedItems( collector, true );
+    FilterCollectedItems( collector );
     FilterCollectorForHierarchy( collector, true );
 
     if( collector.GetCount() == 0 )
     {
         collector = pinsCollector;
-        filterCollectedItems( collector, true );
+        FilterCollectedItems( collector );
         FilterCollectorForHierarchy( collector, true );
     }
 
@@ -3174,34 +3166,31 @@ void SCH_SELECTION_TOOL::FilterCollectorForHierarchy( SCH_COLLECTOR& aCollector,
 }
 
 
-void SCH_SELECTION_TOOL::FilterSelectionForLockedItems()
+bool SCH_SELECTION_TOOL::CheckEditLocks()
 {
     if( m_frame && m_frame->GetOverrideLocks() )
-        return;
-
-    std::vector<EDA_ITEM*> toRemove;
+        return true;
 
     for( EDA_ITEM* item : m_selection )
     {
-        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
+        auto* schItem = dynamic_cast<SCH_ITEM*>( item );
+
+        // The clipboard preserves locks. Allow the initial placement of the new copies.
+        if( !schItem || ( item->IsNew() && item->HasFlag( IS_PASTED ) ) )
+            continue;
+
+        if( schItem->IsLocked() || schItem->HasLockedChildren() )
         {
-            bool lockedDescendant = false;
+            if( m_frame )
+                m_frame->ShowInfoBarWarning( _( "Selection contains locked items. "
+                                                "Enable 'Override locks' to operate on them." ),
+                                             true );
 
-            schItem->RunOnChildren(
-                    [&]( SCH_ITEM* child )
-                    {
-                        if( child->IsLocked() )
-                            lockedDescendant = true;
-                    },
-                    RECURSE_MODE::RECURSE );
-
-            if( schItem->IsLocked() || lockedDescendant )
-                toRemove.push_back( item );
+            return false;
         }
     }
 
-    for( EDA_ITEM* item : toRemove )
-        RemoveItemFromSel( item, true /* quiet mode */ );
+    return true;
 }
 
 

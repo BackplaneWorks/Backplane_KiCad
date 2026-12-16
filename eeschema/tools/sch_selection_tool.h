@@ -238,11 +238,12 @@ public:
 
     SCH_SELECTION_FILTER_OPTIONS& GetFilter() { return m_filter; }
 
-    /**
-     * Remove locked items from the current selection.
-     * Used by tools that should not operate on locked items (move, rotate, delete, etc.)
-     */
-    void FilterSelectionForLockedItems();
+    /// Refuse the whole edit without disturbing a mixed selection, as in the PCB editor.
+    bool CheckEditLocks();
+
+    /// Apply the selection panel before disambiguating hits or promoting groups.
+    void FilterCollectedItems( SCH_COLLECTOR& aCollector,
+                               SCH_SELECTION_FILTER_OPTIONS* aRejected = nullptr );
 
 protected:
     SELECTION& selection() override { return m_selection; }
@@ -385,8 +386,6 @@ private:
      * Return true if the given item passes the stateful selection filter
      */
     bool itemPassesFilter( EDA_ITEM* aItem, SCH_SELECTION_FILTER_OPTIONS* aRejected = nullptr );
-
-    void filterCollectedItems( SCH_COLLECTOR& aCollector, bool aMultiSelect );
 
     /// Set up handlers for various events.
     void setTransitions() override;

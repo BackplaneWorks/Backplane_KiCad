@@ -53,6 +53,8 @@ private:
     void onCustomColorSwatch( wxCommandEvent& aEvent );
 
 private:
+    class SCH_LOCK_CHECKBOX* m_lockCheckbox = nullptr;
+
     SCH_BASE_FRAME*   m_frame;
     SCH_SHAPE*        m_shape;
     UNIT_BINDER       m_borderWidth;
