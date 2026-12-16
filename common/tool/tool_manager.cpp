@@ -1351,12 +1351,7 @@ void TOOL_MANAGER::setActiveState( TOOL_STATE* aState )
 
 bool TOOL_MANAGER::IsToolActive( TOOL_ID aId ) const
 {
-    auto it = m_toolIdIndex.find( aId );
-
-    if( it == m_toolIdIndex.end() )
-        return false;
-
-    return !it->second->idle;
+    return alg::contains( m_activeTools, aId );
 }
 
 

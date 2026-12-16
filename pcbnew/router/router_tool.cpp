@@ -875,9 +875,20 @@ bool ROUTER_TOOL::Init()
 void ROUTER_TOOL::Reset( RESET_REASON aReason )
 {
     if( aReason == RUN )
+    {
         TOOL_BASE::Reset( aReason );
+    }
     else
+    {
         invalidateWorld();
+        m_startItem = nullptr;
+        m_endItem = nullptr;
+
+        if( aReason == SHUTDOWN )
+            TOOL_BASE::Reset( aReason );
+        else if( m_router && !m_router->RoutingInProgress() )
+            m_router->ClearWorld();
+    }
 }
 
 // Saves the complete event log and the dump of the PCB, allowing us to
@@ -1339,6 +1350,9 @@ static VIATYPE getViaTypeFromFlags( int aFlags )
 
 int ROUTER_TOOL::onLayerCommand( const TOOL_EVENT& aEvent )
 {
+    if( !IsToolActive() )
+        return 0;
+
     handleLayerSwitch( aEvent, false );
     UpdateMessagePanel();
 
@@ -1348,6 +1362,9 @@ int ROUTER_TOOL::onLayerCommand( const TOOL_EVENT& aEvent )
 
 int ROUTER_TOOL::onViaCommand( const TOOL_EVENT& aEvent )
 {
+    if( !IsToolActive() || !m_router )
+        return 0;
+
     if( !m_router->IsPlacingVia() )
     {
         return handleLayerSwitch( aEvent, true );
@@ -4106,6 +4123,9 @@ int ROUTER_TOOL::CustomTrackWidthDialog( const TOOL_EVENT& aEvent )
 
 int ROUTER_TOOL::onTrackViaSizeChanged( const TOOL_EVENT& aEvent )
 {
+    if( !IsToolActive() || !m_router )
+        return 0;
+
     PNS::SIZES_SETTINGS sizes( m_router->Sizes() );
 
     if( !m_router->GetCurrentNets().empty() )
