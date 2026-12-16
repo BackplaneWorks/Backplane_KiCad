@@ -64,6 +64,22 @@ TOOL_ACTION EDA_3D_ACTIONS::toggleShowMissingModels( TOOL_ACTION_ARGS()
         .Tooltip( _( "Display a placeholder for footprints with missing 3D models" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
 
+TOOL_ACTION EDA_3D_ACTIONS::toggleConstructionView( TOOL_ACTION_ARGS()
+        .Name( "3DViewer.Control.toggleConstructionView" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Construction View" ) )
+        .Tooltip( _( "Show rigid-flex regional stackups, stiffeners, coverlays, and adhesive (OpenGL only)" ) )
+        .Icon( BITMAPS::show_board_body )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
+
+TOOL_ACTION EDA_3D_ACTIONS::toggleFoldedView( TOOL_ACTION_ARGS()
+        .Name( "3DViewer.Control.toggleFoldedView" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Fold Rigid-Flex Board" ) )
+        .Tooltip( _( "Toggle folded 3D view of rigid-flex bends (OpenGL only)" ) )
+        .Icon( BITMAPS::shape_3d )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
+
 TOOL_ACTION EDA_3D_ACTIONS::copyToClipboard( TOOL_ACTION_ARGS()
         .Name( "3DViewer.Control.copyToClipboard" )
         .Scope( AS_GLOBAL )

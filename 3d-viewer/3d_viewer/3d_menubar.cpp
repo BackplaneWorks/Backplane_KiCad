@@ -117,6 +117,10 @@ void EDA_3D_VIEWER_FRAME::doReCreateMenuBar()
     viewMenu->Add( moveSubmenu );
 
     viewMenu->AppendSeparator();
+    viewMenu->Add( EDA_3D_ACTIONS::toggleConstructionView, ACTION_MENU::CHECK );
+    viewMenu->Add( EDA_3D_ACTIONS::toggleFoldedView, ACTION_MENU::CHECK );
+
+    viewMenu->AppendSeparator();
     viewMenu->Add( EDA_3D_ACTIONS::showLayersManager, ACTION_MENU::CHECK );
 
 

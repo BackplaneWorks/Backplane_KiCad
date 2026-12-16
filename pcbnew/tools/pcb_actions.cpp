@@ -481,31 +481,34 @@ TOOL_ACTION PCB_ACTIONS::drawBezier( TOOL_ACTION_ARGS()
 TOOL_ACTION PCB_ACTIONS::editBoardStructureFeature( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.editFeature" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Edit Structure Feature" ) )
-        .Tooltip( _( "Click a region, stiffener, or bend to edit or delete it" ) )
+        .FriendlyName( _( "Edit Structure Feature..." ) )
+        .Tooltip( _( "Click a rigid-flex region, stiffener, or bend line to edit or delete it" ) )
+        .Icon( BITMAPS::edit )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::drawStructureBoundary( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawBoundary" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Draw Structure Boundary" ) )
-        .Tooltip( _( "Draw an internal Edge.Cuts boundary and rebuild structure regions" ) )
+        .FriendlyName( _( "Draw Stackup Boundary" ) )
+        .Tooltip( _( "Draw an internal stackup boundary to partition rigid and flex regions" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
-        .Icon( BITMAPS::add_graphical_segments )
+        .Icon( BITMAPS::add_dashed_line )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::assignStructureStack( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.assignStack" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Assign Structure Stack" ) )
-        .Tooltip( _( "Assign a rigid or flex stack to the clicked structure region" ) )
+        .FriendlyName( _( "Assign Regional Stack..." ) )
+        .Tooltip( _( "Assign a rigid or flex sub-stack to the clicked board region" ) )
+        .Icon( BITMAPS::select_layer_pair )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::editStructureBoundary( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.editBoundary" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Edit Structure Boundary" ) )
-        .Tooltip( _( "Move, edit, or delete a structure boundary" ) )
+        .FriendlyName( _( "Edit Stackup Boundary" ) )
+        .Tooltip( _( "Move or delete vertices of a rigid-flex stackup boundary" ) )
+        .Icon( BITMAPS::move_exactly )
         .Flags( AF_ACTIVATE ) );
 
 
@@ -654,39 +657,39 @@ TOOL_ACTION PCB_ACTIONS::drawBoardStructureRegion( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawRegion" )
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Draw Board Structure Region" ) )
-        .Tooltip( _( "Draw a board-structure region on the canvas" ) )
+        .Tooltip( _( "Draw a rigid-flex region polygon on the canvas" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
         .Icon( BITMAPS::add_graphical_polygon )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::drawBoardStructureRigidRegion( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawRigidRegion" ).Scope( AS_GLOBAL )
-        .FriendlyName( _( "Draw Rigid Board Structure Region" ) )
+        .FriendlyName( _( "Draw Rigid Region" ) )
         .Tooltip( _( "Draw a rigid board-structure region on the canvas" ) )
-        .Icon( BITMAPS::add_graphical_polygon ).Flags( AF_ACTIVATE ) );
+        .Icon( BITMAPS::show_board_body ).Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::drawBoardStructureFlexRegion( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawFlexRegion" ).Scope( AS_GLOBAL )
-        .FriendlyName( _( "Draw Flex Board Structure Region" ) )
+        .FriendlyName( _( "Draw Flex Region" ) )
         .Tooltip( _( "Draw a flex board-structure region on the canvas" ) )
-        .Icon( BITMAPS::add_graphical_polygon ).Flags( AF_ACTIVATE ) );
+        .Icon( BITMAPS::add_zone ).Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::drawBoardStructureBend( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawBend" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Draw Board Structure Bend" ) )
-        .Tooltip( _( "Draw a board-structure bend line on the canvas" ) )
+        .FriendlyName( _( "Draw Bend Line" ) )
+        .Tooltip( _( "Draw a rigid-flex bend axis line across a flex region" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
-        .Icon( BITMAPS::add_graphical_segments )
+        .Icon( BITMAPS::break_line )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::drawBoardStructureStiffener( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardStructure.drawStiffener" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Draw Board Structure Stiffener" ) )
-        .Tooltip( _( "Draw a board-structure stiffener on the canvas" ) )
+        .FriendlyName( _( "Draw Stiffener" ) )
+        .Tooltip( _( "Draw a rigid-flex stiffener polygon on the canvas" ) )
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
-        .Icon( BITMAPS::add_graphical_polygon )
+        .Icon( BITMAPS::add_keepout_area )
         .Flags( AF_ACTIVATE ) );
 
 TOOL_ACTION PCB_ACTIONS::placeBarcode( TOOL_ACTION_ARGS()

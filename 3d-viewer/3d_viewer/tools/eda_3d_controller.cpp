@@ -21,6 +21,7 @@
 #include <3d_rendering/opengl/render_3d_opengl.h> // Must be included before any GL header
 
 #include <bitmaps.h>
+#include <board.h>
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <eda_3d_canvas.h>
@@ -373,9 +374,67 @@ int EDA_3D_CONTROLLER::ToggleRaytracing( const TOOL_EVENT& aEvent )
 
         // Directly tell the canvas the rendering engine changed
         if( old_engine != engine )
+        {
             frame3d->GetCanvas()->RenderEngineChanged();
+
+            if( APPEARANCE_CONTROLS_3D* appearance = frame3d->GetAppearanceManager() )
+                appearance->UpdateLayerCtls();
+        }
     }
 
+    return 0;
+}
+
+
+int EDA_3D_CONTROLLER::ToggleConstructionView( const TOOL_EVENT& aEvent )
+{
+    EDA_3D_VIEWER_FRAME* frame3d =
+            dynamic_cast<EDA_3D_VIEWER_FRAME*>( m_toolMgr->GetToolHolder() );
+    if( !frame3d )
+        return 0;
+
+    const BOARD* board = frame3d->GetBoard();
+    if( !board || board->GetBoardStructure().Empty() )
+        return 0;
+
+    const bool next = !m_boardAdapter->GetConstructionView();
+    m_boardAdapter->SetConstructionView( next );
+
+    if( !next && m_boardAdapter->GetFoldedView() )
+        m_boardAdapter->SetFoldedView( false );
+
+    if( APPEARANCE_CONTROLS_3D* appearance = frame3d->GetAppearanceManager() )
+        appearance->UpdateLayerCtls();
+
+    frame3d->NewDisplay( true );
+    return 0;
+}
+
+
+int EDA_3D_CONTROLLER::ToggleFoldedView( const TOOL_EVENT& aEvent )
+{
+    EDA_3D_VIEWER_FRAME* frame3d =
+            dynamic_cast<EDA_3D_VIEWER_FRAME*>( m_toolMgr->GetToolHolder() );
+    if( !frame3d )
+        return 0;
+
+    const BOARD* board = frame3d->GetBoard();
+    if( !board || board->GetBoardStructure().Empty()
+        || board->GetBoardStructure().bends.empty() )
+    {
+        return 0;
+    }
+
+    const bool next = !m_boardAdapter->GetFoldedView();
+    if( next && !m_boardAdapter->GetConstructionView() )
+        m_boardAdapter->SetConstructionView( true );
+
+    m_boardAdapter->SetFoldedView( next );
+
+    if( APPEARANCE_CONTROLS_3D* appearance = frame3d->GetAppearanceManager() )
+        appearance->UpdateLayerCtls();
+
+    frame3d->NewDisplay( true );
     return 0;
 }
 
@@ -426,6 +485,8 @@ void EDA_3D_CONTROLLER::setTransitions()
     Go( &EDA_3D_CONTROLLER::ReloadBoard,        EDA_3D_ACTIONS::reloadBoard.MakeEvent() );
     Go( &EDA_3D_CONTROLLER::ToggleRaytracing,   EDA_3D_ACTIONS::toggleRaytacing.MakeEvent() );
     Go( &EDA_3D_CONTROLLER::ToggleShowMissingModels, EDA_3D_ACTIONS::toggleShowMissingModels.MakeEvent() );
+    Go( &EDA_3D_CONTROLLER::ToggleConstructionView,  EDA_3D_ACTIONS::toggleConstructionView.MakeEvent() );
+    Go( &EDA_3D_CONTROLLER::ToggleFoldedView,        EDA_3D_ACTIONS::toggleFoldedView.MakeEvent() );
     Go( &EDA_3D_CONTROLLER::ExportImage,        EDA_3D_ACTIONS::copyToClipboard.MakeEvent() );
     Go( &EDA_3D_CONTROLLER::ExportImage,        EDA_3D_ACTIONS::exportImage.MakeEvent() );
 

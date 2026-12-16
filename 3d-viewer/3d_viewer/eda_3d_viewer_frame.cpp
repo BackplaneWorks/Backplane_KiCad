@@ -326,8 +326,43 @@ void EDA_3D_VIEWER_FRAME::setupUIConditions()
                 return m_boardAdapter.m_Cfg->m_AuiPanels.show_layer_manager;
             };
 
+    auto constructionEnabled =
+            [this]( const SELECTION& )
+            {
+                const BOARD* board = GetBoard();
+                return board && !board->GetBoardStructure().Empty()
+                       && m_boardAdapter.m_Cfg
+                       && m_boardAdapter.m_Cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
+            };
+
+    auto constructionChecked =
+            [this]( const SELECTION& )
+            {
+                return m_boardAdapter.GetConstructionView();
+            };
+
+    auto foldedEnabled =
+            [this]( const SELECTION& )
+            {
+                const BOARD* board = GetBoard();
+                return board && !board->GetBoardStructure().Empty()
+                       && !board->GetBoardStructure().bends.empty()
+                       && m_boardAdapter.m_Cfg
+                       && m_boardAdapter.m_Cfg->m_Render.engine == RENDER_ENGINE::OPENGL;
+            };
+
+    auto foldedChecked =
+            [this]( const SELECTION& )
+            {
+                return m_boardAdapter.GetFoldedView();
+            };
+
     mgr->SetConditions( EDA_3D_ACTIONS::toggleRaytacing, ACTION_CONDITIONS().Check( raytracing ) );
     mgr->SetConditions( EDA_3D_ACTIONS::toggleShowMissingModels, ACTION_CONDITIONS().Check( showMissingModels ) );
+    mgr->SetConditions( EDA_3D_ACTIONS::toggleConstructionView,
+                        ACTION_CONDITIONS().Enable( constructionEnabled ).Check( constructionChecked ) );
+    mgr->SetConditions( EDA_3D_ACTIONS::toggleFoldedView,
+                        ACTION_CONDITIONS().Enable( foldedEnabled ).Check( foldedChecked ) );
 
     mgr->SetConditions( EDA_3D_ACTIONS::showTHT, ACTION_CONDITIONS().Check( showTH ) );
     mgr->SetConditions( EDA_3D_ACTIONS::showSMD, ACTION_CONDITIONS().Check( showSMD ) );

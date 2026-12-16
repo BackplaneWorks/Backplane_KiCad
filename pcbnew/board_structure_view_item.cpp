@@ -4,7 +4,9 @@
 #include <board_structure.h>
 #include <geometry/shape_poly_set.h>
 #include <gal/graphics_abstraction_layer.h>
+#include <gal/painter.h>
 #include <layer_ids.h>
+#include <render_settings.h>
 #include <view/view.h>
 #include <geometry/eda_angle.h>
 
@@ -112,8 +114,15 @@ void drawLabel( KIGFX::GAL* aGal, KIGFX::VIEW* aView, const wxString& aText, con
 {
     const int size = std::max( 450000, static_cast<int>( aView->ToWorld( aPixels ) ) );
 
-    // Dark plate behind the text so leaders, tracks and outlines never strike
-    // through a label.
+    // Adapt label backing plate and ink contrast to the active canvas theme
+    // (light or dark background) so labels stay crisp without clipping or glare.
+    bool lightCanvas = false;
+    if( aView && aView->GetPainter() && aView->GetPainter()->GetSettings() )
+    {
+        const KIGFX::COLOR4D bg = aView->GetPainter()->GetSettings()->GetBackgroundColor();
+        lightCanvas = ( 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b ) > 0.5;
+    }
+
     const double width = aText.length() * size * 0.62 + size * 0.5;
     const double height = size * 1.45;
     double       left = aPos.x - size * 0.25;
@@ -123,14 +132,24 @@ void drawLabel( KIGFX::GAL* aGal, KIGFX::VIEW* aView, const wxString& aText, con
         left = aPos.x - width / 2;
     aGal->AdvanceDepth();
     aGal->SetIsFill( true );
-    aGal->SetIsStroke( false );
-    aGal->SetFillColor( KIGFX::COLOR4D( 0.08, 0.08, 0.10, 0.82 ) );
+    aGal->SetIsStroke( lightCanvas );
+    aGal->SetFillColor( lightCanvas ? KIGFX::COLOR4D( 0.96, 0.96, 0.98, 0.88 )
+                                    : KIGFX::COLOR4D( 0.08, 0.08, 0.10, 0.84 ) );
+    if( lightCanvas )
+    {
+        aGal->SetStrokeColor( KIGFX::COLOR4D( 0.35, 0.35, 0.40, 0.65 ) );
+        aGal->SetLineWidth( 30000 );
+    }
     aGal->DrawRectangle( VECTOR2D( left, aPos.y - height / 2 ), VECTOR2D( left + width, aPos.y + height / 2 ) );
+
+    const KIGFX::COLOR4D textColor = lightCanvas
+            ? KIGFX::COLOR4D( aColor.r * 0.55, aColor.g * 0.55, aColor.b * 0.55, 1.0 )
+            : aColor;
 
     aGal->AdvanceDepth();
     aGal->SetIsFill( false );
     aGal->SetIsStroke( true );
-    aGal->SetStrokeColor( aColor );
+    aGal->SetStrokeColor( textColor );
     aGal->SetGlyphSize( VECTOR2I( size, size ) );
     aGal->SetLineWidth( 80000 );
     aGal->SetHorizontalJustify( aJustify );
@@ -396,7 +415,7 @@ void BOARD_STRUCTURE_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
 
         // Label beyond the start of the bend line, clear of the routed area.
         const wxString bendLabel = wxString::FromUTF8( item.id )
-                                  + wxString::Format( wxT( " %+.0fdeg R%.1f #%d" ),
+                                  + wxString::Format( wxS( " %+.0f\u00B0 R%.1f #%d" ),
                                                       item.angle_degrees, item.inner_radius_mm, item.sequence );
         // Same row as the first callout row below the region (row 0).
         const double   calloutGlyph = std::max( 450000.0, aView->ToWorld( 9 ) );

@@ -33,6 +33,7 @@
 
 class BITMAP_TOGGLE;
 class wxSlider;
+class wxStaticBox;
 class wxStaticText;
 class COLOR_SWATCH;
 class EDA_3D_VIEWER_FRAME;
@@ -205,6 +206,7 @@ private:
     GRID_BITMAP_TOGGLE_RENDERER*   m_toggleGridRenderer;
     wxCheckBox*                    m_cbUseBoardStackupColors;
     wxCheckBox*                    m_cbUseBoardEditorCopperColors;
+    wxStaticBox*                   m_rigidFlexBox = nullptr;
     wxCheckBox*                    m_cbConstructionView;
     wxCheckBox*                    m_cbFoldedView;
     wxStaticText*                  m_foldLabel = nullptr;

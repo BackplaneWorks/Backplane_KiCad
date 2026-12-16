@@ -1,9 +1,9 @@
 #include "board_structure_tool.h"
 
 #include <board_structure.h>
+#include <confirm.h>
 #include <dialogs/dialog_structure_stack_preset.h>
 #include <dialogs/dialog_structure_properties.h>
-#include <wx/msgdlg.h>
 #include <pcb_edit_frame.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
@@ -52,6 +52,22 @@ const BOARD_STRUCTURE_REGION* chooseRegion( PCB_EDIT_FRAME* aFrame, const VECTOR
     return &structure.regions[dialog.GetSelection()];
 }
 
+struct SCOPED_STATUS_HINT
+{
+    PCB_EDIT_FRAME* frame;
+
+    SCOPED_STATUS_HINT( PCB_EDIT_FRAME* aFrame, const wxString& aText ) : frame( aFrame )
+    {
+        if( frame )
+            frame->SetStatusText( aText );
+    }
+
+    ~SCOPED_STATUS_HINT()
+    {
+        if( frame )
+            frame->SetStatusText( wxEmptyString );
+    }
+};
 
 }
 
@@ -93,6 +109,9 @@ int BOARD_STRUCTURE_TOOL::drawBoundary( const TOOL_EVENT& aEvent )
     auto* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_STATUS_HINT statusHint(
+            editFrame,
+            _( "Draw Stackup Boundary: click vertices, double-click or right-click to finish, Esc to cancel" ) );
     PCB_GRID_HELPER grid( m_toolMgr, editFrame->GetMagneticItemsSettings() );
     LSET layers;
     layers.set();
@@ -145,15 +164,13 @@ int BOARD_STRUCTURE_TOOL::drawBoundary( const TOOL_EVENT& aEvent )
     SHAPE_POLY_SET outline;
     if( !editFrame->GetBoard()->GetBoardPolygonOutlines( outline, false ) )
     {
-        wxMessageBox( _( "The board has no valid Edge.Cuts outline." ), _( "Invalid Structure Boundary" ),
-                      wxOK | wxICON_ERROR, editFrame );
+        DisplayErrorMessage( editFrame, _( "The board has no valid Edge.Cuts outline." ) );
         return 0;
     }
     std::string error;
     if( !next.DerivePartition( outline, &error ) )
     {
-        wxMessageBox( wxString::FromUTF8( error ), _( "Invalid Structure Boundary" ),
-                      wxOK | wxICON_ERROR, editFrame );
+        DisplayErrorMessage( editFrame, wxString::FromUTF8( error ) );
         return 0;
     }
     if( std::any_of( next.regions.begin(), next.regions.end(),
@@ -169,8 +186,7 @@ int BOARD_STRUCTURE_TOOL::drawBoundary( const TOOL_EVENT& aEvent )
     const auto validation = next.Validate();
     if( !validation.IsValid() )
     {
-        wxMessageBox( wxString::FromUTF8( validation.errors.front() ),
-                      _( "Invalid Structure Boundary" ), wxOK | wxICON_ERROR, editFrame );
+        DisplayErrorMessage( editFrame, wxString::FromUTF8( validation.errors.front() ) );
         return 0;
     }
     editFrame->CommitBoardStructure( next, _( "Draw structure boundary" ) );
@@ -182,6 +198,9 @@ int BOARD_STRUCTURE_TOOL::AssignStack( const TOOL_EVENT& aEvent )
     auto* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_STATUS_HINT statusHint(
+            editFrame,
+            _( "Assign Regional Stack: click a board region to assign a rigid or flex sub-stack, Esc to cancel" ) );
     while( TOOL_EVENT* event = Wait() )
     {
         if( event->IsCancelInteractive() || event->IsActivate() ) break;
@@ -236,6 +255,11 @@ int BOARD_STRUCTURE_TOOL::drawPolygon( const TOOL_EVENT& aEvent, bool aStiffener
     PCB_EDIT_FRAME* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_STATUS_HINT statusHint(
+            editFrame,
+            aStiffener
+                    ? _( "Draw Stiffener: click polygon vertices, double-click or right-click to finish, Esc to cancel" )
+                    : _( "Draw Region: click polygon vertices, double-click or right-click to finish, Esc to cancel" ) );
     controls()->ShowCursor( true );
     controls()->ForceCursorPosition( false );
     PCB_GRID_HELPER grid( m_toolMgr, editFrame->GetMagneticItemsSettings() );
@@ -269,7 +293,6 @@ int BOARD_STRUCTURE_TOOL::drawPolygon( const TOOL_EVENT& aEvent, bool aStiffener
                 break;
             }
             points.push_back( point );
-            if( event->IsDblClick( BUT_LEFT ) ) { done = points.size() >= 3; break; }
             SHAPE_LINE_CHAIN locked;
             for( const VECTOR2I& p : points ) locked.Append( p );
             SHAPE_LINE_CHAIN leader;
@@ -339,6 +362,9 @@ int BOARD_STRUCTURE_TOOL::drawBend( const TOOL_EVENT& aEvent )
     PCB_EDIT_FRAME* editFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() );
     if( !editFrame ) return 0;
     Activate();
+    SCOPED_STATUS_HINT statusHint(
+            editFrame,
+            _( "Draw Bend Line: click start and end points of the bend axis, right-click or Esc to cancel" ) );
     controls()->ShowCursor( true );
     controls()->ForceCursorPosition( false );
     VECTOR2I start, end;
