@@ -392,6 +392,16 @@ bool TOOL_BASE::checkSnap( ITEM *aItem )
 
 void TOOL_BASE::updateStartItem( const TOOL_EVENT& aEvent, bool aIgnorePads )
 {
+    if( !m_router || !m_iface )
+        return;
+
+    // Ensure the PNS world has no stale BOARD_ITEM* parents if the board changed while idle.
+    if( !m_router->RoutingInProgress() && !isWorldInSync() )
+    {
+        m_iface->SetBoard( board() );
+        m_router->SyncWorld();
+    }
+
     int      tl = m_router->GetInterface()->GetPNSLayerFromBoardLayer( ToLAYER_ID( getView()->GetTopLayer() ) );
     GAL*     gal = m_toolMgr->GetView()->GetGAL();
     VECTOR2I pos = aEvent.HasPosition() ? (VECTOR2I) aEvent.Position() : m_startSnapPoint;
