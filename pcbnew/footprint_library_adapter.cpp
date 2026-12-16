@@ -82,46 +82,51 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
     // FP_CACHE pointers, so no other thread may rebuild the cache until we finish cloning.
     std::lock_guard pluginGuard( pluginMutex( nickname ) );
 
-    // FootprintEnumerate populates the plugin's internal FP_CACHE with parsed footprints
-    plugin->FootprintEnumerate( namesAS, aUri, false, &options );
-
     std::vector<std::unique_ptr<FOOTPRINT>> footprints;
-    footprints.reserve( namesAS.size() );
+    auto* native = dynamic_cast<PCB_IO_KICAD_SEXPR*>( plugin );
 
-    // For plugins with internal caches (like kicad_sexpr), GetEnumeratedFootprint returns
-    // a borrowed pointer and ClearCachedFootprints handles cleanup. For other plugins,
-    // GetEnumeratedFootprint allocates new memory that we must delete after cloning.
-    const bool pluginCaches = plugin->CachesEnumeratedFootprints();
-
-    for( const wxString& footprintName : namesAS )
+    if( native )
+        footprints = native->TakeLibrary( aUri, &options );
+    else
     {
-        try
+        // FootprintEnumerate populates the plugin's internal FP_CACHE with parsed footprints
+        plugin->FootprintEnumerate( namesAS, aUri, false, &options );
+
+        footprints.reserve( namesAS.size() );
+
+        // For plugins with internal caches (like kicad_sexpr), GetEnumeratedFootprint returns
+        // a borrowed pointer and ClearCachedFootprints handles cleanup. For other plugins,
+        // GetEnumeratedFootprint allocates new memory that we must delete after cloning.
+        const bool pluginCaches = plugin->CachesEnumeratedFootprints();
+
+        for( const wxString& footprintName : namesAS )
         {
-            const FOOTPRINT* cached = plugin->GetEnumeratedFootprint( aUri, footprintName, &options );
+            try
+            {
+                const FOOTPRINT* cached = plugin->GetEnumeratedFootprint( aUri, footprintName, &options );
 
-            if( !cached )
-                continue;
+                if( !cached )
+                    continue;
 
-            // Preserve disk UUIDs in the cache that serves keep-UUID loads
-            FOOTPRINT* footprint = static_cast<FOOTPRINT*>( cached->Clone() );
-            footprint->SetParent( nullptr );
-            footprint->SetParentGroup( nullptr );
-            footprint->ClearAllNets();
-
-            // For non-caching plugins, delete the allocated footprint now that we've cloned it
-            if( !pluginCaches )
-                delete cached;
-
-            LIB_ID id = footprint->GetFPID();
-            id.SetLibNickname( nickname );
-            footprint->SetFPID( id );
-            footprints.emplace_back( footprint );
+                std::unique_ptr<const FOOTPRINT> owner( pluginCaches ? nullptr : cached );
+                footprints.emplace_back( static_cast<FOOTPRINT*>( cached->Clone() ) );
+            }
+            catch( IO_ERROR& e )
+            {
+                wxLogTrace( traceLibraries, "FP: %s:%s enumeration error: %s",
+                            nickname, footprintName, e.What() );
+            }
         }
-        catch( IO_ERROR& e )
-        {
-            wxLogTrace( traceLibraries, "FP: %s:%s enumeration error: %s",
-                        nickname, footprintName, e.What() );
-        }
+    }
+
+    for( auto& footprint : footprints )
+    {
+        footprint->SetParent( nullptr );
+        footprint->SetParentGroup( nullptr );
+        footprint->ClearAllNets();
+        LIB_ID id = footprint->GetFPID();
+        id.SetLibNickname( nickname );
+        footprint->SetFPID( id );
     }
 
     {
@@ -135,7 +140,8 @@ void FOOTPRINT_LIBRARY_ADAPTER::enumerateLibrary( LIB_DATA* aLib, const wxString
 
     // Clear the plugin's FP_CACHE now that we've copied footprints to PreloadedFootprints.
     // This eliminates the double-caching that was consuming ~1.2GB of extra RAM.
-    plugin->ClearCachedFootprints( aUri );
+    if( !native )
+        plugin->ClearCachedFootprints( aUri );
 }
 
 
@@ -207,7 +213,16 @@ std::vector<wxString> FOOTPRINT_LIBRARY_ADAPTER::GetFootprintNames( const wxStri
         {
             std::lock_guard pluginGuard( pluginMutex( aNickname ) );
 
-            pcbplugin( lib )->FootprintEnumerate( namesAS, getUri( lib->row ), aBestEfforts, &options );
+            PCB_IO* plugin = pcbplugin( lib );
+            wxString uri = getUri( lib->row );
+
+            if( auto* native = dynamic_cast<PCB_IO_KICAD_SEXPR*>( plugin ) )
+            {
+                if( native->GetUnchangedNames( uri, names ) )
+                    return names;
+            }
+
+            plugin->FootprintEnumerate( namesAS, uri, aBestEfforts, &options );
         }
         catch( IO_ERROR& e )
         {

@@ -439,6 +439,13 @@ public:
 
     void ClearCachedFootprints( const wxString& aLibraryPath ) override;
 
+    // Transfer a complete, successfully parsed library to the adapter. The
+    // regular plugin API still returns borrowed items from its own cache.
+    std::vector<std::unique_ptr<FOOTPRINT>> TakeLibrary(
+            const wxString& aPath, const std::map<std::string, UTF8>* aProperties );
+
+    bool GetUnchangedNames( const wxString& aPath, std::vector<wxString>& aNames ) const;
+
     long long GetLibraryTimestamp( const wxString& aLibraryPath ) const override;
 
     void CreateLibrary( const wxString& aLibraryPath,
@@ -583,6 +590,11 @@ private:
     void formatLayers( LSET aLayerMask, bool aEnumerateLayers, bool aIsZone = false ) const;
 
     friend class FP_CACHE;
+
+#ifdef __linux__
+    struct NAME_INDEX;
+    std::unique_ptr<NAME_INDEX> m_nameIndex;
+#endif
 
 protected:
     wxString               m_error;      ///< for throwing exceptions

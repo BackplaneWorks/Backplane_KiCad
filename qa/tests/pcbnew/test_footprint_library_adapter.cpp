@@ -387,7 +387,15 @@ BOOST_AUTO_TEST_CASE( RefreshChangedLibrariesPicksUpExternalAddition )
     adapter.RefreshLibraryIfChanged( nickname );
     BOOST_REQUIRE_EQUAL( adapter.GetFootprints( nickname, true ).size(), 1u );
 
+    BOOST_REQUIRE_EQUAL( adapter.GetFootprintNames( nickname, false ).size(), 1u );
+    BOOST_REQUIRE_EQUAL( adapter.GetFootprintNames( nickname, false ).size(), 1u );
+
     std::filesystem::copy_file( source, libPath / "ZZ_PulledFootprint.kicad_mod" );
+
+    // Name enumeration must still see external changes before the next refresh.
+    auto names = adapter.GetFootprintNames( nickname, false );
+    BOOST_REQUIRE_EQUAL( names.size(), 2u );
+    BOOST_CHECK( names.back() == wxS( "ZZ_PulledFootprint" ) );
 
     adapter.RefreshChangedLibraries();
 

@@ -20,7 +20,12 @@
 #include <boost/test/unit_test.hpp>
 #include <kiid.h>
 #include <wx/string.h>
+#include <array>
 #include <set>
+#include <vector>
+#include <thread>
+#include <boost/random/mersenne_twister.hpp>
+#include <boost/uuid/uuid_generators.hpp>
 
 BOOST_AUTO_TEST_SUITE( Kiid )
 
@@ -55,6 +60,49 @@ BOOST_AUTO_TEST_CASE( Seeding )
 
     KIID d;
     BOOST_CHECK_EQUAL( d.Hash(), d0.Hash() );
+}
+
+
+BOOST_AUTO_TEST_CASE( WorkerGenerators )
+{
+    std::array<std::array<KIID, 256>, 8> batches;
+    std::vector<std::thread> workers;
+
+    for( auto& batch : batches )
+    {
+        workers.emplace_back( [&batch]()
+        {
+            for( KIID& id : batch )
+                id = KIID();
+        } );
+    }
+
+    std::set<KIID> ids;
+
+    for( auto& worker : workers )
+        worker.join();
+
+    for( const auto& batch : batches )
+    {
+        for( const KIID& id : batch )
+        {
+            const auto bytes = id.AsBytes();
+            BOOST_CHECK_EQUAL( bytes[6] >> 4, 4 );
+            BOOST_CHECK_EQUAL( bytes[8] >> 6, 2 );
+            BOOST_CHECK( ids.insert( id ).second );
+        }
+    }
+
+    boost::mt19937 engine( 42 );
+    boost::uuids::basic_random_generator<boost::mt19937> reference( engine );
+    KIID::SeedGenerator( 42 );
+
+    for( int i = 0; i < 32; ++i )
+    {
+        auto uuid = reference();
+        auto bytes = KIID().AsBytes();
+        BOOST_CHECK_EQUAL_COLLECTIONS( bytes.begin(), bytes.end(), uuid.begin(), uuid.end() );
+    }
 }
 
 

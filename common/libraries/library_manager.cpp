@@ -2806,6 +2806,10 @@ void LIBRARY_MANAGER_ADAPTER::asyncLoadLocked( const std::set<wxString>* aOnly )
     auto workQueue = std::make_shared<std::vector<LOAD_WORK>>();
     workQueue->reserve( rows.size() );
 
+#if defined( __GLIBC__ )
+    bool nativeFiles = Type() == LIBRARY_TABLE_TYPE::FOOTPRINT || Type() == LIBRARY_TABLE_TYPE::SYMBOL;
+#endif
+
     for( const LIBRARY_TABLE_ROW* row : rows )
     {
         wxString nickname = row->Nickname();
@@ -2832,6 +2836,10 @@ void LIBRARY_MANAGER_ADAPTER::asyncLoadLocked( const std::set<wxString>* aOnly )
         }
 
         workQueue->emplace_back( LOAD_WORK{ nickname, scope, getUri( row ) } );
+#if defined( __GLIBC__ )
+        nativeFiles = nativeFiles && row->Type() == wxS( "KiCad" )
+                      && !workQueue->back().uri.Contains( wxS( "://" ) );
+#endif
     }
 
     if( workQueue->empty() )
@@ -2847,6 +2855,14 @@ void LIBRARY_MANAGER_ADAPTER::asyncLoadLocked( const std::set<wxString>* aOnly )
     size_t poolSize = tp.get_thread_count();
     size_t maxLoadThreads = std::max<size_t>( 1, poolSize > 2 ? poolSize - 2 : 1 );
     size_t numWorkers = std::min( maxLoadThreads, workQueue->size() );
+
+#if defined( __GLIBC__ )
+    // Growing many arenas at once serializes mprotect in the kernel. For bulk
+    // native loads, keep at least eight workers on large pools, scaling more
+    // slowly above 32 threads. Leave other plugins and small loads alone.
+    if( nativeFiles && workQueue->size() > poolSize )
+        numWorkers = std::min( numWorkers, std::max<size_t>( 8, poolSize / 4 ) );
+#endif
 
     auto workIndex = std::make_shared<std::atomic<size_t>>( 0 );
 

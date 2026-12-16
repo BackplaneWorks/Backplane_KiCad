@@ -75,9 +75,71 @@
 #include <build_version.h>
 #include <filter_reader.h>
 #include <ctl_flags.h>
+#include <utility>
 
+#ifdef __linux__
+#include <sys/stat.h>
+#endif
 
 using namespace PCB_KEYS_T;
+
+
+#ifdef __linux__
+// The adapter takes ownership of parsed items. Keep only the names and
+// validate their source files before returning them. The aggregate library
+// timestamp alone misses renames and same-size replacements within a second.
+struct PCB_IO_KICAD_SEXPR::NAME_INDEX
+{
+    struct STAMP
+    {
+        dev_t device;
+        ino_t inode;
+        off_t size;
+        timespec modified;
+        timespec changed;
+
+        bool operator==( const STAMP& aOther ) const
+        {
+            return device == aOther.device && inode == aOther.inode && size == aOther.size
+                   && modified.tv_sec == aOther.modified.tv_sec && modified.tv_nsec == aOther.modified.tv_nsec
+                   && changed.tv_sec == aOther.changed.tv_sec && changed.tv_nsec == aOther.changed.tv_nsec;
+        }
+    };
+
+    wxString path;
+    std::map<wxString, STAMP> files;
+    std::vector<wxString> names;
+
+    bool Scan( const wxString& aPath )
+    {
+        wxDir dir( aPath );
+
+        if( !dir.IsOpened() )
+            return false;
+
+        path = aPath;
+        wxString file;
+        wxString pattern = wxT( "*." ) + wxString( FILEEXT::KiCadFootprintFileExtension );
+
+        if( !dir.GetFirst( &file, pattern ) )
+            return false;
+
+        do
+        {
+            struct stat info;
+            wxString full = aPath + wxFileName::GetPathSeparator() + file;
+
+            if( stat( full.fn_str(), &info ) || !S_ISREG( info.st_mode ) )
+                return false;
+
+            files.emplace( file, STAMP{ info.st_dev, info.st_ino, info.st_size,
+                                        info.st_mtim, info.st_ctim } );
+        } while( dir.GetNext( &file ) );
+
+        return true;
+    }
+};
+#endif
 
 
 FP_CACHE_ENTRY::FP_CACHE_ENTRY( FOOTPRINT* aFootprint, const WX_FILENAME& aFileName ) :
@@ -4358,8 +4420,67 @@ void PCB_IO_KICAD_SEXPR::FootprintDelete( const wxString& aLibraryPath,
 }
 
 
+std::vector<std::unique_ptr<FOOTPRINT>> PCB_IO_KICAD_SEXPR::TakeLibrary(
+        const wxString& aPath, const std::map<std::string, UTF8>* aProperties )
+{
+#ifdef __linux__
+    m_nameIndex.reset();
+    auto index = std::make_unique<NAME_INDEX>();
+    // Only index a fresh parse, never a cache populated by an earlier call.
+    bool snapshot = !m_cache && index->Scan( aPath );
+#endif
+
+    wxArrayString names;
+    FootprintEnumerate( names, aPath, false, aProperties );
+
+    std::unique_ptr<FP_CACHE> cache( std::exchange( m_cache, nullptr ) );
+    std::vector<std::unique_ptr<FOOTPRINT>> items;
+    items.reserve( names.size() );
+
+    for( const auto& entry : cache->GetFootprints() )
+    {
+        items.emplace_back( std::move( entry.second->GetFootprint() ) );
+        KICAD_API_SERVER::ServeDuringTask();
+    }
+
+#ifdef __linux__
+    if( snapshot && names.size() == index->files.size() )
+    {
+        index->names.assign( names.begin(), names.end() );
+        m_nameIndex = std::move( index );
+    }
+#endif
+
+    return items;
+}
+
+
+bool PCB_IO_KICAD_SEXPR::GetUnchangedNames( const wxString& aPath, std::vector<wxString>& aNames ) const
+{
+#ifdef __linux__
+    if( !m_cache && m_nameIndex && m_nameIndex->path == aPath && !m_loadCancelled.load() )
+    {
+        NAME_INDEX current;
+
+        if( current.Scan( aPath ) && current.files == m_nameIndex->files )
+        {
+            aNames = m_nameIndex->names;
+            return true;
+        }
+    }
+#endif
+
+    return false;
+}
+
+
 void PCB_IO_KICAD_SEXPR::ClearCachedFootprints( const wxString& aLibraryPath )
 {
+#ifdef __linux__
+    if( m_nameIndex && m_nameIndex->path == aLibraryPath )
+        m_nameIndex.reset();
+#endif
+
     if( m_cache && m_cache->IsPath( aLibraryPath ) )
     {
         // Freed one footprint at a time so a large library's teardown can answer the API too
