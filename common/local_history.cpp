@@ -1524,12 +1524,62 @@ bool LOCAL_HISTORY::TagSave( const wxString& aProjectPath, const wxString& aFile
     return tagSaveAtHead( lock.GetRepository(), aFileType );
 }
 
+static git_commit* newestLastSaveCommit( git_repository* aRepo, git_time_t* aSaveTime )
+{
+    git_strarray tags = {};
+
+    if( git_tag_list_match( &tags, "Last_Save_*", aRepo ) != 0 )
+        return nullptr;
+
+    git_commit* newest = nullptr;
+    git_time_t  saveTime = 0;
+
+    for( size_t i = 0; i < tags.count; ++i )
+    {
+        git_reference* ref = nullptr;
+        std::string    refName = std::string( "refs/tags/" ) + tags.strings[i];
+
+        if( git_reference_lookup( &ref, aRepo, refName.c_str() ) == 0 )
+        {
+            const git_oid* oid = git_reference_target( ref );
+            git_commit*    c = nullptr;
+
+            if( oid && git_commit_lookup( &c, aRepo, oid ) == 0 )
+            {
+                git_time_t t = git_commit_time( c );
+
+                if( t > saveTime )
+                {
+                    if( newest )
+                        git_commit_free( newest );
+
+                    newest = c;
+                    saveTime = t;
+                }
+                else
+                {
+                    git_commit_free( c );
+                }
+            }
+
+            git_reference_free( ref );
+        }
+    }
+
+    git_strarray_free( &tags );
+
+    if( aSaveTime )
+        *aSaveTime = saveTime;
+
+    return newest;
+}
+
 bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
 {
     wxString hist = historyPath( aProjectPath );
     git_repository* repo = nullptr;
 
-    if( git_repository_open( &repo, hist.mb_str().data() ) != 0 )
+    if( git_repository_open( &repo, hist.utf8_str().data() ) != 0 )
         return false;
 
     git_oid head_oid;
@@ -1540,34 +1590,20 @@ bool LOCAL_HISTORY::HeadNewerThanLastSave( const wxString& aProjectPath )
     }
 
     git_commit* head_commit = nullptr;
-    git_commit_lookup( &head_commit, repo, &head_oid );
-    git_time_t head_time = git_commit_time( head_commit );
 
-    git_strarray tags;
-    git_tag_list_match( &tags, "Last_Save_*", repo );
-    git_time_t save_time = 0;
-
-    for( size_t i = 0; i < tags.count; ++i )
+    if( git_commit_lookup( &head_commit, repo, &head_oid ) != 0 )
     {
-    git_reference* ref = nullptr;
-        if( git_reference_lookup( &ref, repo,
-                                  ( wxS( "refs/tags/" ) +
-                                    wxString::FromUTF8( tags.strings[i] ) ).mb_str().data() ) == 0 )
-        {
-            const git_oid* oid = git_reference_target( ref );
-            git_commit* c = nullptr;
-            if( git_commit_lookup( &c, repo, oid ) == 0 )
-            {
-                git_time_t t = git_commit_time( c );
-                if( t > save_time )
-                    save_time = t;
-                git_commit_free( c );
-            }
-            git_reference_free( ref );
-        }
+        git_repository_free( repo );
+        return false;
     }
 
-    git_strarray_free( &tags );
+    git_time_t  head_time = git_commit_time( head_commit );
+    git_time_t  save_time = 0;
+    git_commit* save_commit = newestLastSaveCommit( repo, &save_time );
+
+    if( save_commit )
+        git_commit_free( save_commit );
+
     git_commit_free( head_commit );
     git_repository_free( repo );
 
@@ -1584,7 +1620,7 @@ bool LOCAL_HISTORY::HeadNewerThanProjectFiles( const wxString& aProjectPath )
     wxString        hist = historyPath( aProjectPath );
     git_repository* repo = nullptr;
 
-    if( git_repository_open( &repo, hist.mb_str().data() ) != 0 )
+    if( git_repository_open( &repo, hist.utf8_str().data() ) != 0 )
         return false;
 
     git_oid     headOid;
@@ -1604,20 +1640,30 @@ bool LOCAL_HISTORY::HeadNewerThanProjectFiles( const wxString& aProjectPath )
         return false;
     }
 
+    git_commit* saveCommit = newestLastSaveCommit( repo, nullptr );
+    git_tree*   saveTree = nullptr;
+
+    if( saveCommit && git_commit_tree( &saveTree, saveCommit ) != 0 )
+        saveTree = nullptr;
+
     wxFileName root;
     root.AssignDir( aProjectPath );
 
     struct WALK_CTX
     {
-        wxString   root;
-        git_time_t headTime;
-        bool       differs;
-        bool       diskNewer;
-    } ctx{ root.GetPath(), git_commit_time( head ), false, false };
+        git_repository* repo;
+        git_tree*       saveTree;
+        wxString        root;
+        git_time_t      headTime;
+        bool            differs;
+        bool            diskNewer;
+    } ctx{ repo, saveTree, root.GetPath(), git_commit_time( head ), false, false };
 
     // Only a file whose content differs from HEAD's matters: a restore would overwrite it.  If
     // any such file was written at or after the HEAD commit (headless and IPC saves never reach
-    // the history), HEAD is not the newer state and restoring it would lose work.
+    // the history), or was never changed by the autosave since the last tagged save (so the
+    // on-disk difference came from an external edit even if another editor autosaved later),
+    // HEAD is not the newer state and restoring it would lose work.
     auto check = []( const char* aRoot, const git_tree_entry* aEntry, void* aPayload ) -> int
     {
         WALK_CTX* c = static_cast<WALK_CTX*>( aPayload );
@@ -1625,35 +1671,77 @@ bool LOCAL_HISTORY::HeadNewerThanProjectFiles( const wxString& aProjectPath )
         if( git_tree_entry_type( aEntry ) != GIT_OBJECT_BLOB )
             return 0;
 
-        wxFileName fn( c->root + wxFILE_SEP_PATH + wxString::FromUTF8( aRoot )
-                       + wxString::FromUTF8( git_tree_entry_name( aEntry ) ) );
+        if( git_tree_entry_filemode( aEntry ) == GIT_FILEMODE_LINK )
+            return 0;
+
+        std::string relUtf8 = std::string( aRoot ) + git_tree_entry_name( aEntry );
+        wxString    rel = wxString::FromUTF8( relUtf8 );
+        wxString    full = joinHistoryDestination( c->root, rel );
+        wxFileName  fn( full );
 
         // Per-user view state, rewritten whenever a project closes: not part of the design
         if( fn.GetExt() == FILEEXT::ProjectLocalSettingsFileExtension )
             return 0;
 
-        wxString full = fn.GetFullPath();
+        bool unchangedSinceSave = false;
+
+        if( c->saveTree )
+        {
+            git_tree_entry* saveEntry = nullptr;
+
+            if( git_tree_entry_bypath( &saveEntry, c->saveTree, relUtf8.c_str() ) == 0 )
+            {
+                unchangedSinceSave = git_tree_entry_type( saveEntry ) == GIT_OBJECT_BLOB
+                                     && git_oid_equal( git_tree_entry_id( saveEntry ),
+                                                       git_tree_entry_id( aEntry ) );
+                git_tree_entry_free( saveEntry );
+            }
+        }
 
         if( !wxFileExists( full ) )
         {
-            c->differs = true;
+            if( !unchangedSinceSave )
+                c->differs = true;
+
             return 0;
         }
 
-        git_oid diskOid;
+        wxScopedCharBuffer fullUtf8 = full.utf8_str();
+        git_oid            diskOid;
 
-        if( git_odb_hashfile( &diskOid, full.utf8_str().data(), GIT_OBJECT_BLOB ) == 0
-                && git_oid_equal( &diskOid, git_tree_entry_id( aEntry ) ) )
+        if( ( git_odb_hashfile( &diskOid, fullUtf8.data(), GIT_OBJECT_BLOB ) == 0
+              && git_oid_equal( &diskOid, git_tree_entry_id( aEntry ) ) )
+            || ( git_repository_hashfile( &diskOid, c->repo, fullUtf8.data(), GIT_OBJECT_BLOB,
+                                          relUtf8.c_str() ) == 0
+                 && git_oid_equal( &diskOid, git_tree_entry_id( aEntry ) ) ) )
         {
             return 0;
         }
 
         c->differs = true;
 
-        time_t mtime = wxFileModificationTime( full );
+        if( unchangedSinceSave )
+        {
+            wxLogTrace( traceAutoSave,
+                        wxS( "[history] HeadNewerThanProjectFiles: '%s' unchanged since Last_Save "
+                             "but differs on disk; suppressing restore" ),
+                        rel );
+            c->diskNewer = true;
+            return -1;
+        }
+
+        time_t mtime;
+        {
+            wxLogNull logNo;
+            mtime = wxFileModificationTime( full );
+        }
 
         if( mtime != (time_t) -1 && (git_time_t) mtime >= c->headTime )
         {
+            wxLogTrace( traceAutoSave,
+                        wxS( "[history] HeadNewerThanProjectFiles: '%s' on disk (%lld) >= HEAD (%lld); "
+                             "suppressing restore" ),
+                        rel, static_cast<long long>( mtime ), static_cast<long long>( c->headTime ) );
             c->diskNewer = true;
             return -1;
         }
@@ -1663,9 +1751,18 @@ bool LOCAL_HISTORY::HeadNewerThanProjectFiles( const wxString& aProjectPath )
 
     git_tree_walk( tree, GIT_TREEWALK_PRE, check, &ctx );
 
+    if( saveTree )
+        git_tree_free( saveTree );
+
+    if( saveCommit )
+        git_commit_free( saveCommit );
+
     git_tree_free( tree );
     git_commit_free( head );
     git_repository_free( repo );
+
+    if( !ctx.differs && !ctx.diskNewer )
+        wxLogTrace( traceAutoSave, wxS( "[history] HeadNewerThanProjectFiles: all project files match HEAD" ) );
 
     return ctx.differs && !ctx.diskNewer;
 }

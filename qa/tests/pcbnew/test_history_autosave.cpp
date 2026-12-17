@@ -1108,30 +1108,88 @@ BOOST_AUTO_TEST_CASE( HeadNewerThanProjectFilesComparesWithDisk )
 
     KI_TEST::SCOPED_TEMP_DIR project( wxS( "kicad_qa_head_vs_disk" ) );
     const wxString& path = project.PathStr();
-    const wxString  board = path + wxFileName::GetPathSeparator() + wxS( "p.kicad_pcb" );
+    const wxString  sep = wxFileName::GetPathSeparator();
+    const wxString  board = path + sep + wxS( "p.kicad_pcb" );
+    const wxString  sch = path + sep + wxS( "p.kicad_sch" );
+    const wxString  prl = path + sep + wxS( "p.kicad_prl" );
+    const wxString  subDir = path + sep + wxS( "sub" );
+    const wxString  subSheet = subDir + sep + wxS( "child.kicad_sch" );
 
-    writeTextFile( path + wxFileName::GetPathSeparator() + wxS( "p.kicad_pro" ), wxS( "{}\n" ) );
+    BOOST_REQUIRE( wxFileName::Mkdir( subDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) );
+    writeTextFile( path + sep + wxS( "p.kicad_pro" ), wxS( "{}\n" ) );
     writeTextFile( board, wxS( "(kicad_pcb (saved))\n" ) );
+    writeTextFile( sch, wxS( "(kicad_sch (saved))\n" ) );
+    writeTextFile( subSheet, wxS( "(kicad_sch (sub saved))\n" ) );
+    writeTextFile( prl, wxS( "{\"view\": 1}\n" ) );
 
     LOCAL_HISTORY history;
     BOOST_REQUIRE( history.CommitFullProjectSnapshot( path, wxS( "Initial" ) ) );
     BOOST_REQUIRE( history.TagSave( path, wxS( "pcb" ) ) );
 
+    // Autosave modifies board and nested subsheet, leaving root schematic unchanged since Last_Save
     writeTextFile( board, wxS( "(kicad_pcb (autosaved))\n" ) );
+    writeTextFile( subSheet, wxS( "(kicad_sch (sub autosaved))\n" ) );
     BOOST_REQUIRE( history.CommitFullProjectSnapshot( path, wxS( "Autosave" ) ) );
 
-    // The files match HEAD: nothing to recover
+    wxDateTime past = wxDateTime::Now() - wxTimeSpan::Hours( 1 );
+    wxDateTime future = wxDateTime::Now() + wxTimeSpan::Hours( 1 );
+
+    // Backdate matching files so the hash check (not mtime >= headTime) must return false
+    BOOST_REQUIRE( wxFileName( board ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_REQUIRE( wxFileName( subSheet ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+
+    // .kicad_prl changes alone never trigger recovery
+    writeTextFile( prl, wxS( "{\"view\": 2}\n" ) );
+    BOOST_REQUIRE( wxFileName( prl ).SetTimes( nullptr, &past, nullptr ) );
     BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
 
     // A save outside the history after the autosave: the disk is newer
     writeTextFile( board, wxS( "(kicad_pcb (saved headless))\n" ) );
+    BOOST_REQUIRE( wxFileName( board ).SetTimes( nullptr, &future, nullptr ) );
     BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
 
     // A crash after the autosave: the board on disk is the older, saved one
     writeTextFile( board, wxS( "(kicad_pcb (saved))\n" ) );
-    wxDateTime past = wxDateTime::Now() - wxTimeSpan::Hours( 1 );
     BOOST_REQUIRE( wxFileName( board ).SetTimes( nullptr, &past, nullptr ) );
     BOOST_CHECK( history.HeadNewerThanProjectFiles( path ) );
+
+    // A newer .kicad_prl rewritten on open/close does not suppress genuine crash recovery
+    writeTextFile( prl, wxS( "{\"view\": 3}\n" ) );
+    BOOST_REQUIRE( wxFileName( prl ).SetTimes( nullptr, &future, nullptr ) );
+    BOOST_CHECK( history.HeadNewerThanProjectFiles( path ) );
+
+    // Mixed: board is older and differs, but nested subsheet is newer and differs -> protect disk
+    writeTextFile( subSheet, wxS( "(kicad_sch (sub saved headless))\n" ) );
+    BOOST_REQUIRE( wxFileName( subSheet ).SetTimes( nullptr, &future, nullptr ) );
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+
+    // Restore subSheet to match HEAD; crash recovery on board is offered again
+    writeTextFile( subSheet, wxS( "(kicad_sch (sub autosaved))\n" ) );
+    BOOST_REQUIRE( wxFileName( subSheet ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_CHECK( history.HeadNewerThanProjectFiles( path ) );
+
+    // External edit to a file the autosave never touched (root schematic), even with mtime < HEAD:
+    // restoring HEAD would overwrite that edit with the stale Last_Save blob -> must return false
+    writeTextFile( sch, wxS( "(kicad_sch (edited externally before pcb autosave))\n" ) );
+    BOOST_REQUIRE( wxFileName( sch ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+
+    // Restore root schematic to match HEAD, then remove autosaved subsheet -> missing file offers recovery
+    writeTextFile( sch, wxS( "(kicad_sch (saved))\n" ) );
+    BOOST_REQUIRE( wxFileName( sch ).SetTimes( nullptr, &past, nullptr ) );
+    writeTextFile( board, wxS( "(kicad_pcb (autosaved))\n" ) );
+    BOOST_REQUIRE( wxFileName( board ).SetTimes( nullptr, &past, nullptr ) );
+    BOOST_REQUIRE( wxRemoveFile( subSheet ) );
+    BOOST_CHECK( history.HeadNewerThanProjectFiles( path ) );
+
+    // Catch-up snapshot + tag (as LoadProject does when suppressing restore) clears HeadNewerThanLastSave
+    writeTextFile( subSheet, wxS( "(kicad_sch (sub newer on disk))\n" ) );
+    BOOST_REQUIRE( wxFileName( subSheet ).SetTimes( nullptr, &future, nullptr ) );
+    BOOST_CHECK( !history.HeadNewerThanProjectFiles( path ) );
+    BOOST_REQUIRE( history.CommitFullProjectSnapshot( path, wxS( "Project files newer than history" ) ) );
+    BOOST_REQUIRE( history.TagSave( path, wxS( "project" ) ) );
+    BOOST_CHECK( !history.HeadNewerThanLastSave( path ) );
 }
 
 
