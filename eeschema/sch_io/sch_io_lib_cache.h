@@ -118,6 +118,7 @@ protected:
     wxString          m_fileName;     // Absolute path and file name.
     wxFileName        m_libFileName;  // Absolute path and file name is required here.
     long long         m_fileModTime;
+    wxULongLong       m_fileSize = wxInvalidSize;
     LIB_SYMBOL_MAP    m_symbols;      // Map of names of #LIB_SYMBOL pointers.
 
     /// For folder-based libraries, track which source file each symbol was loaded from.

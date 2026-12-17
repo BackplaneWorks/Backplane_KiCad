@@ -28,6 +28,7 @@
 
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
+#include <gestfich.h>
 #include <lib_symbol.h>
 #include <richio.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
@@ -39,6 +40,7 @@
 #include <wx/file.h>
 #include <wx/stdpaths.h>
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -184,6 +186,24 @@ BOOST_AUTO_TEST_CASE( IndexedEnumerationAndMaterialization )
     BOOST_CHECK_THROW( pending.EnumerateSymbolLib( actual, path ), IO_ERROR );
 }
 
+
+BOOST_AUTO_TEST_CASE( SizeChangeWithUnchangedTimestamp )
+{
+    const wxString path = GetTempLibraryPath();
+    CreateValidLibrary( path, 5 );
+
+    SCH_IO_KICAD_SEXPR_LIB_CACHE cache( path );
+    cache.Load();
+    BOOST_REQUIRE( !cache.IsFileChanged() );
+
+    const auto file = ToFsPath( path );
+    const auto stamp = std::filesystem::last_write_time( file );
+
+    CorruptLibraryAfterSymbol( path, 2 );
+    std::filesystem::last_write_time( file, stamp );
+    BOOST_REQUIRE( std::filesystem::last_write_time( file ) == stamp );
+    BOOST_CHECK( cache.IsFileChanged() );
+}
 
 
 /**

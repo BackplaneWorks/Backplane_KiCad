@@ -104,6 +104,7 @@ long long SCH_IO_LIB_CACHE::GetLibModificationTime()
     if( !fn.IsDir() )
     {
         m_isWritable = fn.IsFileWritable();
+        m_fileSize = fn.GetSize();
         return libraryFileTimestamp( fn );
     }
     else
@@ -147,7 +148,10 @@ bool SCH_IO_LIB_CACHE::IsFileChanged() const
         return false;
 
     if( !fn.IsDir() && fn.IsFileReadable() )
-        return libraryFileTimestamp( fn ) != m_fileModTime;
+    {
+        // Rapid rewrites can share the same timestamp even on NTFS.
+        return libraryFileTimestamp( fn ) != m_fileModTime || fn.GetSize() != m_fileSize;
+    }
 
     if( fn.IsDir() && fn.IsDirReadable() )
     {

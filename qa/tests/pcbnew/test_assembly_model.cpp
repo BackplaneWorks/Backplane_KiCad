@@ -184,7 +184,7 @@ BOOST_AUTO_TEST_CASE( NestedRotationCompositionAndCycles )
     parent.instances[0].transform = { { 7, 9, 11 }, { 42, 53, -27 } };
     const auto flat = FlattenAssembly( parent );
     BOOST_REQUIRE_EQUAL( flat.instances.size(), 1U );
-    BOOST_CHECK_EQUAL( flat.instances[0].source, ( root / "sub/leaf.step" ).string() );
+    BOOST_CHECK_EQUAL( flat.instances[0].source, ( root / "sub" / "leaf.step" ).string() );
     const std::array<double, 3> p{ 2, 5, 8 };
     auto expected = transformedVector( p, child.instances[0].transform.rotation );
     for( int k = 0; k < 3; ++k ) expected[k] += child.instances[0].transform.translation[k];
