@@ -65,6 +65,8 @@ struct COUNT_ASSERTIONS
 
     static void count( const wxString&, int, const wxString&, const wxString&, const wxString& ) { ++s_count; }
 
+    // wxCHECK_RET still returns in release builds, but reports only with assertions enabled.
+    static constexpr int           expected = wxDEBUG_LEVEL > 0 ? 1 : 0;
     static inline std::atomic<int> s_count = 0;
     wxAssertHandler_t              m_previous;
 };
@@ -308,7 +310,7 @@ BOOST_AUTO_TEST_CASE( ServerStoppedFromItsCallbackAsserts, *boost::unit_test::ti
     BOOST_REQUIRE( client.Request( "ping", 10000, []( const KINNG_REQUEST_CLIENT::RESULT& ) {} ) );
 
     BOOST_REQUIRE( returned.wait_for( std::chrono::seconds( 10 ) ) == std::future_status::ready );
-    BOOST_CHECK_EQUAL( COUNT_ASSERTIONS::s_count.load(), 1 );
+    BOOST_CHECK_EQUAL( COUNT_ASSERTIONS::s_count.load(), COUNT_ASSERTIONS::expected );
     BOOST_CHECK( server.Running() );
 
     client.Stop();
@@ -334,7 +336,7 @@ BOOST_AUTO_TEST_CASE( ClientStoppedFromItsCompletionAsserts, *boost::unit_test::
                                    } ) );
 
     BOOST_REQUIRE( returned.wait_for( std::chrono::seconds( 10 ) ) == std::future_status::ready );
-    BOOST_CHECK_EQUAL( COUNT_ASSERTIONS::s_count.load(), 1 );
+    BOOST_CHECK_EQUAL( COUNT_ASSERTIONS::s_count.load(), COUNT_ASSERTIONS::expected );
 
     client.Stop();
 }

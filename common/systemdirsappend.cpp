@@ -50,6 +50,9 @@ void SystemDirsAppend( SEARCH_STACK* aSearchStack )
     maybe.AddPaths( wxGetenv( wxT( "KICAD" ) ) );
 
 #ifdef __WXMAC__
+    // Search an explicit override without probing the privacy-protected Documents folder.
+    maybe.AddPaths( wxGetenv( wxT( "KICAD_DOCUMENTS_HOME" ) ) );
+
     // Add the directory for the user-dependent, program specific data files.
     maybe.AddPaths( PATHS::GetOSXKicadUserDataDir() );
 

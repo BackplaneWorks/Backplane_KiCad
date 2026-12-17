@@ -886,22 +886,43 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     const bool   useMur     = ( aInput.boundaryType == static_cast<int>( BOUNDARY_TYPE::MUR )
                                 || aInput.boundaryType == static_cast<int>( BOUNDARY_TYPE::PML_8 ) );
 
+    bool initFailed = false;
+
     auto makeZeroBuf = [&]( size_t aBytes ) -> CL::cl_mem
     {
-        size_t sz = std::max<size_t>( aBytes, sizeof( float ) );
+        const size_t sz = std::max<size_t>( aBytes, sizeof( float ) );
+
+#ifdef __APPLE__
+        // Apple OpenCL can report a successful fill but start with nonzero fields.
+        // Copy the initial state at creation, just as for the coefficient buffers.
+        std::vector<float> zeros( sz / sizeof( float ), 0.0f );
+        CL::cl_mem m = api.CreateBuffer( ctx, CL::CL_MEM_READ_WRITE | CL::CL_MEM_COPY_HOST_PTR,
+                                         sz, zeros.data(), &err );
+#else
         CL::cl_mem m = api.CreateBuffer( ctx, CL::CL_MEM_READ_WRITE, sz, nullptr, &err );
+
         if( m && err == CL::CL_SUCCESS )
         {
-            float zero = 0.0f;
-            api.EnqueueFillBuffer( queue, m, &zero, sizeof( zero ), 0, sz, 0, nullptr, nullptr );
+            const float zero = 0.0f;
+            err = api.EnqueueFillBuffer( queue, m, &zero, sizeof( zero ), 0, sz, 0, nullptr, nullptr );
         }
+#endif
+
+        if( !m || err != CL::CL_SUCCESS )
+            initFailed = true;
+
         return m;
     };
 
     auto makeRoBuf = [&]( const void* aData, size_t aBytes ) -> CL::cl_mem
     {
-        return api.CreateBuffer( ctx, CL::CL_MEM_READ_ONLY | CL::CL_MEM_COPY_HOST_PTR, aBytes,
-                                 const_cast<void*>( aData ), &err );
+        CL::cl_mem m = api.CreateBuffer( ctx, CL::CL_MEM_READ_ONLY | CL::CL_MEM_COPY_HOST_PTR,
+                                         aBytes, const_cast<void*>( aData ), &err );
+
+        if( !m || err != CL::CL_SUCCESS )
+            initFailed = true;
+
+        return m;
     };
 
     ScopedClMem dEx( &api, makeZeroBuf( fieldBytes ) );
@@ -969,11 +990,9 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
     const size_t reduceGlobal = reduceGroups * reduceLocal;
     ScopedClMem  dPartials( &api, makeZeroBuf( reduceGroups * sizeof( float ) ) );
 
-    if( !dEx.mem || !dEy.mem || !dEz.mem || !dHx.mem || !dHy.mem || !dHz.mem || !dCaX.mem
-        || !dCbX.mem || !dCaY.mem || !dCbY.mem || !dCaZ.mem || !dCbZ.mem || !dDaX.mem || !dDbX.mem
-        || !dDaY.mem || !dDbY.mem || !dDaZ.mem || !dDbZ.mem || !dPortV.mem || !dPortI.mem )
+    if( initFailed )
     {
-        aErrorOut = "Failed to allocate OpenCL GPU VRAM buffers on " + target.deviceName + ".";
+        aErrorOut = "Failed to initialize OpenCL buffers on " + target.deviceName + ".";
         return false;
     }
 
@@ -1182,6 +1201,12 @@ bool RunGpuFdtdSimulation( int aGpuDeviceIndex, const GPU_FDTD_INPUT& aInput,
             double energy = 0.0;
             for( float v : partials )
                 energy += static_cast<double>( v );
+
+            if( !std::isfinite( energy ) )
+            {
+                aErrorOut = "Non-finite OpenCL field energy at timestep " + std::to_string( executed );
+                return false;
+            }
 
             if( energy > peakEnergy )
                 peakEnergy = energy;

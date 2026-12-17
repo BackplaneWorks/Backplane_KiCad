@@ -22,6 +22,7 @@
 #include "sch_io_lib_cache.h"
 
 #include <common.h>
+#include <gestfich.h>
 #include <kiplatform/io.h>
 #include <lib_symbol.h>
 #include <wx_filename.h>
@@ -80,6 +81,20 @@ wxFileName SCH_IO_LIB_CACHE::GetRealFile() const
 }
 
 
+// wxFileName rounds to seconds on some platforms. A save followed by a second edit
+// in the same second must invalidate the in-memory library too.
+static long long libraryFileTimestamp( const wxFileName& aFile )
+{
+    std::error_code ec;
+    const auto      stamp = std::filesystem::last_write_time( ToFsPath( aFile.GetFullPath() ), ec );
+
+    if( ec )
+        return aFile.GetModificationTime().GetValue().GetValue();
+
+    return static_cast<long long>( stamp.time_since_epoch().count() );
+}
+
+
 long long SCH_IO_LIB_CACHE::GetLibModificationTime()
 {
     wxFileName fn = GetRealFile();
@@ -89,7 +104,7 @@ long long SCH_IO_LIB_CACHE::GetLibModificationTime()
     if( !fn.IsDir() )
     {
         m_isWritable = fn.IsFileWritable();
-        return fn.GetModificationTime().GetValue().GetValue();
+        return libraryFileTimestamp( fn );
     }
     else
     {
@@ -124,14 +139,15 @@ bool SCH_IO_LIB_CACHE::IsFileChanged() const
 {
     wxFileName fn = GetRealFile();
 
-    if( m_fileModTime < 0 )
+    // A file clock may have a future epoch and produce negative timestamps.
+    if( m_fileModTime == -1 )
         return false;
 
     if( !fn.IsOk() )
         return false;
 
     if( !fn.IsDir() && fn.IsFileReadable() )
-        return fn.GetModificationTime().GetValue().GetValue() != m_fileModTime;
+        return libraryFileTimestamp( fn ) != m_fileModTime;
 
     if( fn.IsDir() && fn.IsDirReadable() )
     {

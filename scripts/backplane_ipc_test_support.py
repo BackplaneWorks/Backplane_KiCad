@@ -71,13 +71,14 @@ class IpcSession:
                     env=self.env, stdout=self.log, stderr=subprocess.STDOUT,
                 )
             deadline = time.monotonic() + 30
-            while not self.socket.is_socket():
+            # NNG uses named pipes on Windows. Let it retry the dial during startup.
+            while os.name != "nt" and not self.socket.is_socket():
                 if (self.server is not None and self.server.poll() is not None) or time.monotonic() > deadline:
                     status = self.server.poll() if self.server is not None else "attached socket missing"
                     raise RuntimeError(f"IPC server did not start: {status}")
                 time.sleep(0.05)
             self.connection = pynng.Req0(
-                dial=f"ipc://{self.socket}", block_on_dial=True,
+                dial=f"ipc://{self.socket}", block_on_dial=(os.name != "nt"),
                 send_timeout=self.timeout, recv_timeout=self.timeout,
             )
             return self
