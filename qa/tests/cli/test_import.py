@@ -46,6 +46,19 @@ def get_project_stem( kitest: KiTestFixture, test_name: str, stem: str ) -> Path
     return stem_path
 
 
+def assert_sheet_files_beside_root( stem: Path ):
+    """Every sub-sheet of the imported root names its file beside the root, never a path back
+    into the input's folder (BackplaneWorks/Backplane#2417)."""
+    root = stem.with_suffix( ".kicad_sch" )
+    sheet_files = re.findall( r'\(property "Sheetfile" "([^"]*)"', root.read_text( encoding="utf-8" ) )
+
+    assert sheet_files
+
+    for name in sheet_files:
+        assert "/" not in name and "\\" not in name, name
+        assert ( stem.parent / name ).exists(), name
+
+
 def get_pads_test_file() -> str:
     """Get path to a PADS board test file from the QA test data directory."""
     pads_file = os.path.join( os.path.dirname( __file__ ), "..", "..", "data", "pcbnew", "plugins",
@@ -226,6 +239,8 @@ class TestImportEasyEdaProProject:
             "PCB1_1.kicad_pcb"
         ]
 
+        assert_sheet_files_beside_root( stem )
+
 
 @pytest.mark.skipif( get_easyedapro_v2_test_file() is None,
                      reason="EasyEDA Pro v2 test file not available" )
@@ -275,6 +290,7 @@ class TestImportEasyEdaProV2Project:
         assert { clearance for clearance, _ in copper_zone_settings } == { "0.089" }
         assert { thickness for _, thickness in copper_zone_settings } == { "0.25" }
         assert project["net_settings"]["classes"][0]["clearance"] == 0.2
+        assert_sheet_files_beside_root( stem )
 
         rules = ( stem.parent / "PCB.kicad_dru" ).read_text()
         assert "# Board Outline ↔ Track: 11.8 mil" in rules
