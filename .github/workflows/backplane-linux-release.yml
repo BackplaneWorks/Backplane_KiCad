@@ -414,7 +414,10 @@ jobs:
           failed=()
           for regression in scripts/backplane-*-regression.py; do
             echo "::group::${regression}"
-            if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" "$regression" "release/${archive_root}/bin/kicad-cli"; then
+            # the feature regression (bp.17.3) also reads the API descriptor the runtime ships (BACKPLANE_IPC.md)
+            extra=()
+            case "$regression" in *-feature-ipc-regression.py) extra=("release/${archive_root}/share/backplane/api.desc") ;; esac
+            if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" "$regression" "release/${archive_root}/bin/kicad-cli" "${extra[@]}"; then
               failed+=("$regression")
             fi
             echo "::endgroup::"
