@@ -148,7 +148,8 @@ def verify_release_dir(
         if not match:
             errors.append(f"SHA256SUMS:{lineno}: malformed line: {raw_line!r}")
             continue
-        digest, name = match.group(1), match.group(2)
+        # sha256sum ./*.tar.gz (the build) writes "./<name>"; sha256sum -c and the hub (install.rs sum_for) read it as <name>
+        digest, name = match.group(1), match.group(2).lstrip("*").removeprefix("./")
         if name in seen_sums:
             errors.append(f"SHA256SUMS:{lineno}: duplicate entry for {name}")
             continue

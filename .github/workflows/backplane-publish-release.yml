@@ -96,8 +96,10 @@ jobs:
             --name backplane-kicad-linux-x86_64 --dir stage/linux
           # Linux on ARM64 (Backplane #1871): the same run's second job, when it built one (a run is a success only when
           # every job it ran succeeded). Optional: a release without it is still published.
-          if gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.linux_run_id }}/artifacts" --paginate \
-              -q '.artifacts[] | select(.expired == false) | .name' | grep -qx backplane-kicad-linux-aarch64; then
+          # read first, so an API error fails the step rather than reading as "no ARM64 runtime"
+          artifacts="$(gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.linux_run_id }}/artifacts" --paginate \
+            -q '.artifacts[] | select(.expired == false) | .name')"
+          if printf '%s\n' "$artifacts" | grep -qx backplane-kicad-linux-aarch64; then
             gh run download "${{ inputs.linux_run_id }}" --repo "${{ github.repository }}" \
               --name backplane-kicad-linux-aarch64 --dir stage/linux-aarch64
           else

@@ -152,6 +152,15 @@ def main() -> int:
         errs = MOD.verify_release_dir(arm_wrong, VERSION, expected_commit=COMMIT)
         assert any("platform='linux-x86_64'" in e for e in errs), errs
 
+        # 8. "./<name>" lines, as the builds' sha256sum ./*.tar.gz writes them, pass.
+        dot = root / "dot-slash"
+        dot.mkdir()
+        populate_complete_release(dot, arm)
+        sums = (dot / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        (dot / "SHA256SUMS").write_text("\n".join(l[:66] + "./" + l[66:] for l in sums) + "\n", encoding="utf-8")
+        errs = MOD.verify_release_dir(dot, VERSION, expected_commit=COMMIT)
+        assert not errs, f"expected ./ names to pass, got {errs}"
+
     print("PASS backplane-verify-release-assets-test")
     return 0
 
