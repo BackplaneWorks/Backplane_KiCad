@@ -91,9 +91,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p stage/linux stage/macos stage/windows release
+          mkdir -p stage/linux stage/linux-aarch64 stage/macos stage/windows release
           gh run download "${{ inputs.linux_run_id }}" --repo "${{ github.repository }}" \
             --name backplane-kicad-linux-x86_64 --dir stage/linux
+          # Linux on ARM64 (Backplane #1871): the same run's second job, when it built one (a run is a success only when
+          # every job it ran succeeded). Optional: a release without it is still published.
+          if gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.linux_run_id }}/artifacts" --paginate \
+              -q '.artifacts[] | select(.expired == false) | .name' | grep -qx backplane-kicad-linux-aarch64; then
+            gh run download "${{ inputs.linux_run_id }}" --repo "${{ github.repository }}" \
+              --name backplane-kicad-linux-aarch64 --dir stage/linux-aarch64
+          else
+            echo "::warning::Linux run ${{ inputs.linux_run_id }} has no linux-aarch64 runtime; the release has none"
+          fi
           gh run download "${{ inputs.macos_run_id }}" --repo "${{ github.repository }}" \
             --name backplane-kicad-macos-native --dir stage/macos
           gh run download "${{ inputs.windows_run_id }}" --repo "${{ github.repository }}" \
@@ -102,10 +111,11 @@ jobs:
       - name: Assemble and verify complete cross-platform release
         run: |
           set -euo pipefail
-          for dir in stage/linux stage/macos stage/windows; do
+          for dir in stage/linux stage/linux-aarch64 stage/macos stage/windows; do
             find "$dir" -maxdepth 1 -type f ! -name SHA256SUMS -exec mv {} release/ \;
           done
           cat stage/linux/SHA256SUMS stage/macos/SHA256SUMS stage/windows/SHA256SUMS \
+            $(test -f stage/linux-aarch64/SHA256SUMS && echo stage/linux-aarch64/SHA256SUMS) \
             | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort -u -k2,2 > release/SHA256SUMS
           python3 scripts/backplane-verify-release-assets-test.py
           python3 scripts/backplane-verify-release-assets.py release \
