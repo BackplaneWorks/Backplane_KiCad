@@ -231,7 +231,10 @@ cmd_install() {
 
   local built_lib="${prefix_dir}/lib/libgdk_pixbuf-2.0.so.0"
   local query_bin="${prefix_dir}/bin/gdk-pixbuf-query-loaders"
-  local svg_src="/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/${GDK_PIXBUF_BINARY_VERSION}/loaders/libpixbufloader_svg.so"
+  # the build's own multiarch directory (x86_64-linux-gnu, aarch64-linux-gnu): the system's librsvg SVG loader
+  local multiarch
+  multiarch="${MULTIARCH:-$(gcc -print-multiarch)}"
+  local svg_src="/usr/lib/${multiarch}/gdk-pixbuf-2.0/${GDK_PIXBUF_BINARY_VERSION}/loaders/libpixbufloader_svg.so"
   test -f "$built_lib"
   test -x "$query_bin"
   test -f "$svg_src"

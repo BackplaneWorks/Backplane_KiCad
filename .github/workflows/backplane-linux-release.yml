@@ -7,6 +7,11 @@ on:
         description: Git ref to build
         required: false
         default: ''
+      arches:
+        description: Linux architectures to build (all, x86_64 or aarch64)
+        type: choice
+        options: [all, x86_64, aarch64]
+        default: all
   push:
     branches:
       - 'backplane/master'
@@ -22,14 +27,26 @@ permissions:
   contents: read
 
 jobs:
+  # One job per architecture, each on its own native runner (no cross-compiling): linux-x86_64 and,
+  # from #1871 (Backplane), linux-aarch64 on GitHub's ARM64 runner. The same Ubuntu 26.04 container,
+  # dependencies and checks on both; only the multiarch triplet and the dynamic loader differ.
   linux-runtime:
-    runs-on: ubuntu-24.04
+    name: linux-runtime (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.arches == 'x86_64' && '[{"arch":"x86_64","runner":"ubuntu-24.04","loader":"ld-linux-x86-64.so.2"}]' || inputs.arches == 'aarch64' && '[{"arch":"aarch64","runner":"ubuntu-24.04-arm","loader":"ld-linux-aarch64.so.1"}]' || '[{"arch":"x86_64","runner":"ubuntu-24.04","loader":"ld-linux-x86-64.so.2"},{"arch":"aarch64","runner":"ubuntu-24.04-arm","loader":"ld-linux-aarch64.so.1"}]') }}
+    runs-on: ${{ matrix.runner }}
     # Ubuntu 24.04's GCC 13 hits internal compiler errors on upstream master
     # (pcbnew/constraints, Eigen); build with Ubuntu 26.04's GCC 15 instead.
     container:
       image: ubuntu:26.04
     env:
       DEBIAN_FRONTEND: noninteractive
+      # linux-x86_64 / linux-aarch64: the archive's name and manifest.json's platform (the hub's pin platform)
+      PLATFORM: linux-${{ matrix.arch }}
+      MULTIARCH: ${{ matrix.arch }}-linux-gnu
+      LD_SO: ${{ matrix.loader }}
     timeout-minutes: 330
     steps:
       - name: Prepare the build container
@@ -55,8 +72,11 @@ jobs:
           set -euo pipefail
           # scripts/backplane-libraries.sh holds the pins (KiCad libraries 10.0.6, the Backplane
           # library) for every platform; Linux alone carries the 3D models and attaches the sources.
-          bash scripts/backplane-libraries.sh "$RUNNER_TEMP/kicad-library-stage" --with-3d \
-            --sources "$RUNNER_TEMP/kicad-library-source"
+          # The library source snapshots are attached once, by linux-x86_64: another job's would be the
+          # same names with other gzip bytes, and the release's SHA256SUMS lists each name once.
+          sources=()
+          if [ "$PLATFORM" = linux-x86_64 ]; then sources=(--sources "$RUNNER_TEMP/kicad-library-source"); fi
+          bash scripts/backplane-libraries.sh "$RUNNER_TEMP/kicad-library-stage" --with-3d "${sources[@]}"
 
       - name: Install KiCad build dependencies
         run: |
@@ -91,7 +111,8 @@ jobs:
         id: toolchain
         shell: bash
         run: |
-          id=$( { . /etc/os-release; echo "$ID $VERSION_ID"; gcc --version; ld --version | head -1; } | sha256sum | cut -c1-12)
+          # The architecture is part of the toolchain (x86_64's key is unchanged, so its cache on main still hits)
+          id=$( { . /etc/os-release; echo "$ID $VERSION_ID"; gcc --version; ld --version | head -1; [ "$(uname -m)" = x86_64 ] || uname -m; } | sha256sum | cut -c1-12)
           echo "prefix=kicad-ccache-${{ runner.os }}-$id-" >> "$GITHUB_OUTPUT"
           echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
 
@@ -149,7 +170,7 @@ jobs:
         if: always() && steps.compiler-cache.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: ccache-linux-x86_64-${{ github.sha }}
+          name: ccache-linux-${{ matrix.arch }}-${{ github.sha }}
           retention-days: 1
           compression-level: 0
           path: ${{ runner.temp }}/ccache-out
@@ -171,11 +192,11 @@ jobs:
           bash scripts/backplane-linux-gdk-pixbuf.sh build \
             "$RUNNER_TEMP/gdk-pixbuf-build" "$RUNNER_TEMP/gdk-pixbuf-prefix"
           # Resolve KiCad's installed shared libraries while assembling the ELF closure.
-          export LD_LIBRARY_PATH="$RUNNER_TEMP/gdk-pixbuf-prefix/lib:$PWD/stage/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/gdk-pixbuf-prefix/lib:$PWD/stage/lib:/usr/lib/$MULTIARCH:/lib/$MULTIARCH:/usr/lib:/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           # Name the archive by the fork version (e.g. 10.99.0-bp.1); kicad-cli --version
           # only reports the KiCad base version.
           version="${BACKPLANE_FORK_VERSION:-$(stage/bin/kicad-cli --version | head -n 1 | tr ' /' '__')}"
-          archive_root="backplane-kicad-linux-x86_64-${version}"
+          archive_root="backplane-kicad-${PLATFORM}-${version}"
           mkdir -p "release/${archive_root}/licenses"
           cp -a stage/. "release/${archive_root}/"
           # What the build compiled in from outside its tree (headers in ninja's deps log, archives in build.ninja), for the licence list:
@@ -190,7 +211,7 @@ jobs:
           cp -a "$RUNNER_TEMP/kicad-library-stage/share/kicad/." "release/${archive_root}/share/kicad/"
           cp -a "$RUNNER_TEMP/kicad-library-stage/licenses/kicad-libraries" \
             "release/${archive_root}/licenses/"
-          cp "$RUNNER_TEMP/kicad-library-source/"*.tar.gz release/
+          if [ "$PLATFORM" = linux-x86_64 ]; then cp "$RUNNER_TEMP/kicad-library-source/"*.tar.gz release/; fi
           cat "release/${archive_root}/licenses/kicad-libraries/"*/BACKPLANE_SOURCE.txt > \
             "release/${archive_root}/KICAD_LIBRARY_SOURCES.txt"
           test -s "release/${archive_root}/share/kicad/sym-lib-table"
@@ -216,17 +237,17 @@ jobs:
           git describe --tags --always > "release/${archive_root}/SOURCE_VERSION"
           # manifest v2 (CONTRACT.md): the runtime describes itself; add the platform.
           LD_LIBRARY_PATH="$PWD/stage/lib:${LD_LIBRARY_PATH}" stage/bin/kicad-cli api-server --describe \
-            | python3 -c 'import json,sys; m=json.load(sys.stdin); m["platform"]="linux-x86_64"; m["backplaneLibrary"]=json.load(open(sys.argv[1])); print(json.dumps(m, indent=2))' \
-              "$RUNNER_TEMP/kicad-library-stage/BACKPLANE_LIBRARY.json" > "release/${archive_root}/manifest.json"
+            | python3 -c 'import json,sys; m=json.load(sys.stdin); m["platform"]=sys.argv[2]; m["backplaneLibrary"]=json.load(open(sys.argv[1])); print(json.dumps(m, indent=2))' \
+              "$RUNNER_TEMP/kicad-library-stage/BACKPLANE_LIBRARY.json" "$PLATFORM" > "release/${archive_root}/manifest.json"
           git archive --format=tar.gz --prefix="${archive_root}-source/" HEAD > "release/${archive_root}-source.tar.gz"
           # ngspice and its code models are loaded dynamically, outside ELF NEEDED.
           mkdir -p "release/${archive_root}/lib/ngspice"
-          cp -L /usr/lib/x86_64-linux-gnu/libngspice.so.0 "release/${archive_root}/lib/"
-          cp -L /usr/lib/x86_64-linux-gnu/ngspice/*.cm "release/${archive_root}/lib/ngspice/"
+          cp -L "/usr/lib/$MULTIARCH/libngspice.so.0" "release/${archive_root}/lib/"
+          cp -L "/usr/lib/$MULTIARCH/ngspice/"*.cm "release/${archive_root}/lib/ngspice/"
           # where every library in lib/ came from, for the licence list (exact paths: private subdirectories like pulseaudio/ too)
           : > "$RUNNER_TEMP/copied-libraries.tsv"
-          printf 'libngspice.so.0\t/usr/lib/x86_64-linux-gnu/libngspice.so.0\n' >> "$RUNNER_TEMP/copied-libraries.tsv"
-          for cm in /usr/lib/x86_64-linux-gnu/ngspice/*.cm; do printf '%s\t%s\n' "$(basename "$cm")" "$cm" >> "$RUNNER_TEMP/copied-libraries.tsv"; done
+          printf 'libngspice.so.0\t/usr/lib/%s/libngspice.so.0\n' "$MULTIARCH" >> "$RUNNER_TEMP/copied-libraries.tsv"
+          for cm in "/usr/lib/$MULTIARCH/ngspice/"*.cm; do printf '%s\t%s\n' "$(basename "$cm")" "$cm" >> "$RUNNER_TEMP/copied-libraries.tsv"; done
           # Install glycin-free libgdk_pixbuf-2.0.so.0, librsvg SVG loader, and relocatable loaders.cache
           # before the ELF closure walk so lddtree pulls in librsvg-2.so.2 and skips libglycin-2.so.0.
           bash scripts/backplane-linux-gdk-pixbuf.sh install \
@@ -310,9 +331,9 @@ jobs:
           done
           unset GDK_PIXBUF_MODULE_FILE GDK_PIXBUF_MODULEDIR
           program=$(basename "$0")
-          exec "$root/lib/ld-linux-x86-64.so.2" --library-path "$root/lib" "$root/bin/$program.real" "$@"
+          exec "$root/lib/@LD_SO@" --library-path "$root/lib" "$root/bin/$program.real" "$@"
           LAUNCHER
-            sed -i "s|@SETTINGS_VERSION@|${settings_version}|" "$runtime_root/bin/$executable"
+            sed -i -e "s|@SETTINGS_VERSION@|${settings_version}|" -e "s|@LD_SO@|${LD_SO}|" "$runtime_root/bin/$executable"
             chmod +x "$runtime_root/bin/$executable"
           done
           # Every ELF module, including non-executable KIFACEs, must resolve
@@ -373,7 +394,7 @@ jobs:
         if: always() && env.archive_root != ''
         uses: actions/upload-artifact@v4
         with:
-          name: backplane-kicad-linux-x86_64
+          name: backplane-kicad-${{ env.PLATFORM }}
           compression-level: 0
           retention-days: 1
           path: |
@@ -393,7 +414,10 @@ jobs:
           failed=()
           for regression in scripts/backplane-*-regression.py; do
             echo "::group::${regression}"
-            if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" "$regression" "release/${archive_root}/bin/kicad-cli"; then
+            # the feature regression (bp.17.3) also reads the API descriptor the runtime ships (BACKPLANE_IPC.md)
+            extra=()
+            case "$regression" in *-feature-ipc-regression.py) extra=("release/${archive_root}/share/backplane/api.desc") ;; esac
+            if ! "$RUNNER_TEMP/ipc-smoke-venv/bin/python" "$regression" "release/${archive_root}/bin/kicad-cli" "${extra[@]}"; then
               failed+=("$regression")
             fi
             echo "::endgroup::"
@@ -425,7 +449,7 @@ jobs:
         if: failure() && env.archive_root != ''
         uses: actions/upload-artifact@v4
         with:
-          name: ipc-check-diagnostics
+          name: ipc-check-diagnostics-${{ matrix.arch }}
           path: ${{ runner.temp }}/ipc-diagnostics
           retention-days: 30
           if-no-files-found: ignore
@@ -462,14 +486,15 @@ jobs:
         if: always() && env.archive_root != ''
         uses: actions/upload-artifact@v4
         with:
-          name: embed-x11-screenshots
+          name: embed-x11-screenshots-${{ matrix.arch }}
           path: ${{ runner.temp }}/embed-x11
           if-no-files-found: ignore
 
       # KiCad 10 hand-off (CONTRACT A6): exports from 'kicad-cli ... downgrade --target 10.0'
       # must open in an unmodified KiCad 10.0.x. Uses the stock PPA build, unpacked, never installed.
+      # x86_64 only: the stock build is the PPA's amd64 package (the round trip checks file formats, the same on every architecture)
       - name: KiCad 10 round-trip in stock KiCad 10.0.x
-        if: always() && env.archive_root != ''
+        if: always() && env.archive_root != '' && matrix.arch == 'x86_64'
         shell: bash
         env:
           STOCK_KICAD_DEB: https://ppa.launchpadcontent.net/kicad/kicad-10.0-releases/ubuntu/pool/main/k/kicad/kicad_10.0.9~ubuntu26.04.1_amd64.deb
@@ -535,8 +560,16 @@ jobs:
         if: steps.check-release.outputs.exists != 'true'
         uses: actions/download-artifact@v4
         with:
-          name: backplane-kicad-linux-x86_64
-          path: release
+          pattern: backplane-kicad-linux-*
+          path: stage
+      - name: Merge the architectures' SHA256SUMS
+        if: steps.check-release.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          for dir in stage/*/; do find "$dir" -maxdepth 1 -type f ! -name SHA256SUMS -exec mv {} release/ \; ; done
+          cat stage/*/SHA256SUMS | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort -u -k2,2 > release/SHA256SUMS
+          (cd release && sha256sum -c SHA256SUMS)
       - name: Create draft GitHub release
         if: steps.check-release.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2

@@ -158,7 +158,12 @@ BOOST_AUTO_TEST_CASE( QuickPairsKeepPresetPriorityAndOneActiveEntry )
     const wxString tip = FormatLayerPairTooltip( "Inner 1", "Top", pairs.front().m_Kind );
     BOOST_REQUIRE( !badge.empty() );
     BOOST_CHECK( tip.Contains( badge ) && tip.Contains( "Inner 1" ) && tip.Contains( "Top" ) );
-    BOOST_CHECK( FormatQuickPairLabel( "Inner 1", "Top", pairs.front() ).Contains( "Fanout" ) );
+    BOOST_CHECK( tip.Contains( wxS( "\u2194" ) ) );
+    const wxString label = FormatQuickPairLabel( "Inner 1", "Top", pairs.front() );
+    BOOST_CHECK( label.Contains( "Fanout" ) && label.Contains( wxS( "\u2014" ) )
+                 && label.Contains( wxS( "\u2194" ) ) );
+    BOOST_CHECK( FormatLayerPairTooltip( "Inner 1", "Top", SPAN_KIND::SAME_LAYER )
+                         .Contains( wxS( "\u2194" ) ) );
 
     for( size_t i = 1; i < pairs.size(); ++i )
     {

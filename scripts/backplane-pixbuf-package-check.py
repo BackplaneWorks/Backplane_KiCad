@@ -21,6 +21,12 @@ import sys
 import tempfile
 import zlib
 
+# The dynamic loader the runtime bundles, and the computer's own (Backplane's hostlibs.rs host_loader), by this machine's architecture:
+# the check runs where the runtime was built.
+_MACHINE = os.uname().machine
+LD_SO = "ld-linux-aarch64.so.1" if _MACHINE == "aarch64" else "ld-linux-x86-64.so.2"
+HOST_LOADER = "/lib/ld-linux-aarch64.so.1" if _MACHINE == "aarch64" else "/lib64/ld-linux-x86-64.so.2"
+
 
 HOSTLIBS_LEFT_OUT_EXACT = {
     "libc.so.6", "libm.so.6", "libmvec.so.1", "libresolv.so.2", "libpthread.so.0",
@@ -150,7 +156,7 @@ def main() -> None:
             failures.append(message)
 
     lib_dir = root / "lib"
-    ld_linux = lib_dir / "ld-linux-x86-64.so.2"
+    ld_linux = lib_dir / LD_SO
     pixbuf_so = lib_dir / "libgdk_pixbuf-2.0.so.0"
     loaders_cache = lib_dir / "gdk-pixbuf-2.0" / "2.10.0" / "loaders.cache"
     svg_loader_rel = "lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so"
@@ -242,7 +248,7 @@ def main() -> None:
                 # glibc/GL/wayland/nss/gcc left out of <view>/lib) when host glibc >= bundled.
                 # This directly exercises the dladdr()+realpath() relocation patch because
                 # /proc/self/exe points to the host dynamic linker rather than the bundle.
-                host_loader = Path("/lib64/ld-linux-x86-64.so.2")
+                host_loader = Path(HOST_LOADER)
                 h_glibc = host_glibc_minor()
                 b_glibc = bundled_glibc_minor(lib_dir)
                 if host_loader.is_file() and h_glibc is not None and b_glibc is not None and h_glibc >= b_glibc:

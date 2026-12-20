@@ -5,7 +5,8 @@
 A Backplane_KiCad release MUST NOT be published unless Linux (linux-x86_64),
 macOS (darwin-arm64), and Windows (windows-x86_64) runtime archives, their
 matching source archives, the pinned library source tarballs, and a verified
-SHA256SUMS manifest are all present and consistent.
+SHA256SUMS manifest are all present and consistent. Linux on ARM64 (linux-aarch64) is
+optional: when either of its archives is there, both are checked as a required platform's.
 
 Usage:
   python3 scripts/backplane-verify-release-assets.py <release-dir> \\
@@ -25,6 +26,11 @@ REQUIRED_PLATFORMS = (
     ("linux-x86_64", "tar.gz"),
     ("darwin-arm64", "tar.gz"),
     ("windows-x86_64", "zip"),
+)
+
+# Checked like a required platform when the release has either of its archives (Backplane #1871).
+OPTIONAL_PLATFORMS = (
+    ("linux-aarch64", "tar.gz"),
 )
 
 REQUIRED_LIBRARY_GLOBS = (
@@ -79,7 +85,12 @@ def verify_release_dir(
 
     # 1. Verify all three required platforms (runtime archive + matching source archive).
     present_files = {p.name: p for p in release_dir.iterdir() if p.is_file()}
-    for platform, ext in REQUIRED_PLATFORMS:
+    optional = tuple(
+        (platform, ext) for platform, ext in OPTIONAL_PLATFORMS
+        if f"backplane-kicad-{platform}-{version}.{ext}" in present_files
+        or f"backplane-kicad-{platform}-{version}-source.tar.gz" in present_files
+    )
+    for platform, ext in REQUIRED_PLATFORMS + optional:
         root = f"backplane-kicad-{platform}-{version}"
         runtime_name = f"{root}.{ext}"
         source_name = f"{root}-source.tar.gz"
@@ -137,7 +148,8 @@ def verify_release_dir(
         if not match:
             errors.append(f"SHA256SUMS:{lineno}: malformed line: {raw_line!r}")
             continue
-        digest, name = match.group(1), match.group(2)
+        # sha256sum ./*.tar.gz (the build) writes "./<name>"; sha256sum -c and the hub (install.rs sum_for) read it as <name>
+        digest, name = match.group(1), match.group(2).lstrip("*").removeprefix("./")
         if name in seen_sums:
             errors.append(f"SHA256SUMS:{lineno}: duplicate entry for {name}")
             continue

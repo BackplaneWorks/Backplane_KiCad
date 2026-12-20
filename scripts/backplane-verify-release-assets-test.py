@@ -55,8 +55,8 @@ def write_sums(directory: Path) -> None:
     (directory / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def populate_complete_release(directory: Path) -> None:
-    for platform, ext in MOD.REQUIRED_PLATFORMS:
+def populate_complete_release(directory: Path, extra: tuple = ()) -> None:
+    for platform, ext in MOD.REQUIRED_PLATFORMS + extra:
         root = f"backplane-kicad-{platform}-{VERSION}"
         manifest = make_manifest(platform)
         if ext == "zip":
@@ -128,6 +128,38 @@ def main() -> int:
         (bad_sum / "SHA256SUMS").write_text("0" * 64 + sums[64:], encoding="utf-8")
         errs = MOD.verify_release_dir(bad_sum, VERSION, expected_commit=COMMIT)
         assert any("digest mismatch" in e for e in errs), errs
+
+        # 7. linux-aarch64 is optional (no archive above passes); with it, it is checked like the rest.
+        arm = (("linux-aarch64", "tar.gz"),)
+        with_arm = root / "with-arm"
+        with_arm.mkdir()
+        populate_complete_release(with_arm, arm)
+        errs = MOD.verify_release_dir(with_arm, VERSION, expected_commit=COMMIT)
+        assert not errs, f"expected clean pass with linux-aarch64, got {errs}"
+        arm_no_src = root / "arm-no-source"
+        arm_no_src.mkdir()
+        populate_complete_release(arm_no_src, arm)
+        (arm_no_src / f"backplane-kicad-linux-aarch64-{VERSION}-source.tar.gz").unlink()
+        write_sums(arm_no_src)
+        errs = MOD.verify_release_dir(arm_no_src, VERSION, expected_commit=COMMIT)
+        assert any("linux-aarch64" in e and "-source.tar.gz" in e for e in errs), errs
+        arm_wrong = root / "arm-wrong-platform"
+        arm_wrong.mkdir()
+        populate_complete_release(arm_wrong, arm)
+        r = f"backplane-kicad-linux-aarch64-{VERSION}"
+        write_targz(arm_wrong / f"{r}.tar.gz", {f"{r}/manifest.json": make_manifest("linux-x86_64")})
+        write_sums(arm_wrong)
+        errs = MOD.verify_release_dir(arm_wrong, VERSION, expected_commit=COMMIT)
+        assert any("platform='linux-x86_64'" in e for e in errs), errs
+
+        # 8. "./<name>" lines, as the builds' sha256sum ./*.tar.gz writes them, pass.
+        dot = root / "dot-slash"
+        dot.mkdir()
+        populate_complete_release(dot, arm)
+        sums = (dot / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        (dot / "SHA256SUMS").write_text("\n".join(l[:66] + "./" + l[66:] for l in sums) + "\n", encoding="utf-8")
+        errs = MOD.verify_release_dir(dot, VERSION, expected_commit=COMMIT)
+        assert not errs, f"expected ./ names to pass, got {errs}"
 
     print("PASS backplane-verify-release-assets-test")
     return 0
