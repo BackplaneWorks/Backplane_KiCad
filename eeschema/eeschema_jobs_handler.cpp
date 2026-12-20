@@ -2696,6 +2696,31 @@ int EESCHEMA_JOBS_HANDLER::JobImport( JOB* aJob )
             return CLI::EXIT_CODES::ERR_UNKNOWN;
         }
 
+        // An import is not a copy of an open schematic: every relocated screen now lives at its
+        // destination. With aSaveCopy the screens kept the importer's paths (beside the input
+        // file), so each sub-sheet's file name was made relative from there and pointed back into
+        // the input's folder ("../../tmp/upload/2_IO.kicad_sch"). Move them, then make the sheet
+        // paths relative again (issue BackplaneWorks/Backplane#2417).
+        for( size_t i = 0; i < screens.GetCount(); i++ )
+        {
+            SCH_SCREEN* screen = screens.GetScreen( i );
+            wxString    path = filenameMap[screen];
+
+            if( path.IsEmpty() || screen == schematic->RootScreen() )
+                continue;
+
+            wxFileName fn( path );
+            fn.SetExt( FILEEXT::KiCadSchematicFileExtension );
+            screen->SetFileName( fn.GetFullPath() );
+            filenameMap[screen] = fn.GetFullPath();
+        }
+
+        for( SCH_SHEET_PATH& sheet : schematic->Hierarchy() )
+        {
+            if( !sheet.Last()->IsTopLevelSheet() )
+                sheet.MakeFilePathRelativeToParentSheet();
+        }
+
         // PrepareSaveAsFiles seeds an entry (empty for sheets it does not relocate) for every
         // screen; empty paths are skipped.
         IO_RELEASER<SCH_IO> kicadPi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
