@@ -113,15 +113,15 @@ inline wxString FormatLayerPairTooltip( const wxString& aTopName, const wxString
                                         SPAN_KIND aKind )
 {
     wxString badge = SpanBadge( aKind );
+    wxString pairText = wxString::Format( wxS( "%s \u2194 %s" ), aTopName, aBottomName );
 
     if( badge.IsEmpty() )
     {
-        return wxString::Format( _( "Layer pair: %s \u2194 %s (right-click for quick switch)" ),
-                                 aTopName, aBottomName );
+        return wxString::Format( _( "Layer pair: %s (right-click for quick switch)" ), pairText );
     }
 
-    return wxString::Format( _( "Layer pair: %s \u2194 %s [%s] (right-click for quick switch)" ),
-                             aTopName, aBottomName, badge );
+    return wxString::Format( _( "Layer pair: %s [%s] (right-click for quick switch)" ),
+                             pairText, badge );
 }
 
 
@@ -141,11 +141,11 @@ inline wxString FormatQuickPairLabel( const wxString& aTopName, const wxString& 
 {
     wxString badge = SpanBadge( aEntry.m_Kind );
     wxString pairText = badge.IsEmpty()
-            ? wxString::Format( "%s \u2194 %s", aTopName, aBottomName )
-            : wxString::Format( "%s \u2194 %s  [%s]", aTopName, aBottomName, badge );
+            ? wxString::Format( wxS( "%s \u2194 %s" ), aTopName, aBottomName )
+            : wxString::Format( wxS( "%s \u2194 %s  [%s]" ), aTopName, aBottomName, badge );
 
     if( !aEntry.m_PresetName.IsEmpty() )
-        return wxString::Format( "%s \u2014 %s", aEntry.m_PresetName, pairText );
+        return wxString::Format( wxS( "%s \u2014 %s" ), aEntry.m_PresetName, pairText );
 
     return pairText;
 }
