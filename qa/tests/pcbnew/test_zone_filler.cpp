@@ -4808,3 +4808,203 @@ BOOST_FIXTURE_TEST_CASE( StackedPadsKeepOwnClearance, ZONE_FILL_TEST_FIXTURE )
 
     BOOST_CHECK_GT( checked, 0 );
 }
+
+
+// Regression test for Backplane_KiCad#56: tiled zone fill prepares solid pours without thermal
+// pads in parallel before the main fill pass.  Because teardrops are knocked out in
+// buildCopperItemClearances() and skipped in finishTiledFill(), teardrops must be filled before
+// regular zones are prepared so their filled polygons are present when clearances are built.
+BOOST_FIXTURE_TEST_CASE( TiledFillClearsDifferentNetTeardrops, ZONE_FILL_TEST_FIXTURE )
+{
+    ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
+
+    struct ScopeGuard
+    {
+        bool& ref;
+        bool  orig;
+        ~ScopeGuard() { ref = orig; }
+    } tiledGuard{ cfg.m_ZoneFillTiled, cfg.m_ZoneFillTiled },
+      iterGuard{ cfg.m_ZoneFillIterativeRefill, cfg.m_ZoneFillIterativeRefill };
+
+    cfg.m_ZoneFillTiled = true;
+    cfg.m_ZoneFillIterativeRefill = true;
+
+    KI_TEST::LoadBoard( m_settingsManager, "issue14549", m_board );
+
+    // Solid pad connections ensure thermalConnectionPads is empty so the tiled prepare pass
+    // caches each pour before the dependency-ordered fill pass runs.
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( !zone->GetIsRuleArea() && !zone->IsTeardropArea() )
+            zone->SetPadConnection( ZONE_CONNECTION::FULL );
+    }
+
+    KI_TEST::FillZones( m_board.get() );
+
+    std::shared_ptr<DRC_ENGINE> drcEngine = m_board->GetDesignSettings().m_DRCEngine;
+    int                         checked = 0;
+
+    for( ZONE* pour : m_board->Zones() )
+    {
+        if( pour->GetIsRuleArea() || pour->IsTeardropArea() )
+            continue;
+
+        for( PCB_LAYER_ID layer : pour->GetLayerSet().Seq() )
+        {
+            if( !pour->HasFilledPolysForLayer( layer ) )
+                continue;
+
+            const std::shared_ptr<SHAPE_POLY_SET>& pourFill = pour->GetFilledPolysList( layer );
+
+            if( !pourFill || pourFill->IsEmpty() )
+                continue;
+
+            for( ZONE* td : m_board->Zones() )
+            {
+                if( !td->IsTeardropArea() || td->SameNet( pour ) || !td->IsOnLayer( layer ) )
+                    continue;
+
+                const std::shared_ptr<SHAPE_POLY_SET>& tdFill = td->GetFilledPolysList( layer );
+                BOOST_REQUIRE( tdFill && !tdFill->IsEmpty() );
+
+                int required = drcEngine->EvalRules( PHYSICAL_CLEARANCE_CONSTRAINT, pour, td, layer )
+                                       .GetValue().Min();
+                required = std::max( required,
+                                     drcEngine->EvalRules( CLEARANCE_CONSTRAINT, pour, td, layer )
+                                             .GetValue().Min() );
+
+                SHAPE_POLY_SET overlap = pourFill->CloneDropTriangulation();
+                overlap.BooleanIntersection( tdFill->CloneDropTriangulation() );
+
+                BOOST_CHECK_MESSAGE( overlap.IsEmpty(),
+                                     wxString::Format( "Zone %s overlaps teardrop %s on %s",
+                                                       pour->GetNetname(), td->GetNetname(),
+                                                       m_board->GetLayerName( layer ) ) );
+
+                int actual = required;
+                pourFill->Collide( tdFill.get(), required, &actual );
+
+                BOOST_CHECK_MESSAGE( actual >= required - delta,
+                                     wxString::Format( "Zone %s clearance %d to teardrop %s on %s, "
+                                                       "%d required",
+                                                       pour->GetNetname(), actual, td->GetNetname(),
+                                                       m_board->GetLayerName( layer ), required ) );
+                checked++;
+            }
+        }
+    }
+
+    BOOST_CHECK_GT( checked, 0 );
+}
+
+
+// Verify both pour-vs-teardrop and teardrop-vs-teardrop clearances under tiled zone fill on both
+// outer layers when pours have no thermal relief pads.
+BOOST_FIXTURE_TEST_CASE( TiledFillClearsAdjacentDifferentNetTeardrops, ZONE_FILL_TEST_FIXTURE )
+{
+    ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
+
+    struct ScopeGuard
+    {
+        bool& ref;
+        bool  orig;
+        ~ScopeGuard() { ref = orig; }
+    } tiledGuard{ cfg.m_ZoneFillTiled, cfg.m_ZoneFillTiled },
+      iterGuard{ cfg.m_ZoneFillIterativeRefill, cfg.m_ZoneFillIterativeRefill };
+
+    cfg.m_ZoneFillTiled = true;
+    cfg.m_ZoneFillIterativeRefill = true;
+
+    m_board = std::make_unique<BOARD>();
+
+    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+    const int              clearance = pcbIUScale.mmToIU( 0.20 );
+    bds.m_NetSettings->GetDefaultNetclass()->SetClearance( clearance );
+
+    NETINFO_ITEM* netA = new NETINFO_ITEM( m_board.get(), wxT( "GND" ), 1 );
+    NETINFO_ITEM* netB = new NETINFO_ITEM( m_board.get(), wxT( "SIG" ), 2 );
+    m_board->Add( netA );
+    m_board->Add( netB );
+
+    auto makeRectZone =
+            [&]( NETINFO_ITEM* aNet, const LSET& aLayers, int aX0, int aY0, int aX1, int aY1,
+                 TEARDROP_TYPE aTeardrop, int aMinThick ) -> ZONE*
+            {
+                ZONE* z = new ZONE( m_board.get() );
+                z->SetLayerSet( aLayers );
+                z->SetNet( aNet );
+                z->SetPadConnection( ZONE_CONNECTION::FULL );
+                z->SetLocalClearance( clearance );
+                z->SetMinThickness( aMinThick );
+                z->SetIslandRemovalMode( ISLAND_REMOVAL_MODE::NEVER );
+
+                if( aTeardrop != TEARDROP_TYPE::TD_NONE )
+                    z->SetTeardropAreaType( aTeardrop );
+
+                z->AppendCorner( VECTOR2I( aX0, aY0 ), -1 );
+                z->AppendCorner( VECTOR2I( aX1, aY0 ), -1 );
+                z->AppendCorner( VECTOR2I( aX1, aY1 ), -1 );
+                z->AppendCorner( VECTOR2I( aX0, aY1 ), -1 );
+                m_board->Add( z );
+                return z;
+            };
+
+    const int mm = pcbIUScale.IU_PER_MM;
+
+    // Two-layer solid GND pour covering [0, 20] x [0, 20] mm
+    ZONE* pour = makeRectZone( netA, LSET{ F_Cu, B_Cu }, 0, 0, 20 * mm, 20 * mm,
+                               TEARDROP_TYPE::TD_NONE, pcbIUScale.mmToIU( 0.25 ) );
+
+    // SIG padvia teardrops on F.Cu and B.Cu inside the GND pour
+    ZONE* tdFront = makeRectZone( netB, LSET{ F_Cu }, 8 * mm, 8 * mm, 12 * mm, 12 * mm,
+                                  TEARDROP_TYPE::TD_VIAPAD, pcbIUScale.mmToIU( 0.025 ) );
+    ZONE* tdBack = makeRectZone( netB, LSET{ B_Cu }, 8 * mm, 8 * mm, 12 * mm, 12 * mm,
+                                 TEARDROP_TYPE::TD_VIAPAD, pcbIUScale.mmToIU( 0.025 ) );
+
+    // A second GND padvia teardrop on F.Cu placed within clearance of tdFront
+    ZONE* tdFrontOther = makeRectZone( netA, LSET{ F_Cu },
+                                       pcbIUScale.mmToIU( 12.05 ), 8 * mm,
+                                       15 * mm, 12 * mm,
+                                       TEARDROP_TYPE::TD_VIAPAD, pcbIUScale.mmToIU( 0.025 ) );
+
+    KI_TEST::FillZones( m_board.get() );
+
+    for( std::pair<PCB_LAYER_ID, ZONE*> pair :
+         std::vector<std::pair<PCB_LAYER_ID, ZONE*>>{ { F_Cu, tdFront }, { B_Cu, tdBack } } )
+    {
+        std::shared_ptr<SHAPE_POLY_SET> pourFill = pour->GetFilledPolysList( pair.first );
+        std::shared_ptr<SHAPE_POLY_SET> tdFill = pair.second->GetFilledPolysList( pair.first );
+
+        BOOST_REQUIRE( pourFill && !pourFill->IsEmpty() );
+        BOOST_REQUIRE( tdFill && !tdFill->IsEmpty() );
+
+        SHAPE_POLY_SET overlap = pourFill->CloneDropTriangulation();
+        overlap.BooleanIntersection( tdFill->CloneDropTriangulation() );
+        BOOST_CHECK_MESSAGE( overlap.IsEmpty(),
+                             wxString::Format( "Pour overlaps different-net teardrop on %s",
+                                               m_board->GetLayerName( pair.first ) ) );
+
+        int actual = clearance;
+        pourFill->Collide( tdFill.get(), clearance, &actual );
+        BOOST_CHECK_MESSAGE( actual >= clearance - delta,
+                             wxString::Format( "Pour clearance %d to teardrop on %s, %d required",
+                                               actual, m_board->GetLayerName( pair.first ),
+                                               clearance ) );
+    }
+
+    // Verify teardrop-vs-teardrop separation on F.Cu
+    std::shared_ptr<SHAPE_POLY_SET> tdAFill = tdFrontOther->GetFilledPolysList( F_Cu );
+    std::shared_ptr<SHAPE_POLY_SET> tdBFill = tdFront->GetFilledPolysList( F_Cu );
+    BOOST_REQUIRE( tdAFill && !tdAFill->IsEmpty() );
+    BOOST_REQUIRE( tdBFill && !tdBFill->IsEmpty() );
+
+    SHAPE_POLY_SET tdOverlap = tdAFill->CloneDropTriangulation();
+    tdOverlap.BooleanIntersection( tdBFill->CloneDropTriangulation() );
+    BOOST_CHECK_MESSAGE( tdOverlap.IsEmpty(), "Adjacent different-net teardrops overlap on F.Cu" );
+
+    int tdActual = clearance;
+    tdAFill->Collide( tdBFill.get(), clearance, &tdActual );
+    BOOST_CHECK_MESSAGE( tdActual >= clearance - delta,
+                         wxString::Format( "Teardrop-to-teardrop clearance %d, %d required",
+                                           tdActual, clearance ) );
+}

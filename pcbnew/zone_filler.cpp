@@ -1785,28 +1785,64 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
         if( ADVANCED_CFG::GetCfg().m_ZoneFillTiled && ADVANCED_CFG::GetCfg().m_ZoneFillIterativeRefill
                 && !m_debugZoneFiller )
         {
-            auto prepare_lambda =
-                    [&]( std::pair<ZONE*, PCB_LAYER_ID> aFillItem ) -> int
-                    {
-                        if( m_progressReporter && m_progressReporter->IsCancelled() )
+            std::vector<std::pair<ZONE*, PCB_LAYER_ID>> teardropsToFill;
+            std::vector<std::pair<ZONE*, PCB_LAYER_ID>> zonesToPrepare;
+
+            teardropsToFill.reserve( toFill.size() );
+            zonesToPrepare.reserve( toFill.size() );
+
+            for( const auto& item : toFill )
+            {
+                if( item.first->IsTeardropArea() )
+                    teardropsToFill.push_back( item );
+                else
+                    zonesToPrepare.push_back( item );
+            }
+
+            // buildCopperItemClearances() knocks teardrops out with the tracks before the
+            // min-width cycle, and finishTiledFill() skips them.  Teardrops outrank every
+            // regular zone and never depend on one, so fill them first so their filled polygons
+            // are present when regular zones are prepared in parallel.
+            if( !teardropsToFill.empty() )
+            {
+                run_fill_waves( teardropsToFill, fill_lambda, tesselate_lambda,
+                                fill_item_dependency, true );
+            }
+
+            if( !cancelled.load() && !zonesToPrepare.empty() )
+            {
+                auto prepare_lambda =
+                        [&]( std::pair<ZONE*, PCB_LAYER_ID> aFillItem ) -> int
+                        {
+                            if( m_progressReporter && m_progressReporter->IsCancelled() )
+                                return 0;
+
+                            SHAPE_POLY_SET fillPolys;
+
+                            fillSingleZone( aFillItem.first, aFillItem.second, fillPolys, true );
                             return 0;
+                        };
 
-                        SHAPE_POLY_SET fillPolys;
+                auto nothing_to_tesselate =
+                        []( std::pair<ZONE*, PCB_LAYER_ID> ) -> int
+                        {
+                            return 0;
+                        };
 
-                        fillSingleZone( aFillItem.first, aFillItem.second, fillPolys, true );
-                        return 0;
-                    };
+                run_fill_waves( zonesToPrepare, prepare_lambda, nothing_to_tesselate,
+                                fill_item_dependency, false );
 
-            auto nothing_to_tesselate =
-                    []( std::pair<ZONE*, PCB_LAYER_ID> ) -> int
-                    {
-                        return 0;
-                    };
-
-            run_fill_waves( toFill, prepare_lambda, nothing_to_tesselate, fill_item_dependency, false );
+                if( !cancelled.load() )
+                {
+                    run_fill_waves( zonesToPrepare, fill_lambda, tesselate_lambda,
+                                    fill_item_dependency, true );
+                }
+            }
         }
-
-        run_fill_waves( toFill, fill_lambda, tesselate_lambda, fill_item_dependency, true );
+        else
+        {
+            run_fill_waves( toFill, fill_lambda, tesselate_lambda, fill_item_dependency, true );
+        }
     }
 
     fillItemStats.Report();
@@ -3842,7 +3878,10 @@ ZONE_FILLER::buildTiledFill( const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE
                 m_board,
                 [&]( ZONE* aOther )
                 {
-                    if( aOther == aZone || aOther->GetIsRuleArea() || !aOther->GetLayerSet().test( aLayer ) )
+                    // Teardrops were already knocked out with the tracks in step 1 and are skipped
+                    // by finishTiledFill(), so they do not force tiles into step 2.
+                    if( aOther == aZone || aOther->GetIsRuleArea() || aOther->IsTeardropArea()
+                            || !aOther->GetLayerSet().test( aLayer ) )
                         return;
 
                     if( !aOther->HigherPriority( aZone ) || aOther->SameNet( aZone ) )
