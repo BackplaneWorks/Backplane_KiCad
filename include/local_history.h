@@ -222,6 +222,12 @@ public:
     /** Return true if the autosave data is newer than the last manual save. */
     bool HeadNewerThanLastSave( const wxString& aProjectPath );
 
+    /** Return true if restoring HEAD would change a project file on disk and every file it would
+     *  change was modified since the last tagged save and is older than the HEAD commit.  False
+     *  when the files on disk match HEAD, when one was written at or after HEAD, or when a file
+     *  untouched by the autosave differs on disk (a save that never reached the history). */
+    bool HeadNewerThanProjectFiles( const wxString& aProjectPath );
+
     /** Return the current head commit hash. */
     wxString GetHeadHash( const wxString& aProjectPath );
 
