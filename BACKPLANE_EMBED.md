@@ -455,10 +455,10 @@ a generated RC low-pass under Xvfb (input through XTEST).
   PCB or schematic editor (an empty list clears it; sets are independent). A `HostMarker` has the
   host's id, a title, a severity (info, warning, error), a place (`at_nm`, else the centre of its
   `items`), and for FK_SCH a sheet (`sheet_path`, else its items' sheet; drawn only while that
-  sheet is shown). They are host state: drawn in the editor's overlay as rings in the host's
-  colours (magenta error, amber warning, sky info; not KiCad's DRC arrows), a fixed size on screen,
-  never written to the board or schematic, not in DRC/ERC results, not undoable.
-  `GetMarkers{include_host}` lists them (type `host`, `host.set`, `host.id`).
+  sheet is shown). Warnings and errors have fixed-size amber and magenta rings, respectively.
+  Info notes have no canvas glyph or mouse target. All three remain available through
+  `GetMarkers{include_host}` (type `host`, `host.set`, `host.id`) and `ClickMarker` by ID.
+  Host markers stay out of the design files, DRC/ERC results and undo history.
 - `ET_MARKER_CLICKED = 26`: a click on a host marker (`Event.marker` = set and id) or on one of
   KiCad's DRC/ERC markers (`Event.drc_marker`, as GetMarkers lists it), so the host selects its row.
 

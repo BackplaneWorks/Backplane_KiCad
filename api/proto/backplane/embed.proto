@@ -511,8 +511,8 @@ message HostMarker
   string                               layer      = 8;  // FK_PCB, optional: the layer name
 }
 
-// Replace the markers of one named set (an empty list clears it).  Drawn in the editor's
-// overlay as rings in the host's colours (not KiCad's DRC arrows), a fixed size on screen.
+// Replace the markers of one named set (an empty list clears it). Only warnings and errors
+// have canvas rings and mouse targets. Info notes remain available by ID.
 message SetHostMarkers
 {
   FrameKind           kind    = 1;  // FK_PCB or FK_SCH; other kinds AS_UNHANDLED

@@ -36,8 +36,8 @@ class VIEW;
 
 /**
  * An embedding host's review markers (kiapi.backplane.embed SetHostMarkers): host state drawn in
- * the editor's overlay, never part of the document, DRC/ERC results or undo.  Drawn as rings in
- * the host's colours (not KiCad's DRC arrow), a fixed size on screen.
+ * the editor's overlay, never part of the document, DRC/ERC results or undo. Only warnings
+ * and errors get fixed-size rings and canvas hit targets.
  */
 struct HOST_MARKER
 {
@@ -86,7 +86,9 @@ public:
 private:
     bool shown( const HOST_MARKER& aMarker ) const
     {
-        return !m_currentSheet || aMarker.sheet.empty() || aMarker.sheet == m_currentSheet();
+        // Notes remain in All() for the Checks list and navigation by ID.
+        return ( aMarker.severity == 1 || aMarker.severity == 2 )
+               && ( !m_currentSheet || aMarker.sheet.empty() || aMarker.sheet == m_currentSheet() );
     }
 
     std::map<std::string, std::vector<HOST_MARKER>> m_sets;

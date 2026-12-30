@@ -18,6 +18,8 @@ from pathlib import Path
 import sys
 import time
 
+from Xlib import X
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backplane_embed_test_support import (FAILURES, IpcSession, Session, check,  # noqa: E402
                                           viewable, wait_for)
@@ -115,9 +117,10 @@ def main():
             embed.HostMarker(id="r2", title="Check this", severity=embed.MS_ERROR, at_nm=base.Vector2(
                 x_nm=130_000_000, y_nm=95_000_000)),
         ]), embed.SetHostMarkersResponse)
+        # Sorted before "review" at the same location, a note used to steal the warning click.
         other = api.request(embed.SetHostMarkers(kind=embed.FK_PCB, set="agent:router", markers=[
             embed.HostMarker(id="a1", title="Route me", severity=embed.MS_INFO,
-                             at_nm=base.Vector2(x_nm=110_000_000, y_nm=85_000_000))]),
+                             at_nm=place)]),
                             embed.SetHostMarkersResponse)
         listed = host_markers(embed.FK_PCB)
         check(reply.count == 2 and other.count == 1 and
@@ -146,6 +149,28 @@ def main():
         left = host_markers(embed.FK_PCB)
         check(cleared.count == 0 and [(m.host.set, m.host.id) for m in left] == [("agent:router", "a1")],
               "an empty list clears its set only")
+
+        events()
+        note = embed.MarkerRef(set="agent:router", id="a1")
+        api.request(embed.ClickMarker(kind=embed.FK_PCB, host=note, zoom=True), embed.ClickMarkerResponse)
+        check(any(e.type == embed.ET_MARKER_CLICKED and e.marker == note for e in events()),
+              "a note is still reachable by id")
+
+        # Measure at the same centre and zoom with a note, a visible warning and no marker.
+        s.xdotool("mousemove", "10", "10")
+        x, y = canvas_centre(disp, s.host.root, frame.window)
+
+        def pixels():
+            time.sleep(0.5)
+            return s.host.root.get_image(x - 16, y - 16, 32, 32, X.ZPixmap, 0xffffffff).data
+
+        info_pixels = pixels()
+        api.request(embed.SetHostMarkers(kind=embed.FK_PCB, set=note.set, markers=[
+            embed.HostMarker(id=note.id, severity=embed.MS_WARNING, at_nm=place)]), embed.SetHostMarkersResponse)
+        warning_pixels = pixels()
+        api.request(embed.SetHostMarkers(kind=embed.FK_PCB, set=note.set), embed.SetHostMarkersResponse)
+        clear_pixels = pixels()
+        check(info_pixels == clear_pixels != warning_pixels, "only the warning paints on the canvas")
 
         # A DRC marker click
         events()
