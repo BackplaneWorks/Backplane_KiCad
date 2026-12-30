@@ -110,16 +110,6 @@ void HOST_MARKERS_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
     const double ring = aView->ToWorld( 2.5 );
     const double dot = aView->ToWorld( 3.0 );
 
-    auto colour = []( int aSeverity )
-                  {
-                      switch( aSeverity )
-                      {
-                      case 2:  return KIGFX::COLOR4D( 0.93, 0.27, 0.62, 1.0 );   // error: magenta
-                      case 1:  return KIGFX::COLOR4D( 0.98, 0.66, 0.18, 1.0 );   // warning: amber
-                      default: return KIGFX::COLOR4D( 0.25, 0.70, 0.98, 1.0 );   // info: sky
-                      }
-                  };
-
     gal->Save();
     gal->SetIsStroke( true );
     gal->SetIsFill( false );
@@ -131,8 +121,10 @@ void HOST_MARKERS_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
             if( !shown( marker ) )
                 continue;
 
-            KIGFX::COLOR4D c = colour( marker.severity );
-            VECTOR2D       at( marker.pos );
+            const KIGFX::COLOR4D c = marker.severity == 2
+                                             ? KIGFX::COLOR4D( 0.93, 0.27, 0.62, 1.0 )   // error
+                                             : KIGFX::COLOR4D( 0.98, 0.66, 0.18, 1.0 );  // warning
+            const VECTOR2D       at( marker.pos );
 
             gal->SetIsFill( true );
             gal->SetIsStroke( false );
