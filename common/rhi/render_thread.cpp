@@ -191,6 +191,29 @@ static COMPOSITOR_LAYER marginLayer( const KIGFX::WINDOW_STATE& aWS, RHI_Framebu
 }
 
 
+// Readback and presentation must include the same geometry. Selected items may live
+// only in the overlay. The cursor is drawn separately during presentation.
+static std::vector<COMPOSITOR_LAYER> canvasLayers( const KIGFX::WINDOW_STATE& aWS )
+{
+    std::vector<COMPOSITOR_LAYER> layers;
+
+    if( aWS.staticFBO && aWS.staticInMargin )
+        layers.push_back( marginLayer( aWS, aWS.staticFBO, aWS.staticShift ) );
+    else if( aWS.staticFBO )
+        layers.push_back( { aWS.ShownStaticFBO(), 1.0f } );
+
+    if( aWS.dynamicFBO && aWS.dynamicGeometryDrawn )
+        layers.push_back( { aWS.dynamicFBO, 1.0f } );
+
+    if( aWS.overlayGeometryDrawn && aWS.overlayInMargin )
+        layers.push_back( marginLayer( aWS, aWS.overlayMarginFBO, aWS.overlayShift ) );
+    else if( aWS.overlayGeometryDrawn )
+        layers.push_back( { aWS.overlayGeometryFBO, 1.0f } );
+
+    return layers;
+}
+
+
 static RHI_FRAMEBUFFER_DESC marginFramebufferDesc( const KIGFX::WINDOW_STATE& aWS )
 {
     RHI_FRAMEBUFFER_DESC desc = layerFramebufferDesc( aWS );
@@ -463,16 +486,7 @@ bool RENDER_THREAD::ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aIma
         const uint32_t rw = ws.RenderWidth();
         const uint32_t rh = ws.RenderHeight();
 
-        // Without the overlay and cursor, matching what the OpenGL canvas reads from its main buffer
-        std::vector<COMPOSITOR_LAYER> layers;
-
-        if( ws.staticInMargin )
-            layers.push_back( marginLayer( ws, ws.staticFBO, ws.staticShift ) );
-        else
-            layers.push_back( { ws.ShownStaticFBO(), 1.0f } );
-
-        if( ws.dynamicFBO && ws.dynamicGeometryDrawn )
-            layers.push_back( { ws.dynamicFBO, 1.0f } );
+        const auto layers = canvasLayers( ws );
 
         RHI_FRAMEBUFFER_DESC pictureDesc;
         pictureDesc.width = rw;
@@ -1502,20 +1516,7 @@ bool RENDER_THREAD::RenderWindow( WINDOW_STATE& aWS )
     if( m_compositor && m_compositor->IsInitialized()
         && aWS.accumulationFBO )
     {
-        std::vector<COMPOSITOR_LAYER> layers;
-
-        if( aWS.staticFBO && aWS.staticInMargin )
-            layers.push_back( marginLayer( aWS, aWS.staticFBO, aWS.staticShift ) );
-        else if( aWS.staticFBO )
-            layers.push_back( { aWS.ShownStaticFBO(), 1.0f } );
-
-        if( aWS.dynamicFBO && aWS.dynamicGeometryDrawn )
-            layers.push_back( { aWS.dynamicFBO, 1.0f } );
-
-        if( aWS.overlayGeometryDrawn && aWS.overlayInMargin )
-            layers.push_back( marginLayer( aWS, aWS.overlayMarginFBO, aWS.overlayShift ) );
-        else if( aWS.overlayGeometryDrawn )
-            layers.push_back( { aWS.overlayGeometryFBO, 1.0f } );
+        const auto layers = canvasLayers( aWS );
 
         m_loopPhase.store( 5, std::memory_order_relaxed );
         PROF_TIMER compositeTimer;

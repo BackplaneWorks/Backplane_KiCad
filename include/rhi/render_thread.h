@@ -128,8 +128,8 @@ public:
     RHI_TextureHandle ReserveTextureHandle();
 
     /**
-     * Read back a window's picture at backing resolution without the overlay and cursor. Blocks the
-     * calling thread until the render thread has read it.
+     * Read back a window's picture at backing resolution with overlay geometry and no cursor.
+     * Blocks the calling thread until the render thread has read it.
      */
     bool ReadbackWindowPixels( RHI_WINDOW_ID aWindowId, wxImage& aImage );
 

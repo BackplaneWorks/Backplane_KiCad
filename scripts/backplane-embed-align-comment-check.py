@@ -9,7 +9,8 @@ in the PCB and schematic editors.
 - Comments (bp.13 comment-key-63): embedded, the context-menu item and ';' open no dialog
   and hand the comment key to the host (_BACKPLANE_KEY index 63); ';' typed in a text field (the
   search box) stays there; CommentSelection pushes ET_COMMENT with the references, nets, boxes and
-  a non-blank PNG; an empty selection comments on the area in view.
+  a PNG showing the selected parts, also via Ctrl+; and capture_only. An empty selection
+  comments on the area in view.
 
 Runs on a private Xvfb + i3 with a python-xlib stand-in host; saves screenshots to --out.
 """
@@ -36,6 +37,35 @@ def png_stats(path):
         return int(w), int(h), float(sd)
     except ValueError:
         return None
+
+
+def check_selected_pixels(comment, label, trigger, refs):
+    """Traces and wires alone make a non-blank image. Look inside each selected part."""
+    w, h = comment.screenshot_width, comment.screenshot_height
+    area = comment.screenshot_region
+    if not check(bool(comment.screenshot) and w and h and area.x_max > area.x_min
+                 and area.y_max > area.y_min, f"{label} {trigger}: captured a PNG and region"):
+        return
+    rgb = subprocess.check_output(["convert", comment.screenshot, "-depth", "8", "rgb:-"])
+    # Default theme in the isolated profile: salmon pads on the PCB, cyan selection
+    # halos on the schematic. Allow for antialiasing and the final 800 px rescale.
+    target = (223, 139, 139) if label == "pcb" else (170, 230, 255)
+    for ref in refs:
+        hits = 0
+        for item in comment.items:
+            if item.reference != ref or item.kind not in ("FOOTPRINT", "SCH_SYMBOL"):
+                continue
+            box = item.bbox
+            left, right = [round(w * (x - area.x_min) / (area.x_max - area.x_min))
+                           for x in (box.x_min, box.x_max)]
+            top, bottom = [round(h * (y - area.y_min) / (area.y_max - area.y_min))
+                           for y in (box.y_min, box.y_max)]
+            for y in range(max(0, top), min(h, bottom)):
+                for x in range(max(0, left), min(w, right)):
+                    i = 3 * (y * w + x)
+                    if all(abs(rgb[i + j] - channel) <= 20 for j, channel in enumerate(target)):
+                        hits += 1
+        check(hits >= 20, f"{label} {trigger}: {ref} has {hits} selected pixels in its own box")
 
 
 def centre(box):
@@ -226,6 +256,8 @@ def main():
                         return data
             return None
 
+        api.request(embed.SetReservedKeys(chords=["Ctrl+;"]), embed.SetReservedKeysResponse)
+
         # The pin is of a part not selected itself: the PCB editor keeps only a footprint when it
         # and its own pad are selected (the schematic keeps both)
         for kind, refs_c, pin, label in ((embed.FK_PCB, ["U1", "C1"], "R1.1", "pcb"),
@@ -256,6 +288,17 @@ def main():
             check(not (set(s.watcher.current()) - before_windows - {top})
                   and not any(e.type == embed.ET_COMMENT for e in events()),
                   f"{label}: embedded, it opens no dialog and posts no ET_COMMENT")
+            menu = api.request(embed.CommentSelection(kind=kind, capture_only=True),
+                               embed.CommentSelectionResponse).comment
+            check_selected_pixels(menu, label, "right-click", refs_c)
+            s.xdotool("key", "ctrl+semicolon")
+            data = comment_key()
+            check(data is not None and data[0] == frame_window and data[3] == 0,
+                  f"{label}: Ctrl+; hands the reserved chord to the host ({data})")
+            chord = api.request(embed.CommentSelection(kind=kind, capture_only=True),
+                                embed.CommentSelectionResponse).comment
+            check_selected_pixels(chord, label, "Ctrl+;", refs_c)
+
             # The host then takes the comment itself (CommentSelection): its content
             note = f"Check the {label} decoupling near {refs_c[0]}"
             api.request(embed.CommentSelection(kind=kind, note=note), embed.CommentSelectionResponse)

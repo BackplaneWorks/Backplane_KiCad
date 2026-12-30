@@ -914,6 +914,33 @@ bool OPENGL_GAL::GetScreenshot( wxImage& aDstImage )
             alpha[i] = rgba[i * 4 + 3];
         }
 
+        // Both selection tools hide the originals and draw them only on the overlay.
+        // Match OPENGL_COMPOSITOR::DrawBuffer (ONE, ONE_MINUS_SRC_ALPHA) without
+        // baking the selection into the cached main buffer or capturing the cursor.
+        if( m_overlayBuffer )
+        {
+            m_compositor->SetBuffer( m_overlayBuffer );
+            glGetIntegerv( GL_DRAW_BUFFER, &readBuffer );
+            glReadBuffer( (GLenum) readBuffer );
+            glReadPixels( 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data() );
+
+            for( int i = 0; i < w * h; ++i )
+            {
+                const unsigned char* src = &rgba[i * 4];
+                const int            remaining = 255 - src[3];
+
+                auto over = [remaining]( int aSrc, int aDst )
+                {
+                    return std::min( 255, aSrc + ( aDst * remaining + 127 ) / 255 );
+                };
+
+                for( int channel = 0; channel < 3; ++channel )
+                    rgb[i * 3 + channel] = over( src[channel], rgb[i * 3 + channel] );
+
+                alpha[i] = over( src[3], alpha[i] );
+            }
+        }
+
         aDstImage.SetData( rgb, w, h, false );
         aDstImage.SetAlpha( alpha, false );
 
