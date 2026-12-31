@@ -125,7 +125,7 @@ def viewable(disp, wid):
 class Session:
     """Xvfb + i3 + host + `kicad --embedded` on a copied project."""
 
-    def __init__(self, kicad, out, project_source, extra_args=(), xvfb=None, i3=None):
+    def __init__(self, kicad, out, project_source, extra_args=(), xvfb=None, i3=None, *, wait_ready=True):
         self.kicad = Path(kicad)
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
@@ -135,6 +135,7 @@ class Session:
         self.i3 = i3 or shutil.which("i3") or "i3"
         self.processes = []
         self.kicad_process = None
+        self.wait_ready = wait_ready
 
     def __enter__(self):
         self.work = Path(tempfile.mkdtemp(prefix="backplane-embed-"))
@@ -185,18 +186,22 @@ class Session:
              "--toplevel-window", str(self.host.top.id), "--api-socket", str(self.socket),
              "--parent-pid", str(os.getpid()), *self.extra_args, str(self.project)],
             env=env, stdout=subprocess.PIPE, stderr=self.log, text=True)
-        deadline = time.monotonic() + 120
+
+        # A recovery dialog blocks startup before the listening line. Let tests observe it
+        # and keep the normal readiness timeout effective even when stdout goes silent.
         self.ready = False
-        while time.monotonic() < deadline:
-            line = self.kicad_process.stdout.readline()
-            if not line:
-                break
-            if line.startswith("KiCad API server listening at "):
-                self.ready = True
-                break
-        threading.Thread(target=lambda: [None for _ in self.kicad_process.stdout], daemon=True).start()
-        if not self.ready:
-            raise RuntimeError("KiCad did not become ready")
+
+        def drain():
+            for line in self.kicad_process.stdout:
+                if line.startswith("KiCad API server listening at "):
+                    self.ready = True
+
+        threading.Thread(target=drain, daemon=True).start()
+        if self.wait_ready:
+            wait_for(lambda: self.ready or self.kicad_process.poll() is not None, 120)
+            if not self.ready:
+                self.__exit__(None, None, None)
+                raise RuntimeError("KiCad did not become ready")
         return self
 
     def shot(self, label):
